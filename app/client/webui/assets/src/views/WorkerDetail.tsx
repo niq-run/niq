@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { useTheme, fontSizes } from '../theme'
@@ -46,6 +46,8 @@ interface WorkerDetailProps {
   // render the "send event" form.
   watch: WatchEntry[]
   onClose: () => void
+  // Per-pane history buttons placed immediately after the header title.
+  headerAfter?: ReactNode
   archived: Set<string>
   onToggleArchived: (id: string) => void
   onDeleted: (id: string) => void
@@ -68,7 +70,7 @@ interface WorkerDetailProps {
   fillHeight?: boolean
 }
 
-export default function WorkerDetail({ worker, allWorkers, watch, watchResolved = true, onClose, archived, onToggleArchived, onDeleted, onRefresh, onOpenEvents, busPort, initialTab, fillHeight = false }: WorkerDetailProps) {
+export default function WorkerDetail({ worker, allWorkers, watch, watchResolved = true, onClose, headerAfter, archived, onToggleArchived, onDeleted, onRefresh, onOpenEvents, busPort, initialTab, fillHeight = false }: WorkerDetailProps) {
   const { colors } = useTheme()
   const { t } = useI18n()
   const suspended = worker.managed && worker.state === 'suspended'
@@ -387,7 +389,7 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
           zIndex: 1,
         }}
       >
-        <div style={{ position: 'relative', display: 'flex', alignItems: 'center', minHeight: 24, paddingRight: 36 }}>
+        <div style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: 8, minHeight: 24, paddingRight: 36 }}>
           {/* One centred line: the id is the identity, the type qualifies it.
               The label is a human alias edited in the Info tab; it does not
               compete for the headline. */}
@@ -397,6 +399,7 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
               <span style={{ color: colors.textDimmed, fontWeight: 400 }}>{' [' + worker.type + ']'}</span>
             )}
           </span>
+          {headerAfter}
           <span
             onClick={onClose}
             className="btn-hover"

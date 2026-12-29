@@ -13,6 +13,8 @@ export const zh: Record<StringKey, string> = {
   'sidebar.projectResources': '项目资源',
   'sidebar.resourceManagement': '资源管理',
   'sidebar.show': '显示侧边栏',
+  'paneNav.back': '后退',
+  'paneNav.forward': '前进',
   'sidebar.backToProject': '返回 {name} 项目',
   'sidebar.section.collapse': '点击折叠',
   'sidebar.section.expand': '点击展开',

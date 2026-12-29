@@ -1,4 +1,4 @@
-import { useMemo, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
+import { useMemo, useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import ViewHeader from '../components/shell/ViewHeader'
 import ViewSettingsControl from '../components/theme/ViewSettingsControl'
 import TalkTitle from '../components/talk/TalkTitle'
@@ -116,6 +116,8 @@ interface TalkViewProps {
   visible?: boolean
   // Which pane this view is (0 | 1), for the global keyboard-focus owner.
   paneIndex?: 0 | 1
+  // Per-pane back/forward buttons shown immediately after the title.
+  paneNav?: ReactNode
   // Reports the sticky follow-to-bottom switch state (true = pinned/following)
   // whenever it changes, so App can e.g. only trim the event cache while the
   // live tail is being followed.
@@ -141,7 +143,7 @@ interface TalkViewProps {
   scopeSeq?: number
 }
 
-export default function TalkView({ events, talkWorkers, onTraceClick, onShowEvent, onLoadMore, hasOlder = true, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = USER_WORKER_ID, workerTypes = {}, workerLabels, workers = [], thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onTalkWidth, onFullscreenFontScale, onFullscreenWidth, isMobile, onDecide, scrollToBottomSignal, pinToLatestSignal, restoreScroll, onOpenInSplit, onFollowChange, workingWorkers, pendingApprovals = [], onOpenApproval, onOpenApprovals, fetchOlder, fetchTrigger, split, onToggleSplit, onQuickSend, hideSidebarReveal = false, active = true, visible = true, paneIndex = 0, loading = false, scopeSeq = 0 }: TalkViewProps) {
+export default function TalkView({ events, talkWorkers, onTraceClick, onShowEvent, onLoadMore, hasOlder = true, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = USER_WORKER_ID, workerTypes = {}, workerLabels, workers = [], thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onTalkWidth, onFullscreenFontScale, onFullscreenWidth, isMobile, onDecide, scrollToBottomSignal, pinToLatestSignal, restoreScroll, onOpenInSplit, onFollowChange, workingWorkers, pendingApprovals = [], onOpenApproval, onOpenApprovals, fetchOlder, fetchTrigger, split, onToggleSplit, onQuickSend, hideSidebarReveal = false, active = true, visible = true, paneIndex = 0, paneNav, loading = false, scopeSeq = 0 }: TalkViewProps) {
   const { dark, colors, contentBg, contentInputBg } = useTheme()
   const { t } = useI18n()
   const { owner: focusOwner } = useFocusOwner()
@@ -702,7 +704,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
       // Which workers this conversation is about, not a generic "Talk": in a
       // split, the two headers are then telling the panes apart.
       title={<TalkTitle ids={[...talkWorkers]} labels={workerLabels} accent={split && active && focusOwner === paneIndex} onOpenDetail={onOpenDetail} />}
-      after={approvalPill}
+      after={<>{paneNav}{approvalPill}</>}
       // Loading older history lives in the header's middle (overlaid, no
       // height change): a folded run can load with no free space at the top of
       // the list, so a top-of-list indicator would sit under the header or

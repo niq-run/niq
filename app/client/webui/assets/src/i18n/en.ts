@@ -12,6 +12,8 @@ export const en = {
   'sidebar.projectResources': 'Project resources',
   'sidebar.resourceManagement': 'Resources',
   'sidebar.show': 'show sidebar',
+  'paneNav.back': 'Back',
+  'paneNav.forward': 'Forward',
   'sidebar.backToProject': 'Back to {name} project',
   'sidebar.section.collapse': 'click to collapse',
   'sidebar.section.expand': 'click to expand',

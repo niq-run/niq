@@ -2,7 +2,7 @@
 // empty chooser) with multi-file tabs. Tabs are global (see filePreviewStore)
 // and each tab renders its content as plain text, Markdown, or HTML. Sources
 // can be file:// (client machine) or workspace:// (workspace worker `read`).
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import ViewHeader from '../components/shell/ViewHeader'
@@ -24,6 +24,10 @@ import {
 interface FilePreviewViewProps {
   paneIndex: 0 | 1
   onClose: () => void
+  /** Per-pane history buttons, placed after the header title. */
+  nav?: ReactNode
+  /** Whether this pane is the focused split pane (highlights the title). */
+  focused?: boolean
 }
 
 interface LoadedFile {
@@ -37,7 +41,7 @@ interface LoadedFile {
 const RENDER_TYPES: FilePreviewRenderType[] = ['text', 'markdown', 'html']
 const MONO = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
 
-export default function FilePreviewView({ paneIndex, onClose }: FilePreviewViewProps) {
+export default function FilePreviewView({ paneIndex, onClose, nav, focused = false }: FilePreviewViewProps) {
   const { dark, colors } = useTheme()
   const { t } = useI18n()
   const { tabs, activeId } = useFilePreviewState()
@@ -268,7 +272,8 @@ export default function FilePreviewView({ paneIndex, onClose }: FilePreviewViewP
       }}
     >
       <ViewHeader
-        title={t('filePreview.title')}
+        title={<span style={{ color: focused ? colors.accent : undefined }}>{t('filePreview.title')}</span>}
+        after={nav}
         hideSidebarReveal={paneIndex === 1}
         right={(
           <span

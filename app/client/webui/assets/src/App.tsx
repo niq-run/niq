@@ -16,6 +16,7 @@ import ProgramsView from './views/ProgramsView'
 import McpView from './views/McpView'
 import ViewHeader from './components/shell/ViewHeader'
 import SidebarRevealButton, { SidebarRevealContext } from './components/shell/SidebarReveal'
+import PaneNavButtons from './components/shell/PaneNavButtons'
 import ViewBackButton, { ViewBackContext } from './components/shell/ViewBack'
 import ViewSettingsControl from './components/theme/ViewSettingsControl'
 import { FONT_SCALE_MIN, FONT_SCALE_MAX } from './components/theme/FontSizeChoices'
@@ -538,6 +539,57 @@ function permutePair<T>(pair: readonly [T, T], perm: readonly number[]): [T, T] 
   return next
 }
 
+// ── Per-pane view history ──
+// Each split pane keeps its own back/forward trail of the views it showed.
+// A talk entry carries the selected worker set (Worker A vs Worker B are
+// separate stops); detail pages and the file preview are entries too. The
+// empty placeholder is transient and is never recorded.
+type PaneViewEntry =
+  | { kind: 'talk'; workers: string[] }
+  | { kind: 'files' }
+  | ({ kind: 'detail' } & PaneDetail)
+interface PaneHistory {
+  entries: PaneViewEntry[]
+  index: number
+}
+const MAX_PANE_HISTORY = 50
+function emptyPaneHistory(): PaneHistory {
+  return { entries: [], index: -1 }
+}
+function paneViewEntry(content: PaneContent, workers: Set<string>): PaneViewEntry | null {
+  if (content.kind === 'empty') return null
+  if (content.kind === 'files') return { kind: 'files' }
+  if (content.kind === 'detail') {
+    return { kind: 'detail', workerId: content.workerId, ...(content.tab ? { tab: content.tab } : {}) }
+  }
+  return { kind: 'talk', workers: [...workers] }
+}
+function paneEntriesEqual(a: PaneViewEntry, b: PaneViewEntry): boolean {
+  if (a.kind !== b.kind) return false
+  if (a.kind === 'files') return true
+  if (a.kind === 'talk' && b.kind === 'talk') {
+    if (a.workers.length !== b.workers.length) return false
+    const x = [...a.workers].sort()
+    const y = [...b.workers].sort()
+    return x.every((id, i) => id === y[i])
+  }
+  if (a.kind === 'detail' && b.kind === 'detail') {
+    return a.workerId === b.workerId && (a.tab ?? '') === (b.tab ?? '')
+  }
+  return false
+}
+function paneHistoryFor(entry: PaneViewEntry | null): PaneHistory {
+  return entry ? { entries: [entry], index: 0 } : emptyPaneHistory()
+}
+function paneHistoryPush(history: PaneHistory, entry: PaneViewEntry): PaneHistory {
+  const current = history.entries[history.index]
+  if (current && paneEntriesEqual(current, entry)) return history
+  const entries = history.entries.slice(0, Math.max(0, history.index + 1))
+  entries.push(entry)
+  if (entries.length > MAX_PANE_HISTORY) entries.splice(0, entries.length - MAX_PANE_HISTORY)
+  return { entries, index: entries.length - 1 }
+}
+
 // latestRoundUsages rebuilds its map on every timeline event, but the value
 // only changes when some worker completes a round. Keep the previous object
 // when nothing moved so the memoized composer (roundUsages prop) is not
@@ -812,6 +864,37 @@ export default function App() {
   const activePaneIndex: 0 | 1 = splitShown ? activePane : 0
   const activeContent = paneContents[activePaneIndex]
   const activeDetail = view === 'talk' && activeContent.kind === 'detail' ? activeContent : null
+  // Each pane's own back/forward trail. Left and right split panes record and
+  // navigate independently; a talk entry remembers which worker set it showed.
+  const [paneHistories, setPaneHistories] = useState<[PaneHistory, PaneHistory]>(() => [
+    paneHistoryFor(paneViewEntry(paneContents[0], leftWorkers)),
+    paneHistoryFor(split ? paneViewEntry(paneContents[1], rightWorkers) : null),
+  ])
+  // Record every view change in the pane that changed. Back/forward update the
+  // pane state and its history index in the same batch, so the resulting
+  // snapshot already matches the current entry and is not recorded again.
+  useEffect(() => {
+    if (view !== 'talk' || context.mode !== 'project' || panel) return
+    const snapshots: [PaneViewEntry | null, PaneViewEntry | null] = [
+      paneViewEntry(paneContents[0], leftWorkers),
+      splitShown ? paneViewEntry(paneContents[1], rightWorkers) : null,
+    ]
+    setPaneHistories(prev => {
+      const next: [PaneHistory, PaneHistory] = [prev[0], prev[1]]
+      let changed = false
+      for (const pi of [0, 1] as const) {
+        if (pi === 1 && !splitShown) continue
+        const entry = snapshots[pi]
+        if (!entry) continue
+        const pushed = paneHistoryPush(prev[pi], entry)
+        if (pushed !== prev[pi]) {
+          next[pi] = pushed
+          changed = true
+        }
+      }
+      return changed ? next : prev
+    })
+  }, [view, context.mode, panel, splitShown, paneContents, leftWorkers, rightWorkers])
   // Share of the row the left pane takes. The divider drag and the divider's
   // context menu write it; remembered with the rest of the arrangement.
   const [splitRatio, setSplitRatio] = useState(() => initialSplit.ratio)
@@ -1885,11 +1968,14 @@ export default function App() {
     const nextLeft = new Set(talkWorkersFromSaved(saved.left))
     const nextRight = new Set(saved.split ? talkWorkersFromSaved(saved.right) : [])
     const nextActive: 0 | 1 = saved.activePane
+    const nextSavedLeft = paneContentFromSaved(saved.left)
+    const nextSavedRight = saved.split ? paneContentFromSaved(saved.right) : { kind: 'talk' } as PaneContent
     setLeftWorkers(nextLeft)
     setRightWorkers(nextRight)
-    setPaneContents([
-      paneContentFromSaved(saved.left),
-      saved.split ? paneContentFromSaved(saved.right) : { kind: 'talk' },
+    setPaneContents([nextSavedLeft, nextSavedRight])
+    setPaneHistories([
+      paneHistoryFor(paneViewEntry(nextSavedLeft, nextLeft)),
+      paneHistoryFor(saved.split ? paneViewEntry(nextSavedRight, nextRight) : null),
     ])
     setSplit(saved.split)
     setActivePane(nextActive)
@@ -2643,6 +2729,7 @@ export default function App() {
     // specific view (a worker, a file preview, the other conversation) replace
     // it in the same batch after this call.
     setPaneContent(1, { kind: 'empty' })
+    setPaneHistories(prev => [prev[0], emptyPaneHistory()])
   }, [paneViewSettings, setPaneContent])
   const leaveSplit = useCallback(() => {
     let single: number | null = null
@@ -2653,6 +2740,7 @@ export default function App() {
     // The left pane survives as the single view (talk or detail); the right
     // pane's content and its talk state are dropped.
     setPaneContents(prev => [prev[0], { kind: 'talk' }])
+    setPaneHistories(prev => [prev[0], emptyPaneHistory()])
     setRightWorkers(new Set())
     setComposers(([a]) => [a, emptyComposer()])
   }, [])
@@ -2866,6 +2954,7 @@ export default function App() {
   // rather than kept hidden underneath.
   const promotePaneToSingle = useCallback((keep: 0 | 1) => {
     if (!split) { focusPane(0); return }
+    setPaneHistories(prev => [keep === 1 ? prev[1] : prev[0], emptyPaneHistory()])
     if (keep === 1) {
       const kept = paneContents[1]
       setPaneContents(prev => [prev[1], { kind: 'talk' }])
@@ -2921,6 +3010,7 @@ export default function App() {
     setLeftWorkers(nextWorkers[0])
     setRightWorkers(nextWorkers[1])
     setPaneContents((prev) => permutePair(prev, perm))
+    setPaneHistories((prev) => permutePair(prev, perm))
     setComposers((prev) => permutePair(prev, perm))
     // Settings belong to the pane's content, so they travel with it.
     setPaneViewSettings((prev) => {
@@ -3077,6 +3167,56 @@ export default function App() {
     selectView('talk')
     setPaletteOpen(false)
   }, [clearWorkerUnread, activeDetail, activePane, setPaneDetail, selectOnlyWorker, selectView])
+  // Apply one history snapshot to its pane. Talk entries also restore that
+  // pane's worker selection; detail and file preview entries replace the pane
+  // content just like their original navigation actions did.
+  const applyPaneHistoryEntry = useCallback((pi: 0 | 1, entry: PaneViewEntry) => {
+    focusPane(pi)
+    if (entry.kind === 'talk') {
+      const next = new Set(entry.workers)
+      setPaneContent(pi, { kind: 'talk' })
+      if (pi === 0) setLeftWorkers(next)
+      else setRightWorkers(next)
+      writeTalkWorkersToUrl(next)
+      if (next.size === 1) setMentionTarget([...next][0])
+      else if (next.size === 0) setMentionTarget('')
+      return
+    }
+    if (entry.kind === 'files') {
+      setPaneContent(pi, { kind: 'files' })
+      return
+    }
+    setPaneContent(pi, { kind: 'detail', workerId: entry.workerId, ...(entry.tab ? { tab: entry.tab } : {}) })
+  }, [focusPane, setPaneContent])
+  const goPaneHistory = useCallback((pi: 0 | 1, delta: -1 | 1) => {
+    if (view !== 'talk' || mode !== 'project' || panel) return
+    if (pi === 1 && !splitShown) return
+    const hist = paneHistories[pi]
+    const nextIndex = hist.index + delta
+    if (nextIndex < 0 || nextIndex >= hist.entries.length) return
+    const entry = hist.entries[nextIndex]
+    setPaneHistories(prev => {
+      const current = prev[pi]
+      if (!current.entries[nextIndex]) return prev
+      const next: [PaneHistory, PaneHistory] = [prev[0], prev[1]]
+      next[pi] = { entries: current.entries, index: nextIndex }
+      return next
+    })
+    applyPaneHistoryEntry(pi, entry)
+  }, [view, mode, panel, splitShown, paneHistories, applyPaneHistoryEntry])
+  const paneNavFor = (pi: 0 | 1) => {
+    const hist = paneHistories[pi]
+    const available = view === 'talk' && mode === 'project' && !panel && (pi === 0 || splitShown)
+    return (
+      <PaneNavButtons
+        paneIndex={pi}
+        canBack={available && hist.index > 0}
+        canForward={available && hist.index >= 0 && hist.index < hist.entries.length - 1}
+        onBack={() => goPaneHistory(pi, -1)}
+        onForward={() => goPaneHistory(pi, 1)}
+      />
+    )
+  }
   // One pane's composer, wired to that pane's own state. Focusing it activates
   // the pane, so send/abort (which read the active aliases) act on the side the
   // reader is typing in.
@@ -3187,6 +3327,7 @@ export default function App() {
         active={active}
         visible={visible}
         paneIndex={pi}
+        paneNav={paneNavFor(pi)}
         loading={(stream.initialLoading && streamEnabled) || !contextLoaded}
         scopeSeq={stream.scopeSeq}
       />
@@ -3221,6 +3362,7 @@ export default function App() {
               watch={workerWatch[worker.id]?.entries ?? []}
               watchResolved={!!workerWatch[worker.id]}
               onClose={() => closePaneDetail(pi)}
+              headerAfter={paneNavFor(pi)}
               archived={archived}
               onToggleArchived={toggleArchived}
               onDeleted={() => { closePaneDetail(pi); refreshWorkers() }}
@@ -3238,7 +3380,12 @@ export default function App() {
   const filePane = (pi: 0 | 1) => (
     <PaneIndexContext.Provider value={pi}>
       <div data-pane={pi} style={{ position: 'absolute', inset: 0 }}>
-        <FilePreviewView paneIndex={pi} onClose={() => closePaneDetail(pi)} />
+        <FilePreviewView
+          paneIndex={pi}
+          focused={splitShown && activePane === pi && focusOwner === pi}
+          nav={paneNavFor(pi)}
+          onClose={() => closePaneDetail(pi)}
+        />
       </div>
     </PaneIndexContext.Provider>
   )
