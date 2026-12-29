@@ -18,6 +18,7 @@ import CollapsibleCode from '../components/ui/CollapsibleCode'
 import TagInput from '../components/ui/TagInput'
 import { copyText } from '../services/clipboard'
 import { makeMdComponents } from '../components/talk/MarkdownComponents'
+import { workerDetailExtensionsFor } from '../workerDetailExtensions'
 import { PublishAllowRows, SubscribeAllowRows, type PublishRow, type SubscribeRow } from '../components/security/AllowEditors'
 import { buttonStyles, Field, TextInput, TextArea, SelectInput } from '../components/ui/Form'
 import { suspendWorker, resumeWorker, startWorker, stopWorker, restartWorker, deleteWorker, fetchWorkerProviders, switchWorkerProvider, fetchWorkerContext, fetchWorkerMounts, mutateWorkerMount, sendWorkerEvent, fetchEventsByRequest, updateWorkerAllow, updateWorkerMeta, updateWorkerParams, busURL } from '../services/api'
@@ -92,6 +93,9 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
   // Coding-agent bridges (pi / codex) have no talk conversation in the UI; their
   // input/output history gets a tab of its own.
   const isAgentBridge = isAgentBridgeType(worker.type)
+  // Worker types can add their own detail tabs (workspace file viewer, git
+  // diff, …) without touching the generic tab list or body below.
+  const extraTabs = workerDetailExtensionsFor(worker.type)
   const tabs: { key: WorkerDetailTab; label: string }[] = [
     { key: 'info', label: t('wd.tab.info') },
     ...(isWorkspace ? [{ key: 'mounts' as WorkerDetailTab, label: t('wd.tab.mounts') }] : []),
@@ -101,6 +105,7 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
     ...(reasonFamily ? [{ key: 'model' as WorkerDetailTab, label: t('wd.tab.model') }] : []),
     ...(reasonFamily ? [{ key: 'programs' as WorkerDetailTab, label: t('wd.tab.programs') }] : []),
     ...(canMountWorkspaces ? [{ key: 'workspaces' as WorkerDetailTab, label: t('wd.tab.workspaces') }] : []),
+    ...extraTabs.map((ext) => ({ key: ext.id, label: ext.label })),
     { key: 'events', label: t('wd.sendEvent') },
     { key: 'perms', label: t('wd.permissions') },
   ]
@@ -112,12 +117,7 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
   // or 'context' on a type that lost it) falls back to Info instead of landing
   // on a panel with every card hidden.
   const usableTab = (k: WorkerDetailTab | undefined): WorkerDetailTab =>
-    ((k === 'context' || k === 'model' || k === 'programs') && !reasonFamily) ||
-    (k === 'mounts' && !isWorkspace) ||
-    (k === 'workspaces' && !canMountWorkspaces) ||
-    (k === 'io' && !isAgentBridge)
-      ? 'info'
-      : (k ?? 'info')
+    k && tabs.some((tab) => tab.key === k) ? k : 'info'
   const [tab, setTab] = useState<WorkerDetailTab>(usableTab(initialTab))
   // Bumped after a provider/model switch so the mounted Context tab refetches
   // its context.status snapshot instead of keeping the old effective window.
@@ -846,6 +846,15 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
 							<MountsSection key={worker.id} workerId={worker.id} />
 						</div>
 					)}
+
+					{/* Worker-type extension tabs (e.g. a workspace file viewer or
+					     git diff): kept mounted after first visit like the built-in
+					     tabs, so switching tabs does not re-query. */}
+					{extraTabs.map((ext) => visitedRef.current.has(ext.id) && (
+						<div key={ext.id} style={{ display: tab === ext.id ? undefined : 'none' }}>
+							{ext.render({ worker, allWorkers, onRefresh })}
+						</div>
+					))}
         </div>
       </div>
     </div>

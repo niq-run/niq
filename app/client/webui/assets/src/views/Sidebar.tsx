@@ -173,6 +173,14 @@ interface SidebarProps {
   // single view; already split, the hint offers the left and right panes.
   onOpenInSplit?: (id: string) => void
   onOpenInPane?: (id: string, pane: 0 | 1) => void
+  // Open a worker's detail in the split (single view -> new right pane) or in
+  // a named pane when the split is already open.
+  onOpenDetailInSplit?: (id: string) => void
+  onOpenDetailInPane?: (id: string, pane: 0 | 1) => void
+  // Worker shown by the active split pane while that pane is in detail mode.
+  // Row clicks then swap the detail target instead of the hidden talk scope.
+  activeDetailId?: string
+  onSelectDetailWorker?: (id: string) => void
   // Already split: the hint offers both panes instead of one split action.
   splitShown?: boolean
   // Reload the worker list after a display-metadata edit (the row menu's
@@ -273,7 +281,7 @@ function SwapDivider({ onSwap, colors, label, x }: { onSwap: () => void; colors:
   )
 }
 
-function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, filterWorkers, onToggleFilterWorker, workers, workspaceBranches = {}, talkWorkers, onToggleWorker, onSelectOnlyWorker, onSelectOnlyFilterWorker, unreadWorkers, onClearWorkerUnread, onClearTalkWorkers, onClearFilterWorkers, mode, project, onOpenResources, fromProject, onReturnToProject, panel, onSelectPanel, archived, isMobile, open, onNavigate, onHideSidebar, onWidthChange, onResizingChange, collapsed = false, pendingApprovals = 0, notifyPermission = 'unsupported', notifyOn = false, onToggleNotify, notifySound = true, onSetNotifySound, notifyTone = 'chime', onSetNotifyTone, onMention, onOpenDetail, onOpenEvent, onOpenInSplit, onOpenInPane, splitShown = false, onRefreshWorkers, onKeyboardFocusWorker }: SidebarProps) {
+function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, filterWorkers, onToggleFilterWorker, workers, workspaceBranches = {}, talkWorkers, onToggleWorker, onSelectOnlyWorker, onSelectOnlyFilterWorker, unreadWorkers, onClearWorkerUnread, onClearTalkWorkers, onClearFilterWorkers, mode, project, onOpenResources, fromProject, onReturnToProject, panel, onSelectPanel, archived, isMobile, open, onNavigate, onHideSidebar, onWidthChange, onResizingChange, collapsed = false, pendingApprovals = 0, notifyPermission = 'unsupported', notifyOn = false, onToggleNotify, notifySound = true, onSetNotifySound, notifyTone = 'chime', onSetNotifyTone, onMention, onOpenDetail, onOpenEvent, onOpenInSplit, onOpenInPane, onOpenDetailInSplit, onOpenDetailInPane, activeDetailId, onSelectDetailWorker, splitShown = false, onRefreshWorkers, onKeyboardFocusWorker }: SidebarProps) {
   const {
     dark, mode: themeMode, setMode: setThemeMode, colors,
     schemes, hiddenSchemes, selectedByGroup, activeScheme, previewScheme, setPreviewScheme, confirmScheme, background,
@@ -1514,6 +1522,11 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
     onClearWorkerUnread?.(id)
     const single = workerSelectMode === 'single'
     const active = (view === 'talk' ? talkWorkers : filterWorkers).has(id)
+    if (view === 'talk' && activeDetailId) {
+      if (activeDetailId !== id) onSelectDetailWorker?.(id)
+      if (navigate) { onNavigate(); focusPane(targetPane) }
+      return
+    }
     if (view === 'talk') {
       // Single mode: pick another → replace; click the one already selected
       // again → clear it, which empties the set and shows "all". A multi toggle
@@ -1536,6 +1549,12 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
   // already selected must not toggle it off -- it just focuses its talk view.
   const openWorker = (id: string) => {
     onClearWorkerUnread?.(id)
+    if (view === 'talk' && activeDetailId) {
+      if (activeDetailId !== id) onSelectDetailWorker?.(id)
+      onNavigate()
+      focusPane(targetPane)
+      return
+    }
     const single = workerSelectMode === 'single'
     const active = (view === 'talk' ? talkWorkers : filterWorkers).has(id)
     if (view === 'talk') {
@@ -2108,7 +2127,7 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
     return () => window.removeEventListener('keydown', onKey)
     // keyboardKeys covers reordering of the visible rows.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [keyboardFocused, keyboardRowKey, keyboardKeys, rowMenu, renaming, focusPane, focusSidebar, targetPane, searchOpen, view, splitShown, onOpenInPane, onOpenInSplit, onClearWorkerUnread, talkWorkers, filterWorkers, workerSelectMode, onSelectOnlyWorker, onToggleWorker, onToggleFilterWorker, onSelectOnlyFilterWorker, onNavigate])
+  }, [keyboardFocused, keyboardRowKey, keyboardKeys, rowMenu, renaming, focusPane, focusSidebar, targetPane, searchOpen, view, splitShown, onOpenInPane, onOpenInSplit, onClearWorkerUnread, talkWorkers, filterWorkers, workerSelectMode, onSelectOnlyWorker, onToggleWorker, onToggleFilterWorker, onSelectOnlyFilterWorker, onNavigate, activeDetailId, onSelectDetailWorker])
 
   // The footer band that closes the sidebar: the resource link and the theme /
   // language / notification toggles. It keeps its natural height.
@@ -3952,6 +3971,15 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
           y={unitMenu.y}
           items={unitMenu.workspace ? [
             ...(onOpenDetail ? [{ label: t('badge.menu.detail'), onSelect: () => onOpenDetail(unitMenu.workspace!) }] : []),
+            ...(!splitShown && onOpenDetailInSplit
+              ? [{ label: t('badge.menu.openDetailSplit'), onSelect: () => onOpenDetailInSplit(unitMenu.workspace!) }]
+              : []),
+            ...(splitShown && onOpenDetailInPane
+              ? [
+                  { label: t('badge.menu.openDetailLeft'), onSelect: () => onOpenDetailInPane(unitMenu.workspace!, 0) },
+                  { label: t('badge.menu.openDetailRight'), onSelect: () => onOpenDetailInPane(unitMenu.workspace!, 1) },
+                ]
+              : []),
             {
               label: t('sidebar.createMenu.unit'),
               // The dialog opens with this workspace group's worker ticked.
@@ -4026,6 +4054,9 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
           onOpenSplit={!splitShown && onOpenInSplit ? () => onOpenInSplit(rowMenu.id) : undefined}
           onOpenLeft={splitShown && onOpenInPane ? () => onOpenInPane(rowMenu.id, 0) : undefined}
           onOpenRight={splitShown && onOpenInPane ? () => onOpenInPane(rowMenu.id, 1) : undefined}
+          onOpenDetailSplit={!splitShown && onOpenDetailInSplit ? () => onOpenDetailInSplit(rowMenu.id) : undefined}
+          onOpenDetailLeft={splitShown && onOpenDetailInPane ? () => onOpenDetailInPane(rowMenu.id, 0) : undefined}
+          onOpenDetailRight={splitShown && onOpenDetailInPane ? () => onOpenDetailInPane(rowMenu.id, 1) : undefined}
           onReadme={onOpenDetail ? () => onOpenDetail(rowMenu.id, 'readme') : undefined}
           onContext={onOpenDetail && rowMenuHasContext ? () => onOpenDetail(rowMenu.id, 'context') : undefined}
           onRename={() => startRename(rowMenu.id, rowMenu.rowKey)}

@@ -567,7 +567,7 @@ export interface ProjectStartResult {
 // workers, workspace.attach / workspace.detach) is likewise offered for reason
 // workers. 'io' is the input/output history of an agent-bridge worker
 // (pi / codex).
-export type WorkerDetailTab = 'info' | 'mounts' | 'readme' | 'io' | 'context' | 'model' | 'programs' | 'workspaces' | 'events' | 'perms'
+export type WorkerDetailTab = 'info' | 'mounts' | 'readme' | 'io' | 'context' | 'model' | 'programs' | 'workspaces' | 'events' | 'perms' | (string & {})
 
 // WorkerSkill is one skill a workspace worker exposes in its mounts: the
 // SKILL.md frontmatter metadata plus the directory to read for instructions.
