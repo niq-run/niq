@@ -23,98 +23,123 @@ Standalone is niq's single-machine deployment form:
 
 ## 2. Overall architecture
 
-The diagram centers on the current standalone form. **Green** is the deployment-agnostic core shared layer;
-**blue** is standalone-specific assembly; **grey** is external participants/processes and local storage.
+The diagram shows **real module responsibilities and runtime relationships**: **blue** is standalone-assembled
+modules, **green** is reused core modules, **grey** is external participants, and **orange** is project disk.
+Arrows represent runtime calls, event flow, or data flow — not Go interface dependencies. Inside the project
+process, `project.runAssembly` is the composition root that creates and wires modules and performs initial recovery.
 
 ```mermaid
 flowchart TB
-  classDef shared fill:#e6f4ea,stroke:#2e7d32,color:#14532d
-  classDef standalone fill:#e8f1fb,stroke:#1565c0,color:#0d47a1
   classDef external fill:#f3f4f6,stroke:#6b7280,color:#374151
+  classDef standalone fill:#e8f1fb,stroke:#1565c0,color:#0d47a1
+  classDef core fill:#e6f4ea,stroke:#2e7d32,color:#14532d
   classDef storage fill:#fff7e6,stroke:#b45309,color:#78350f
 
-  subgraph EXT["External / host boundary"]
-    human["User · CLI · WebUI<br/>HTTP / SSE"]
+  subgraph EXT["External participants / host boundary"]
+    human["User · CLI · WebUI"]
     third["Third-party / unmanaged worker"]
     child["managed-process child<br/>npx / codex / pi ..."]
     llm["LLM provider"]
   end
 
-  subgraph SA["Standalone assembly and local control plane"]
-    api["api.Server<br/>/api/input · /api/workers · SSE"]
-    assembly["project.runAssembly<br/>composition root"]
-    cp["ControlPlane"]
-    local["localState<br/>locks · protected · builtins · ephemeral"]
-    mctl["manifestController<br/>ManifestController"]
-    lctl["lifecycleController<br/>LifecycleController"]
-    bid["busidentity.Controller<br/>IdentityController"]
-    builtin["builtin.Registry + Builders<br/>BuildContext · inject"]
-    process["worker/process<br/>Supervisor · Provision"]
-    creds["credentials.Store"]
+  subgraph GW["gateway process (single-machine control plane)"]
+    gateway["gateway<br/>project registry · auth · static assets · reverse proxy"]
   end
 
-  subgraph CORE["core shared layer (deployment-agnostic)"]
-    contracts["core/itfs<br/>worker · bus · event contracts"]
-    mailbox["core/runtime/mailbox<br/>bounded FIFO · window=1 · Ack · expiry filtering"]
-    baseworker["core/kit/baseworker<br/>BaseWorker · Inbox"]
-    workers["core/workers/*<br/>host · directory · history · timer · program<br/>reason · workspace · mcp · niq · credential · user"]
-    lifecycle["core/runtime/lifecycle<br/>shared local instance management"]
-    eventbus["core/runtime/eventbus<br/>Engine · IdentityTable · TokenSigner"]
-    transport["core/runtime/transport<br/>inprocess · httptrans"]
+  subgraph PROJ["Project process (one per project; assembled by project.runAssembly)"]
+    api["project/api.Server<br/>project HTTP / SSE data port"]
+    userw["user worker<br/>bus handle for the human voice"]
+    host["host worker<br/>worker declaration / lifecycle protocol entry"]
+
+    subgraph CP["worker.ControlPlane (worker control plane)"]
+      manifest["manifestController<br/>declaration read/write · validation · archive"]
+      lifecycle["lifecycleController<br/>dispatch by placement: start / stop / suspend / resume"]
+      local["localState<br/>shared dependencies · per-id locks · builtin roster"]
+    end
+
+    builtin["builtin.Registry + Builders<br/>build workers by type · inject mailbox / credentials / hooks"]
+    identity["busidentity.Controller<br/>identity · ACL · credentials · runtime projection"]
+    process["worker/process.Supervisor<br/>managed-process spawn · supervise · restart"]
+    eventbus["eventbus.Engine<br/>routing · subscription matching · ACL · event log"]
+    transport["transport<br/>in-process channel · HTTP / SSE bus"]
+    inbox["mailbox + baseworker Inbox<br/>per activation: bounded FIFO · window=1 · Ack"]
+    workers["core/workers/*<br/>directory · history · timer · program<br/>reason · workspace · mcp · niq · credential ..."]
   end
 
-  disk[("Project disk<br/>workers.json · identities.json<br/>state · events.db")]
+  subgraph STORE["Project disk"]
+    disk[("workers.json · identities.json<br/>state/ · events.db · root_secret")]
+  end
 
-  human -->|"HTTP / SSE"| api
-  api -->|"publish worker.input<br/>(user worker)"| eventbus
-  eventbus -->|"events / SSE"| api
+  human -->|"HTTP / SSE"| gateway
+  gateway -->|"reverse proxy to project port"| api
 
-  assembly --> api
-  assembly --> cp
-  assembly --> builtin
-  assembly --> process
-  assembly --> bid
-  assembly --> creds
+  api -->|"human input / events / approvals"| userw
+  api -->|"worker control / declaration requests"| host
+  api -->|"ACL edits"| identity
+  api -->|"read events / history"| eventbus
+  api -->|"read worker declarations / state"| manifest
+  eventbus -->|"live SSE events"| api
 
-  cp --> local
-  mctl --> local
-  lctl --> local
-  mctl --> disk
-  bid --> disk
-  bid -->|"runtime identity projection"| eventbus
+  userw -->|"publish events"| transport
+  host -->|"declaration operations"| manifest
+  host -->|"lifecycle operations"| lifecycle
+  manifest -.->|"shared dependencies / locks"| local
+  lifecycle -.->|"shared dependencies / locks"| local
+  manifest -->|"persist"| disk
+  identity -->|"persist"| disk
+  identity -->|"identity / ACL projection"| eventbus
 
-  builtin -->|"EnsureIdentity / inject opener"| mctl
-  builtin --> bid
-  builtin --> workers
-
-  lctl --> lifecycle
-  lctl --> process
-  lctl --> bid
-  process --> child
-  child --> transport
-  third --> transport
+  lifecycle -->|"read declaration"| manifest
+  lifecycle -->|"in-process: build and start"| builtin
+  lifecycle -->|"managed-process: hand to supervisor"| process
+  lifecycle -->|"unmanaged-process: register identity / credential"| identity
+  builtin -->|"build worker"| workers
+  builtin -->|"inject MailboxOpener"| inbox
+  process -->|"spawn / supervise"| child
 
   eventbus <-->|"route / deliver"| transport
-  transport <-->|"WorkerSideChannel"| mailbox
-  mailbox -->|"Delivery{Event,Seq}"| baseworker
-  baseworker -->|"Ack(seq) + handler"| workers
+  transport -->|"deliver into activation inbox"| inbox
+  inbox -->|"dispatch / Ack"| workers
   workers -->|"Send / Broadcast"| transport
   workers -->|"LLM / tool calls"| llm
-
-  mailbox -.->|"ConfigPatcher.PatchConfig<br/>{subscribe: ...}"| contracts
-  contracts -.-> mctl
-  contracts -.-> lctl
-  contracts -.-> bid
-
-  baseworker -.->|"lazy restore · checkpoint"| lctl
+  child <-->|"HTTP / SSE bus"| transport
+  third <-->|"HTTP / SSE bus"| transport
 
   class human,third,child,llm external
+  class gateway,api,userw,host,manifest,lifecycle,local,builtin,identity,process standalone
+  class eventbus,transport,inbox,workers core
   class disk storage
-  class api,assembly,cp,local,mctl,lctl,bid,builtin,process,creds standalone
-  class contracts,mailbox,baseworker,workers,lifecycle,eventbus,transport shared
 ```
 
----
+### Module responsibilities
+
+| Module | Responsibility |
+|---|---|
+| `project.runAssembly` | Composition root: open project stores, create and wire modules, register built-in types, recover active workers |
+| `gateway` | Single-machine control plane: project list, auth, static assets, reverse proxy to project ports |
+| `project/api.Server` | Project HTTP / SSE data port: read events and worker views; write human input, events, approvals, ACLs, and worker control requests |
+| `user worker` | Bus handle for the human voice: publish input, events, and approval decisions onto the bus |
+| `host worker` | Worker declaration and lifecycle protocol entry: turn control requests into manifest / lifecycle operations |
+| `worker.ControlPlane` | Worker control plane: `manifestController` owns declarations, `lifecycleController` owns running instances, `localState` provides shared dependencies and locks |
+| `builtin.Registry + Builders` | Type table and constructors: build workers by type and inject mailbox, credentials, activity/durable hooks |
+| `busidentity.Controller` | Identity and permissions: persist identities/ACLs/credentials and project runtime identities into eventbus |
+| `worker/process.Supervisor` | Local OS child-process lifecycle: spawn, supervise, backoff restart, stop |
+| `eventbus.Engine` | Bus data plane: routing, subscription matching, ACL checks, reply/undelivered handling, event log |
+| `transport` | Worker connection layer: in-process channel and HTTP/SSE bus |
+| `mailbox + baseworker Inbox` | Per-activation inbox: bounded FIFO, window 1, expiry filtering, full-queue rejection, Ack advancement |
+| `core/workers/*` | Built-in finished workers: directory, history, timer, program, reason, workspace, mcp, niq, credential, etc. |
+| Project disk | All standalone durable state: declarations, identities, snapshots, events, signing root secret |
+
+### Main runtime paths
+
+1. **Human input**: user → gateway → project API → user worker → eventbus → target worker's mailbox → handler.
+2. **Declaration and lifecycle control**: project API → host worker → manifestController / lifecycleController →
+   persist declaration, or start/stop/suspend/resume workers through builder / supervisor / identity.
+3. **Worker send/receive**: workers send events through transport to eventbus; after routing, eventbus delivers through
+   transport into the target activation's mailbox, and the Inbox dispatches and calls `Ack(seq)` when done.
+4. **External workers**: managed-process children are spawned and supervised by the supervisor and connect to transport
+   over the HTTP bus; third-party/unmanaged workers dial into the HTTP bus themselves.
+5. **Startup and recovery**: `runAssembly` opens stores, creates modules, registers built-in types, then recovers workers from active manifests.
 
 ## 3. Assembly layer
 

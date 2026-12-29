@@ -21,100 +21,124 @@ standalone 是 niq 的单机部署形态：
 
 ---
 
-## 2. 总体架构图
+## 2. 总体架构
 
-下图以当前 standalone 为中心。**绿色**是部署无关的 core 共享层；**蓝色**是 standalone 专用装配；
-**灰色**是外部参与者/进程与本地存储。
+下图按**真实的模块职责与运行关系**展示：**蓝色**是 standalone 自己装配的模块，**绿色**是复用的 core
+通用模块，**灰色**是外部参与者，**橙色**是项目磁盘。箭头表示运行时调用、事件流或数据流，而不是 Go
+接口依赖关系。项目进程内由 `project.runAssembly` 作为组合根完成模块创建、接线与初始恢复。
 
 ```mermaid
 flowchart TB
-  classDef shared fill:#e6f4ea,stroke:#2e7d32,color:#14532d
-  classDef standalone fill:#e8f1fb,stroke:#1565c0,color:#0d47a1
   classDef external fill:#f3f4f6,stroke:#6b7280,color:#374151
+  classDef standalone fill:#e8f1fb,stroke:#1565c0,color:#0d47a1
+  classDef core fill:#e6f4ea,stroke:#2e7d32,color:#14532d
   classDef storage fill:#fff7e6,stroke:#b45309,color:#78350f
 
-  subgraph EXT["外部 / 宿主边界"]
-    human["用户 · CLI · WebUI<br/>HTTP / SSE"]
+  subgraph EXT["外部参与者 / 宿主边界"]
+    human["用户 · CLI · WebUI"]
     third["三方 / unmanaged worker"]
     child["managed-process 子进程<br/>npx / codex / pi ..."]
     llm["LLM Provider"]
   end
 
-  subgraph SA["Standalone 装配与本地控制面"]
-    api["api.Server<br/>/api/input · /api/workers · SSE"]
-    assembly["project.runAssembly<br/>组合根"]
-    cp["ControlPlane"]
-    local["localState<br/>locks · protected · builtins · ephemeral"]
-    mctl["manifestController<br/>ManifestController"]
-    lctl["lifecycleController<br/>LifecycleController"]
-    bid["busidentity.Controller<br/>IdentityController"]
-    builtin["builtin.Registry + Builders<br/>BuildContext · inject"]
-    process["worker/process<br/>Supervisor · Provision"]
-    creds["credentials.Store"]
+  subgraph GW["gateway 进程（单机控制平面）"]
+    gateway["gateway<br/>项目列表 · 认证 · 静态资源 · 反向代理"]
   end
 
-  subgraph CORE["core 共享层（deployment-agnostic）"]
-    contracts["core/itfs<br/>worker · bus · event 契约"]
-    mailbox["core/runtime/mailbox<br/>有界 FIFO · 窗口=1 · Ack · 过期过滤"]
-    baseworker["core/kit/baseworker<br/>BaseWorker · Inbox"]
-    workers["core/workers/*<br/>host · directory · history · timer · program<br/>reason · workspace · mcp · niq · credential · user"]
-    lifecycle["core/runtime/lifecycle<br/>通用本地实例管理"]
-    eventbus["core/runtime/eventbus<br/>Engine · IdentityTable · TokenSigner"]
-    transport["core/runtime/transport<br/>inprocess · httptrans"]
+  subgraph PROJ["项目进程（每项目一个；由 project.runAssembly 装配）"]
+    api["project/api.Server<br/>项目 HTTP / SSE 数据端口"]
+    userw["user worker<br/>代表人类声音的总线句柄"]
+    host["host worker<br/>worker 声明 / 生命周期协议入口"]
+
+    subgraph CP["worker.ControlPlane（worker 控制面）"]
+      manifest["manifestController<br/>声明读写 · 校验 · 归档"]
+      lifecycle["lifecycleController<br/>按 placement 分发启动 / 停止 / 挂起 / 恢复"]
+      local["localState<br/>共享依赖 · per-id 锁 · builtin 名册"]
+    end
+
+    builtin["builtin.Registry + Builders<br/>按类型构建 worker · 注入 mailbox / 凭据等能力"]
+    identity["busidentity.Controller<br/>身份 · ACL · 凭据 · 运行时投影"]
+    process["worker/process.Supervisor<br/>managed-process 启动 · 监管 · 重启"]
+    eventbus["eventbus.Engine<br/>事件路由 · 订阅匹配 · ACL · 事件记录"]
+    transport["transport<br/>进程内 channel · HTTP / SSE 总线"]
+    inbox["mailbox + baseworker Inbox<br/>每次激活：有界 FIFO · 窗口=1 · Ack"]
+    workers["core/workers/*<br/>directory · history · timer · program<br/>reason · workspace · mcp · niq · credential ..."]
   end
 
-  disk[("项目磁盘<br/>workers.json · identities.json<br/>state · events.db")]
+  subgraph STORE["项目磁盘"]
+    disk[("workers.json · identities.json<br/>state/ · events.db · root_secret")]
+  end
 
-  human -->|"HTTP / SSE"| api
-  api -->|"publish worker.input<br/>(user worker)"| eventbus
-  eventbus -->|"events / SSE"| api
+  human -->|"HTTP / SSE"| gateway
+  gateway -->|"反向代理到项目端口"| api
 
-  assembly --> api
-  assembly --> cp
-  assembly --> builtin
-  assembly --> process
-  assembly --> bid
-  assembly --> creds
+  api -->|"人类输入 / 事件 / 审批"| userw
+  api -->|"worker 控制 / 声明请求"| host
+  api -->|"ACL 修改"| identity
+  api -->|"读取事件 / 历史"| eventbus
+  api -->|"读取 worker 声明 / 状态"| manifest
+  eventbus -->|"SSE 实时事件"| api
 
-  cp --> local
-  mctl --> local
-  lctl --> local
-  mctl --> disk
-  bid --> disk
-  bid -->|"runtime identity projection"| eventbus
+  userw -->|"发布事件"| transport
+  host -->|"声明操作"| manifest
+  host -->|"生命周期操作"| lifecycle
+  manifest -.->|"共享依赖 / 锁"| local
+  lifecycle -.->|"共享依赖 / 锁"| local
+  manifest -->|"持久化"| disk
+  identity -->|"持久化"| disk
+  identity -->|"身份 / ACL 投影"| eventbus
 
-  builtin -->|"EnsureIdentity / inject opener"| mctl
-  builtin --> bid
-  builtin --> workers
-
-  lctl --> lifecycle
-  lctl --> process
-  lctl --> bid
-  process --> child
-  child --> transport
-  third --> transport
+  lifecycle -->|"读取声明"| manifest
+  lifecycle -->|"in-process：构建并启动"| builtin
+  lifecycle -->|"managed-process：交给 supervisor"| process
+  lifecycle -->|"unmanaged-process：登记身份 / 凭据"| identity
+  builtin -->|"构建 worker"| workers
+  builtin -->|"注入 MailboxOpener"| inbox
+  process -->|"spawn / supervise"| child
 
   eventbus <-->|"路由 / 投递"| transport
-  transport <-->|"WorkerSideChannel"| mailbox
-  mailbox -->|"Delivery{Event,Seq}"| baseworker
-  baseworker -->|"Ack(seq) + handler"| workers
+  transport -->|"事件送入激活收件箱"| inbox
+  inbox -->|"Dispatch / Ack"| workers
   workers -->|"Send / Broadcast"| transport
   workers -->|"LLM / 工具调用"| llm
-
-  mailbox -.->|"ConfigPatcher.PatchConfig<br/>{subscribe: ...}"| contracts
-  contracts -.-> mctl
-  contracts -.-> lctl
-  contracts -.-> bid
-
-  baseworker -.->|"lazy restore · checkpoint"| lctl
+  child <-->|"HTTP / SSE 总线"| transport
+  third <-->|"HTTP / SSE 总线"| transport
 
   class human,third,child,llm external
+  class gateway,api,userw,host,manifest,lifecycle,local,builtin,identity,process standalone
+  class eventbus,transport,inbox,workers core
   class disk storage
-  class api,assembly,cp,local,mctl,lctl,bid,builtin,process,creds standalone
-  class contracts,mailbox,baseworker,workers,lifecycle,eventbus,transport shared
 ```
 
----
+### 模块职责
+
+| 模块 | 负责什么 |
+|---|---|
+| `project.runAssembly` | 组合根：打开项目存储、创建并接线各模块、注册内建类型、恢复 active worker |
+| `gateway` | 单机控制平面：项目列表、认证、静态资源、把请求反向代理到项目端口 |
+| `project/api.Server` | 项目 HTTP / SSE 数据端口：读事件与 worker 视图，写入人类输入、事件、审批、ACL 与 worker 控制请求 |
+| `user worker` | 人类声音在总线上的句柄：把输入、事件、审批决定发布到总线 |
+| `host worker` | worker 声明与生命周期协议入口：把控制请求转成 manifest / lifecycle 操作 |
+| `worker.ControlPlane` | worker 控制面：`manifestController` 管声明，`lifecycleController` 管运行实例，`localState` 提供共享依赖与锁 |
+| `builtin.Registry + Builders` | 类型表与构造器：按类型构建 worker，注入 mailbox、凭据、活动/持久化回调等能力 |
+| `busidentity.Controller` | 身份与权限：持久化身份/ACL/凭据，向 eventbus 投影运行时身份 |
+| `worker/process.Supervisor` | 本地 OS 子进程生命周期：启动、监管、退避重启、停止 |
+| `eventbus.Engine` | 总线数据面：路由、订阅匹配、ACL 检查、回复/未送达处理、事件记录 |
+| `transport` | worker 连接层：进程内 channel 与 HTTP/SSE 总线 |
+| `mailbox + baseworker Inbox` | 每次激活的收件箱：有界 FIFO、窗口 1、过期过滤、满队列拒绝、Ack 推进 |
+| `core/workers/*` | 内建成品 worker：directory、history、timer、program、reason、workspace、mcp、niq、credential 等 |
+| 项目磁盘 | standalone 的所有持久状态：声明、身份、状态快照、事件、签名根密钥 |
+
+### 主要运行链路
+
+1. **人类输入**：用户 → gateway → 项目 API → user worker → eventbus → 目标 worker 的 mailbox → handler。
+2. **声明与生命周期控制**：项目 API → host worker → manifestController / lifecycleController → 持久化声明或
+   通过 builder / supervisor / identity 启动、停止、挂起、恢复 worker。
+3. **worker 收发**：worker 通过 transport 向 eventbus 发送事件；eventbus 路由后经 transport 送入目标激活的
+   mailbox，由 Inbox 交付处理并在完成后 `Ack(seq)`。
+4. **外部 worker**：managed-process 子进程由 supervisor 启动和监管，并通过 HTTP 总线连接 transport；
+   三方/unmanaged worker 自己拨入 HTTP 总线。
+5. **启动与恢复**：`runAssembly` 打开存储、创建各模块并注册内建类型，然后按 active manifest 恢复 worker。
 
 ## 3. 装配层
 
