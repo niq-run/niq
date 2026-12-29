@@ -1051,10 +1051,6 @@ func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.
 			}
 			target, _ := reqArgs["target"].(string)
 			eventType, _ := reqArgs["event"].(string)
-			args, _ := reqArgs["arguments"].(map[string]any)
-			if args == nil {
-				args = map[string]any{}
-			}
 			// A generalized call is NOT gated on a local capability table: the
 			// model learns (target, event, arguments) from the target's
 			// worker.discover and sends the event straight out.
@@ -1069,6 +1065,13 @@ func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.
 			if !w.MayAddress(target) {
 				log.Printf("[reason %s] request to %s refused: outside collaboration scope", w.ID(), target)
 				w.failToolCall(tc, "request: "+target+" is outside this worker's collaboration scope.")
+				continue
+			}
+			args, argIssue, ok := requestArguments(reqArgs)
+			if !ok {
+				log.Printf("[reason %s] request call %s has invalid arguments structure: %s (raw=%s)",
+					w.ID(), tc.ToolCallID, argIssue, previewToolArgs(tc.ToolArguments))
+				w.failToolCall(tc, "request: "+argIssue+".\nRaw arguments: "+rawToolArgsForResult(tc.ToolArguments))
 				continue
 			}
 			logRequestNestedArgs(w, traceID, tc.ToolCallID, target, eventType, args, tc.ToolArguments)

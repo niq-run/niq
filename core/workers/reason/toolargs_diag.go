@@ -2,6 +2,7 @@ package reason
 
 import (
 	"encoding/json"
+	"fmt"
 	"log"
 	"sort"
 	"strconv"
@@ -146,6 +147,57 @@ func missingRequiredKeys(params map[string]any, args map[string]any) []string {
 	}
 	sort.Strings(missing)
 	return missing
+}
+
+// jsonValueTypeName names a decoded JSON value's type for error/diagnostic text.
+func jsonValueTypeName(v any) string {
+	switch v.(type) {
+	case nil:
+		return "null"
+	case map[string]any:
+		return "object"
+	case []any:
+		return "array"
+	case string:
+		return "string"
+	case float64:
+		return "number"
+	case bool:
+		return "boolean"
+	default:
+		return fmt.Sprintf("%T", v)
+	}
+}
+
+// requestArguments validates the generalized request tool's `arguments` field.
+// It must be a JSON object when present; a missing field is allowed only when
+// no unexpected wrapper keys (e.g. request/params) were supplied, so a
+// zero-argument event can still be invoked without arguments.
+func requestArguments(reqArgs map[string]any) (map[string]any, string, bool) {
+	raw, present := reqArgs["arguments"]
+	if !present {
+		var unknown []string
+		for k := range reqArgs {
+			switch k {
+			case "target", "event", "async":
+			default:
+				unknown = append(unknown, k)
+			}
+		}
+		if len(unknown) > 0 {
+			sort.Strings(unknown)
+			return nil, `missing "arguments" (unexpected key(s): ` + strings.Join(unknown, ", ") + `)`, false
+		}
+		return map[string]any{}, "", true
+	}
+	if raw == nil {
+		return nil, "arguments must be a JSON object, got null", false
+	}
+	args, ok := raw.(map[string]any)
+	if !ok {
+		return nil, "arguments must be a JSON object, got " + jsonValueTypeName(raw), false
+	}
+	return args, "", true
 }
 
 // rawToolArgsForResult renders the model's raw argument text for an error

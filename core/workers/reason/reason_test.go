@@ -298,6 +298,81 @@ func TestRequestToolMissingTargetFails(t *testing.T) {
 	}
 }
 
+// TestRequestToolInvalidArgumentsStructureFails verifies the generalized
+// request tool rejects malformed argument shapes before dispatching: a
+// non-object arguments value, or a wrong wrapper key with no arguments field,
+// fails locally with an explanatory error containing the raw model output.
+func TestRequestToolInvalidArgumentsStructureFails(t *testing.T) {
+	cases := []struct {
+		name string
+		args map[string]any
+		want string
+	}{
+		{"arguments string", map[string]any{"target": "workspace", "event": "bash", "arguments": `{"command":"ls"}`}, "arguments must be a JSON object, got string"},
+		{"arguments array", map[string]any{"target": "workspace", "event": "bash", "arguments": []any{"ls"}}, "arguments must be a JSON object, got array"},
+		{"arguments null", map[string]any{"target": "workspace", "event": "bash", "arguments": nil}, "arguments must be a JSON object, got null"},
+		{"wrong wrapper request", map[string]any{"target": "workspace", "event": "bash", "request": map[string]any{"command": "ls"}}, `missing "arguments" (unexpected key(s): request)`},
+		{"wrong wrapper params async", map[string]any{"target": "workspace", "event": "bash", "params": map[string]any{"command": "ls"}, "async": true}, `missing "arguments" (unexpected key(s): params)`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ch := newTestChannel()
+			prov := &staticProvider{msg: llm.Message{Role: llm.RoleAssistant, StopReason: "stop",
+				Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "ok"}}}}
+			w := newTestWorker(prov, ch)
+			w.Register(baseworker.Extension{Event: TypeRequest, Internal: true, Description: "forward a call"}, func(event.Event) {})
+
+			raw, _ := json.Marshal(tc.args)
+			call := llm.ContentBlock{Type: llm.ContentToolCall, ToolCallID: "c1", ToolName: "request", ToolArguments: string(raw)}
+			w.transcript.Apply(transcript.ToolPlaceholdersPatch{Calls: []llm.ContentBlock{call}})
+			w.mu.Lock()
+			w.handleToolCalls(context.Background(), []llm.ContentBlock{call}, "trace1")
+
+			if n := len(ch.eventsOf("bash")); n != 0 {
+				t.Fatalf("malformed request was dispatched: %d bash event(s)", n)
+			}
+			var result llm.Message
+			for _, m := range w.transcript.Render() {
+				if m.Role == llm.RoleToolResult && m.ToolCallID == "c1" {
+					result = m
+				}
+			}
+			if !result.IsError {
+				t.Fatalf("malformed request did not produce an error tool_result: %+v", result)
+			}
+			text := result.Content[0].Text
+			if !strings.Contains(text, tc.want) || !strings.Contains(text, "Raw arguments:") {
+				t.Fatalf("error tool_result = %q, want substring %q + raw arguments", text, tc.want)
+			}
+			waitCond(t, 2*time.Second, func() bool { return len(ch.eventsOf(TypeReasonEnd)) > 0 }, "follow-up round")
+		})
+	}
+}
+
+// TestRequestToolMissingArgumentsObjectAllowed verifies a request with no
+// arguments key and only the normal target/event keys still dispatches an
+// empty argument object (needed for zero-argument capabilities).
+func TestRequestToolMissingArgumentsObjectAllowed(t *testing.T) {
+	ch := newTestChannel()
+	prov := &staticProvider{msg: llm.Message{Role: llm.RoleAssistant, StopReason: "stop"}}
+	w := newTestWorker(prov, ch)
+	w.Register(baseworker.Extension{Event: TypeRequest, Internal: true, Description: "forward a call"}, func(event.Event) {})
+
+	raw, _ := json.Marshal(map[string]any{"target": "workspace", "event": "bash"})
+	call := llm.ContentBlock{Type: llm.ContentToolCall, ToolCallID: "c1", ToolName: "request", ToolArguments: string(raw)}
+	w.transcript.Apply(transcript.ToolPlaceholdersPatch{Calls: []llm.ContentBlock{call}})
+	w.mu.Lock()
+	w.handleToolCalls(context.Background(), []llm.ContentBlock{call}, "trace1")
+
+	events := ch.eventsOf("bash")
+	if len(events) != 1 || events[0].RequestId != "c1" {
+		t.Fatalf("zero-argument request dispatch = %+v, want one bash event", events)
+	}
+	if len(events[0].Payload) != 0 {
+		t.Fatalf("zero-argument request payload = %v, want empty", events[0].Payload)
+	}
+}
+
 // TestHandleToolCallsUnknownFails verifies an unknown tool (not discovered) is
 // NOT dispatched and is failed in place: the placeholder is replaced by an
 // error tool_result (the same shape as any tool that returns an error), with no
