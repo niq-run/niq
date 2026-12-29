@@ -23,9 +23,13 @@ standalone 是 niq 的单机部署形态：
 
 ## 2. 总体架构
 
-下图按**真实的模块职责与运行关系**展示：**蓝色**是 standalone 自己装配的模块，**绿色**是复用的 core
-通用模块，**灰色**是外部参与者，**橙色**是项目磁盘。箭头表示运行时调用、事件流或数据流，而不是 Go
-接口依赖关系。项目进程内由 `project.runAssembly` 作为组合根完成模块创建、接线与初始恢复。
+下图按**模块职责与运行关系**展示，并明确区分 **装配层** 与 **Worker 运行层**：
+
+- **装配层**（蓝色）：standalone 专属的入口、控制面、类型注册/构建、身份与进程监管，负责把 core 模块装成可运行的项目进程；
+- **Worker 运行层**（绿色）：core 复用的总线、传输、收件箱、生命周期管理与 worker 执行体，只关心事件如何路由、投递和执行；
+- **外围**：gateway、外部参与者与项目磁盘。
+
+箭头表示运行时调用、事件流或数据流，而不是 Go 接口依赖关系。`project.runAssembly` 是组合根，启动时打开存储、创建并接线两层模块、注册内建类型并恢复 active worker。
 
 ```mermaid
 flowchart TB
@@ -45,10 +49,8 @@ flowchart TB
     gateway["gateway<br/>项目列表 · 认证 · 静态资源 · 反向代理"]
   end
 
-  subgraph PROJ["项目进程（每项目一个；由 project.runAssembly 装配）"]
+  subgraph ASM["项目进程 · 装配层（standalone 专属）"]
     api["project/api.Server<br/>项目 HTTP / SSE 数据端口"]
-    userw["user worker<br/>代表人类声音的总线句柄"]
-    host["host worker<br/>worker 声明 / 生命周期协议入口"]
 
     subgraph CP["worker.ControlPlane（worker 控制面）"]
       manifest["manifestController<br/>声明读写 · 校验 · 归档"]
@@ -59,10 +61,16 @@ flowchart TB
     builtin["builtin.Registry + Builders<br/>按类型构建 worker · 注入 mailbox / 凭据等能力"]
     identity["busidentity.Controller<br/>身份 · ACL · 凭据 · 运行时投影"]
     process["worker/process.Supervisor<br/>managed-process 启动 · 监管 · 重启"]
+  end
+
+  subgraph RT["项目进程 · Worker 运行层（core 复用）"]
     eventbus["eventbus.Engine<br/>事件路由 · 订阅匹配 · ACL · 事件记录"]
     transport["transport<br/>进程内 channel · HTTP / SSE 总线"]
+    lifecycleMgr["core/runtime/lifecycle<br/>本地 in-process 实例管理：connect · build · start · snapshot"]
     inbox["mailbox + baseworker Inbox<br/>每次激活：有界 FIFO · 窗口=1 · Ack"]
-    workers["core/workers/*<br/>directory · history · timer · program<br/>reason · workspace · mcp · niq · credential ..."]
+    host["host worker（core/workers/host）<br/>worker 声明 / 生命周期协议入口"]
+    userw["user worker（core/workers/user）<br/>代表人类声音的总线句柄"]
+    workers["其他 core/workers/*<br/>directory · history · timer · program<br/>reason · workspace · mcp · niq · credential ..."]
   end
 
   subgraph STORE["项目磁盘"]
@@ -89,7 +97,8 @@ flowchart TB
   identity -->|"身份 / ACL 投影"| eventbus
 
   lifecycle -->|"读取声明"| manifest
-  lifecycle -->|"in-process：构建并启动"| builtin
+  lifecycle -->|"in-process：交给 lifecycle 管理器"| lifecycleMgr
+  lifecycleMgr -->|"Builder：connect / build / start"| builtin
   lifecycle -->|"managed-process：交给 supervisor"| process
   lifecycle -->|"unmanaged-process：登记身份 / 凭据"| identity
   builtin -->|"构建 worker"| workers
@@ -99,46 +108,48 @@ flowchart TB
   eventbus <-->|"路由 / 投递"| transport
   transport -->|"事件送入激活收件箱"| inbox
   inbox -->|"Dispatch / Ack"| workers
+  inbox -->|"Dispatch / Ack"| host
+  inbox -->|"Dispatch / Ack"| userw
   workers -->|"Send / Broadcast"| transport
   workers -->|"LLM / 工具调用"| llm
   child <-->|"HTTP / SSE 总线"| transport
   third <-->|"HTTP / SSE 总线"| transport
 
   class human,third,child,llm external
-  class gateway,api,userw,host,manifest,lifecycle,local,builtin,identity,process standalone
-  class eventbus,transport,inbox,workers core
+  class gateway,api,manifest,lifecycle,local,builtin,identity,process standalone
+  class eventbus,transport,lifecycleMgr,inbox,host,userw,workers core
   class disk storage
 ```
 
 ### 模块职责
 
-| 模块 | 负责什么 |
-|---|---|
-| `project.runAssembly` | 组合根：打开项目存储、创建并接线各模块、注册内建类型、恢复 active worker |
-| `gateway` | 单机控制平面：项目列表、认证、静态资源、把请求反向代理到项目端口 |
-| `project/api.Server` | 项目 HTTP / SSE 数据端口：读事件与 worker 视图，写入人类输入、事件、审批、ACL 与 worker 控制请求 |
-| `user worker` | 人类声音在总线上的句柄：把输入、事件、审批决定发布到总线 |
-| `host worker` | worker 声明与生命周期协议入口：把控制请求转成 manifest / lifecycle 操作 |
-| `worker.ControlPlane` | worker 控制面：`manifestController` 管声明，`lifecycleController` 管运行实例，`localState` 提供共享依赖与锁 |
-| `builtin.Registry + Builders` | 类型表与构造器：按类型构建 worker，注入 mailbox、凭据、活动/持久化回调等能力 |
-| `busidentity.Controller` | 身份与权限：持久化身份/ACL/凭据，向 eventbus 投影运行时身份 |
-| `worker/process.Supervisor` | 本地 OS 子进程生命周期：启动、监管、退避重启、停止 |
-| `eventbus.Engine` | 总线数据面：路由、订阅匹配、ACL 检查、回复/未送达处理、事件记录 |
-| `transport` | worker 连接层：进程内 channel 与 HTTP/SSE 总线 |
-| `mailbox + baseworker Inbox` | 每次激活的收件箱：有界 FIFO、窗口 1、过期过滤、满队列拒绝、Ack 推进 |
-| `core/workers/*` | 内建成品 worker：directory、history、timer、program、reason、workspace、mcp、niq、credential 等 |
-| 项目磁盘 | standalone 的所有持久状态：声明、身份、状态快照、事件、签名根密钥 |
+| 模块 | 所属层 | 负责什么 |
+|---|---|---|
+| `project.runAssembly` | 装配层（组合根） | 打开项目存储、创建并接线两层模块、注册内建类型、恢复 active worker |
+| `gateway` | 外围接入 | 单机控制平面：项目列表、认证、静态资源、把请求反向代理到项目端口 |
+| `project/api.Server` | 装配层（入口） | 项目 HTTP / SSE 数据端口：读事件与 worker 视图，写入输入、事件、审批、ACL 与 worker 控制请求 |
+| `worker.ControlPlane` | 装配层 | worker 控制面：`manifestController` 管声明，`lifecycleController` 管运行实例，`localState` 提供共享依赖与锁 |
+| `builtin.Registry + Builders` | 装配层 | 类型表与构造器：按类型构建 worker，注入 mailbox、凭据、活动/持久化回调等能力 |
+| `busidentity.Controller` | 装配层 | 身份与权限：持久化身份/ACL/凭据，向 eventbus 投影运行时身份 |
+| `worker/process.Supervisor` | 装配层 | 本地 OS 子进程生命周期：启动、监管、退避重启、停止 |
+| `core/runtime/lifecycle` | Worker 运行层 | 本地 in-process 实例管理：connect、build、start、snapshot、restore |
+| `eventbus.Engine` | Worker 运行层 | 总线数据面：路由、订阅匹配、ACL 检查、回复/未送达处理、事件记录 |
+| `transport` | Worker 运行层 | worker 连接层：进程内 channel 与 HTTP/SSE 总线 |
+| `mailbox + baseworker Inbox` | Worker 运行层 | 每次激活的收件箱：有界 FIFO、窗口 1、过期过滤、满队列拒绝、Ack 推进 |
+| `host worker` / `user worker` | Worker 运行层（内建 / app-hosted） | 控制协议入口 / 人类声音句柄，本身都是总线上的 worker |
+| 其他 `core/workers/*` | Worker 运行层 | 内建成品 worker：directory、history、timer、program、reason、workspace、mcp、niq、credential 等 |
+| 项目磁盘 | 持久化 | standalone 的所有持久状态：声明、身份、状态快照、事件、签名根密钥 |
 
 ### 主要运行链路
 
-1. **人类输入**：用户 → gateway → 项目 API → user worker → eventbus → 目标 worker 的 mailbox → handler。
-2. **声明与生命周期控制**：项目 API → host worker → manifestController / lifecycleController → 持久化声明或
-   通过 builder / supervisor / identity 启动、停止、挂起、恢复 worker。
+1. **人类输入**：用户 → gateway → 项目 API → user worker → transport / eventbus → 目标 worker 的 mailbox → handler。
+2. **声明与生命周期控制**：项目 API → host worker → manifestController / lifecycleController；控制器持久化声明，
+   或在 in-process 交给 `core/runtime/lifecycle` + builder，在 managed-process 交给 supervisor，在 unmanaged 登记身份。
 3. **worker 收发**：worker 通过 transport 向 eventbus 发送事件；eventbus 路由后经 transport 送入目标激活的
    mailbox，由 Inbox 交付处理并在完成后 `Ack(seq)`。
 4. **外部 worker**：managed-process 子进程由 supervisor 启动和监管，并通过 HTTP 总线连接 transport；
    三方/unmanaged worker 自己拨入 HTTP 总线。
-5. **启动与恢复**：`runAssembly` 打开存储、创建各模块并注册内建类型，然后按 active manifest 恢复 worker。
+5. **启动与恢复**：`runAssembly` 打开存储、创建两层模块并注册内建类型，然后按 active manifest 恢复 worker。
 
 ## 3. 装配层
 
