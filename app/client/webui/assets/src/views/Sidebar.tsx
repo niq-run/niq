@@ -2774,7 +2774,7 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
               lineHeight: 1, cursor: 'pointer', whiteSpace: 'nowrap',
             }}
           >
-            <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" style={{ flexShrink: 0, display: 'block' }}>
+            <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" style={{ flexShrink: 0, display: 'block', transform: 'translateY(1px)' }}>
               {copiedBranchId === g.id ? (
                 <path d="M3 8.5l3.2 3.2L13 4.8" />
               ) : (
