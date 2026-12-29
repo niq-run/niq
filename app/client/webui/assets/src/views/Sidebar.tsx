@@ -1,4 +1,5 @@
 import { memo, useState, useRef, useEffect, useLayoutEffect, type CSSProperties, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import {useTheme, fontSizes, VIEW_HEADER_HEIGHT, sidebarHeaderHeight, SIDEBAR_SLIDE_MS, SIDEBAR_SLIDE_EASE, type Palette, type ColorScheme, POPUP_RADIUS, withAlphaColor } from '../theme'
 import { useI18n } from '../i18n'
 import { isTalkPartnerType, isTalkVisibleType, isReasonFamilyType, isWorkerAsleep, isWorkerWorking, asyncTrackedTools, canToggleWorkerSleep, type EventPayload, type WorkerInfo, type WorkerDetailTab, type ViewMode } from '../types'
@@ -806,7 +807,7 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
   // Folded groups in the selector's grouped view (workspace, tag, catch-all).
   // Persisted with the other selector preferences, so the fold survives a reload.
   const [collapsedWorkspaceGroups, setCollapsedWorkspaceGroups] = useState<Set<string>>(loadCollapsedWorkspaceGroups)
-  // Workspace whose branch icon was just clicked: the icon briefly turns into
+  // Workspace whose branch pill was just clicked: the icon briefly turns into
   // a check so the copy is visible without a separate toast.
   const [copiedBranchId, setCopiedBranchId] = useState<string | null>(null)
   const copiedBranchTimerRef = useRef<number | undefined>(undefined)
@@ -817,6 +818,49 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
       window.clearTimeout(copiedBranchTimerRef.current)
       copiedBranchTimerRef.current = window.setTimeout(() => setCopiedBranchId((cur) => (cur === workspaceId ? null : cur)), 1200)
     }).catch(() => {})
+  }
+  // Hover hint for the branch copy pill: same floating tip surface as the
+  // avatar badge, portalled so the sidebar's scroll clip cannot cut it off.
+  const [branchTip, setBranchTip] = useState<{
+    id: string; branch: string; left?: number; right?: number; top?: number; bottom?: number
+  } | null>(null)
+  const [branchTipMounted, setBranchTipMounted] = useState(false)
+  const [branchTipVisible, setBranchTipVisible] = useState(false)
+  useEffect(() => {
+    if (branchTip) {
+      setBranchTipMounted(true)
+      const raf = requestAnimationFrame(() => setBranchTipVisible(true))
+      return () => cancelAnimationFrame(raf)
+    }
+    setBranchTipVisible(false)
+    const timer = window.setTimeout(() => setBranchTipMounted(false), 160)
+    return () => window.clearTimeout(timer)
+  }, [branchTip])
+  useEffect(() => {
+    if (!branchTip) return
+    const close = () => setBranchTip(null)
+    // Only the sidebar's own scrolling (or the page moving) can detach the
+    // tip; a talk-pane scroll leaves the header where it is.
+    const onScroll = (e: Event) => {
+      const target = e.target
+      if (target === document || target === window || (target instanceof Element && target.closest('[data-sidebar-root]'))) close()
+    }
+    window.addEventListener('scroll', onScroll, true)
+    window.addEventListener('resize', close)
+    return () => {
+      window.removeEventListener('scroll', onScroll, true)
+      window.removeEventListener('resize', close)
+    }
+  }, [branchTip])
+  const showBranchTip = (e: ReactMouseEvent<HTMLSpanElement>, id: string, branch: string) => {
+    const r = e.currentTarget.getBoundingClientRect()
+    const rightHalf = r.left + r.width / 2 > window.innerWidth / 2
+    const below = r.bottom + 6 + 26 <= window.innerHeight
+    setBranchTip({
+      id, branch,
+      ...(rightHalf ? { right: window.innerWidth - r.right } : { left: r.left }),
+      ...(below ? { top: r.bottom + 6 } : { bottom: window.innerHeight - r.top + 6 }),
+    })
   }
   useEffect(() => { saveCollapsedWorkspaceGroups(collapsedWorkspaceGroups) }, [collapsedWorkspaceGroups])
   // The user's drag order for those groups; empty until the first drag, which
@@ -2667,7 +2711,10 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
         onClick={() => { if (showDetailHint) { onOpenDetail?.(g.id); return } toggleWorkspaceGroup(g.id) }}
         onMouseEnter={() => setHoverId('ws:' + g.id)}
         onMouseLeave={() => setHoverId(null)}
-        title={g.detail ? g.id : g.label}
+        // While the branch pill is hovered, its own portalled hint is the
+        // only tooltip: drop the native title so the browser's bubble cannot
+        // overlap it.
+        title={branchTip?.id === g.id ? undefined : (g.detail ? g.id : g.label)}
         style={{
           display: 'flex', alignItems: 'center', gap: 6,
           padding: `${workerItemPadY}px ${contentPadX}px`,
@@ -2690,10 +2737,9 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
           <span
             role="button"
             className="workspace-branch-copy"
-            title={copiedBranchId === g.id
-              ? t('sidebar.workerSelector.workspaceBranch.copied')
-              : t('sidebar.workerSelector.workspaceBranch.copy', { branch: g.branch })}
             aria-label={t('sidebar.workerSelector.workspaceBranch.copy', { branch: g.branch })}
+            onMouseEnter={(e) => showBranchTip(e, g.id, g.branch!)}
+            onMouseLeave={() => setBranchTip((cur) => (cur?.id === g.id ? null : cur))}
             onMouseDown={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation()
@@ -2719,7 +2765,30 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
                 </>
               )}
             </svg>
-            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>{g.branch}</span>
+            <span className="workspace-branch-copy-label" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0, paddingBottom: 2, marginBottom: -2 }}>{g.branch}</span>
+            {branchTip?.id === g.id && branchTipMounted && createPortal(
+              <span
+                aria-hidden
+                style={{
+                  position: 'fixed',
+                  ...(branchTip.left != null ? { left: branchTip.left } : { right: branchTip.right }),
+                  ...(branchTip.top != null ? { top: branchTip.top } : { bottom: branchTip.bottom }),
+                  zIndex: 500,
+                  padding: '3px 8px', borderRadius: 4, whiteSpace: 'nowrap', pointerEvents: 'none',
+                  background: colors.overlayBg, border: '1px solid ' + colors.border,
+                  boxShadow: 'var(--niq-popup-shadow)',
+                  color: colors.textDim, fontSize: fontSizes.xs, fontWeight: 'normal',
+                  fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif",
+                  opacity: branchTipVisible ? 1 : 0,
+                  transition: 'opacity 0.15s ease',
+                }}
+              >
+                {copiedBranchId === g.id
+                  ? t('sidebar.workerSelector.workspaceBranch.copied')
+                  : t('sidebar.workerSelector.workspaceBranch.copy', { branch: g.branch })}
+              </span>,
+              document.body,
+            )}
           </span>
         )}
         {/* An outlined chevron, not a solid triangle: down while open, right

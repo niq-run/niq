@@ -168,11 +168,13 @@ html, body {
 }
 
 /* Workspace branch copy pill: like the avatar badge, a dotted underline on
-   hover signals the click-to-copy affordance. */
-.workspace-branch-copy {
+   hover signals the click-to-copy affordance. Target the inline label itself:
+   WebKit does not propagate text-decoration from a flex container. */
+.workspace-branch-copy,
+.workspace-branch-copy-label {
   text-decoration: none;
 }
-.workspace-branch-copy:hover {
+.workspace-branch-copy:hover .workspace-branch-copy-label {
   text-decoration: underline;
   text-decoration-style: dotted;
   text-underline-offset: 2px;
