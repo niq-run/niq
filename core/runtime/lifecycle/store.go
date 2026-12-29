@@ -1,4 +1,4 @@
-package workerctl
+package lifecycle
 
 import (
 	"github.com/niq-run/niq/core/itfs/worker"
@@ -15,9 +15,9 @@ type StateRecord struct {
 }
 
 // WorkerStore is the persistence backend for managed workers' runtime state.
-// Manager calls SaveState on every lifecycle transition and LoadAll (or the
+// Controller calls SaveState on every lifecycle transition and LoadAll (or the
 // point-read extensions below) on recovery. The concrete implementation lives
-// in the assembly layer (project), which owns the storage layout — workerctl
+// in the assembly layer (project), which owns the storage layout — lifecycle
 // only depends on this contract.
 type WorkerStore interface {
 	// SaveState writes the worker's lifecycle state and latest snapshot.

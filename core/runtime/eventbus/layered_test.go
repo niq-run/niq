@@ -22,7 +22,6 @@ func ident(id string) corebus.Identity {
 	return corebus.Identity{
 		WorkerID:       id,
 		Type:           "mcp",
-		Credential:     "tok",
 		Remote:         true,
 		PublishAllow:   []event.PublishPattern{event.NewPublishPattern("*")},
 		SubscribeAllow: []event.EventPattern{{Type: "*"}},

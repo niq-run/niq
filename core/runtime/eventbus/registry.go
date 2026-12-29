@@ -1,8 +1,7 @@
 // Package eventbus provides the built-in bus engine implementation.
 //
 // It implements the core protocol interfaces defined in core/bus:
-//   - IdentityRegistry (in-memory for a running host; a file-backed variant
-//     exists for standalone use and tests)
+//   - IdentityTable (runtime live view; a file-backed variant exists for tests)
 //   - BusSideChannel / WorkerSideChannel (in-process transport)
 //   - Event routing (Send + Broadcast) via Engine
 package eventbus
@@ -19,15 +18,15 @@ import (
 	"github.com/niq-run/niq/core/itfs/event"
 )
 
-// FileIdentityRegistry implements corebus.IdentityRegistry backed by a JSON
+// FileIdentityRegistry implements IdentityTable backed by a JSON
 // file: read once on construction, rewritten on every mutation, reads served
 // from an in-memory map.
 //
-// It is NOT what a project uses. A project's durable identity source is the
-// bus control plane's store (core/runtime/busctl), and its runtime registry is a
-// MemoryIdentityRegistry seeded from that store at startup. This implementation
-// stays for a host that genuinely wants a standalone identity file (and for
-// bus-level tests).
+// It is a runtime/test identity table, not the authoritative identity control
+// plane. A project's durable identity source belongs to the deployment's
+// IdentityController implementation; a runtime registry (MemoryIdentityRegistry
+// or LayeredRegistry) is a local read model. This implementation stays for a
+// host that genuinely wants a local identity file and for bus-level tests.
 type FileIdentityRegistry struct {
 	mu         sync.RWMutex
 	path       string
@@ -78,7 +77,7 @@ func (r *FileIdentityRegistry) save() error {
 	return nil
 }
 
-// Register implements corebus.IdentityRegistry.
+// Register implements IdentityTable.
 func (r *FileIdentityRegistry) Register(id corebus.Identity) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -90,7 +89,7 @@ func (r *FileIdentityRegistry) Register(id corebus.Identity) error {
 	return r.save()
 }
 
-// Update implements corebus.IdentityRegistry.
+// Update implements IdentityTable.
 func (r *FileIdentityRegistry) Update(workerID string, pubAllow []event.PublishPattern, subAllow []event.EventPattern) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -105,7 +104,7 @@ func (r *FileIdentityRegistry) Update(workerID string, pubAllow []event.PublishP
 	return r.save()
 }
 
-// Revoke implements corebus.IdentityRegistry.
+// Revoke implements IdentityTable.
 func (r *FileIdentityRegistry) Revoke(workerID string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -117,7 +116,7 @@ func (r *FileIdentityRegistry) Revoke(workerID string) error {
 	return r.save()
 }
 
-// Lookup implements corebus.IdentityRegistry.
+// Lookup implements IdentityTable.
 func (r *FileIdentityRegistry) Lookup(workerID string) (corebus.Identity, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -125,7 +124,7 @@ func (r *FileIdentityRegistry) Lookup(workerID string) (corebus.Identity, bool) 
 	return id, ok
 }
 
-// List implements corebus.IdentityRegistry. The backing store is a map, whose
+// List implements IdentityTable. The backing store is a map, whose
 // iteration order is randomized by the Go runtime; sort by WorkerID so callers
 // (e.g. the WebUI worker list) get a stable, deterministic order.
 func (r *FileIdentityRegistry) List() []corebus.Identity {
@@ -145,5 +144,5 @@ func (r *FileIdentityRegistry) Close() error {
 	return nil
 }
 
-// Compile-time check: *FileIdentityRegistry implements IdentityRegistry.
-var _ corebus.IdentityRegistry = (*FileIdentityRegistry)(nil)
+// Compile-time check: *FileIdentityRegistry implements IdentityTable.
+var _ IdentityTable = (*FileIdentityRegistry)(nil)

@@ -1,4 +1,4 @@
-package workerctl
+package lifecycle
 
 import (
 	"context"
@@ -63,7 +63,7 @@ func (m *memoryStore) Delete(id string) error {
 	return nil
 }
 
-// testBuilder is the type registry a Manager receives: it maps a type label to
+// testBuilder is the type registry a Controller receives: it maps a type label to
 // a builder. Production keeps this table in the worker control plane; here it is
 // minimal.
 type testBuilder struct {
@@ -91,7 +91,7 @@ func (b *testBuilder) Build(cfg worker.WorkerConfig) (worker.SpawnSpec, error) {
 	return fn(cfg)
 }
 
-func newServiceWithStore(t *testing.T, _ string) (*Manager, *testBuilder) {
+func newServiceWithStore(t *testing.T, _ string) (*Controller, *testBuilder) {
 	t.Helper()
 	tb := newTestBuilder()
 	svc := New(Config{Store: newMemoryStore(), Build: tb.Build})
@@ -114,7 +114,7 @@ func registerFakeBuilder(tb *testBuilder) *[]*fakeWorker {
 	return &built
 }
 
-func workerStatus(svc *Manager, id string) worker.WorkerInfo {
+func workerStatus(svc *Controller, id string) worker.WorkerInfo {
 	for _, wi := range svc.List("") {
 		if wi.ID == id {
 			return wi

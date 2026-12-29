@@ -8,7 +8,7 @@ import (
 )
 
 // Worker is the contract for built-in Go workers running inside the
-// workerctl manager. External workers connect to the bus via UDS/WS and are
+// lifecycle.Controller. External workers connect to the bus via UDS/WS and are
 // not constrained by this interface.
 type Worker interface {
 	// ID returns the unique identifier of this Worker.
@@ -69,6 +69,15 @@ type WorkerConfig struct {
 	// Label is the worker's display name (备注名): what the UI shows instead
 	// of the id. Display metadata only — the id stays the identity on the bus.
 	Label string `json:"label,omitempty"`
+
+	// Subscribe is the worker's runtime subscription (its "attention"): the
+	// event patterns its mailbox matches and wakes on. Empty means NO extra
+	// narrowing: the effective subscription is the identity's SubscribeAllow.
+	// Non-empty narrows it (effective = Subscribe ∩ SubscribeAllow). It is a
+	// runtime preference, editable at runtime, NOT a bus ACL grant — the
+	// durable publish/subscribe grants live on the bus identity and arrive as
+	// the PublishAllow / SubscribeAllow seeds below.
+	Subscribe []event.EventPattern `json:"subscribe,omitempty"`
 
 	// PublishAllow / SubscribeAllow are a SEED for the worker's bus identity,
 	// handed to the builder when it first registers. The durable grants belong

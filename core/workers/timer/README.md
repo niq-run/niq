@@ -43,7 +43,7 @@ from the bus channel, starts `watch` and the durable-change loop, then
 ## Boundaries
 
 It does not persist itself: `OnDurableChange` is baseworker machinery, which the
-assembly turns into a `workerctl` checkpoint. It does not track whether a
+assembly turns into a `lifecycle.Controller` checkpoint. It does not track whether a
 timeout's watched calls succeeded — cancellation is the caller's move. A fire
 due while the worker was down is not replayed as such: on `Restore` a past
 `fire_at` fires immediately. It is no job queue; an `at` or `interval` reminder

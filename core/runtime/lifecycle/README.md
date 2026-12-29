@@ -1,6 +1,6 @@
-# workerctl — live worker instances and their lifecycle
+# lifecycle — live worker instances and their lifecycle
 
-`workerctl` owns what actually runs. It turns a serializable
+`lifecycle` owns what actually runs. It turns a serializable
 `worker.WorkerConfig` into a `worker.SpawnSpec` through an injected `Builder`,
 then builds, connects, starts, snapshots, suspends, resumes, restarts and
 destroys the instance. The control plane and the project assembly drive it, and
@@ -72,11 +72,11 @@ no event, subscription or ACL logic anywhere in this package.
 
 ## Place in the ladder, and a sketch
 
-It is `runtime/workerctl`: a mechanism above the transport, used by
+It is `runtime/lifecycle`: a mechanism above the transport, used by
 `app/standalone/worker/controlplane.go` and the workers' builders.
 
 ```go
-mgr := workerctl.New(workerctl.Config{Store: stateStore, Build: types.Build})
+mgr := lifecycle.New(lifecycle.Config{Store: stateStore, Build: types.Build})
 mgr.SetSpawnHook(declareWorker)          // func(worker.WorkerConfig) error
 if err := mgr.RecoverAll(ctx, configs, protect); err != nil { /* ... */ }
 
@@ -85,6 +85,6 @@ _ = mgr.Suspend("timer")
 _ = mgr.Resume(ctx, "timer")
 ```
 
-Three files: `lifecycle.go` (the `Manager` and every operation), `store.go`
+Three files: `lifecycle.go` (the `Controller` and every operation), `store.go`
 (`WorkerStore` and `StateRecord`), `manager_test.go` (recovery, restart,
 checkpoint, protection, rollback).

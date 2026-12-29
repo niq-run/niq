@@ -1,6 +1,6 @@
 package eventbus
 
-// LayeredRegistry layers an in-memory tier over a durable IdentityRegistry.
+// LayeredRegistry layers an in-memory tier over a durable IdentityTable.
 //
 // Its purpose is to host TEMPORARY identities — the third-party processes the
 // host itself launches (MCP stdio servers, custom agents). Those are trusted at
@@ -12,7 +12,7 @@ package eventbus
 // Durable identities (managed workers, provisioned-with-token remote peers)
 // continue to live in the underlying durable registry. Lookup consults memory
 // first, then durable; List merges both. Engine, transport server and builders
-// all keep using it through the same corebus.IdentityRegistry interface.
+// all keep using it through the same IdentityTable interface.
 //
 // A temp id may not shadow a durable one (and vice versa): both Register and
 // RegisterTemp reject collisions with the other tier, so id resolution is made
@@ -26,16 +26,16 @@ import (
 	"github.com/niq-run/niq/core/itfs/event"
 )
 
-// LayeredRegistry is a durable IdentityRegistry with a read-through
+// LayeredRegistry is a durable IdentityTable with a read-through
 // in-memory tier for temporary identities.
 type LayeredRegistry struct {
 	mu      sync.RWMutex
 	mem     map[string]corebus.Identity
-	durable corebus.IdentityRegistry
+	durable IdentityTable
 }
 
 // NewLayeredRegistry wraps durable with a memory tier.
-func NewLayeredRegistry(durable corebus.IdentityRegistry) *LayeredRegistry {
+func NewLayeredRegistry(durable IdentityTable) *LayeredRegistry {
 	return &LayeredRegistry{
 		mem:     make(map[string]corebus.Identity),
 		durable: durable,
@@ -64,7 +64,7 @@ func (r *LayeredRegistry) RevokeTemp(workerID string) {
 	r.mu.Unlock()
 }
 
-// Register implements IdentityRegistry: durable registration (refresh handled
+// Register implements IdentityTable: durable registration (refresh handled
 // by the caller), refusing when a temp identity already owns the id.
 func (r *LayeredRegistry) Register(id corebus.Identity) error {
 	r.mu.Lock()
@@ -76,7 +76,7 @@ func (r *LayeredRegistry) Register(id corebus.Identity) error {
 	return r.durable.Register(id)
 }
 
-// Update implements IdentityRegistry against whichever tier owns the id.
+// Update implements IdentityTable against whichever tier owns the id.
 func (r *LayeredRegistry) Update(workerID string, pubAllow []event.PublishPattern, subAllow []event.EventPattern) error {
 	r.mu.Lock()
 	if _, ok := r.mem[workerID]; ok {
@@ -91,7 +91,7 @@ func (r *LayeredRegistry) Update(workerID string, pubAllow []event.PublishPatter
 	return r.durable.Update(workerID, pubAllow, subAllow)
 }
 
-// Revoke implements IdentityRegistry against whichever tier owns the id.
+// Revoke implements IdentityTable against whichever tier owns the id.
 func (r *LayeredRegistry) Revoke(workerID string) error {
 	r.mu.Lock()
 	if _, ok := r.mem[workerID]; ok {
@@ -103,7 +103,7 @@ func (r *LayeredRegistry) Revoke(workerID string) error {
 	return r.durable.Revoke(workerID)
 }
 
-// Lookup implements IdentityRegistry: memory tier first, then durable.
+// Lookup implements IdentityTable: memory tier first, then durable.
 func (r *LayeredRegistry) Lookup(workerID string) (corebus.Identity, bool) {
 	r.mu.RLock()
 	if id, ok := r.mem[workerID]; ok {
@@ -114,7 +114,7 @@ func (r *LayeredRegistry) Lookup(workerID string) (corebus.Identity, bool) {
 	return r.durable.Lookup(workerID)
 }
 
-// List implements IdentityRegistry: merged, stable (id-sorted) view of both
+// List implements IdentityTable: merged, stable (id-sorted) view of both
 // tiers.
 func (r *LayeredRegistry) List() []corebus.Identity {
 	r.mu.RLock()
@@ -127,4 +127,4 @@ func (r *LayeredRegistry) List() []corebus.Identity {
 }
 
 // Compile-time check.
-var _ corebus.IdentityRegistry = (*LayeredRegistry)(nil)
+var _ IdentityTable = (*LayeredRegistry)(nil)

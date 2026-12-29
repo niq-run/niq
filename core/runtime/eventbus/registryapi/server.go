@@ -1,7 +1,7 @@
-// Package registryapi provides an HTTP API for managing the IdentityRegistry.
+// Package registryapi provides an HTTP API for managing a runtime IdentityTable.
 //
 // It allows remote control plane tools to register and revoke worker
-// identities. Listing is exposed by the interface (IdentityRegistry.List) but
+// identities. Listing is exposed by the interface (IdentityTable.List) but
 // this endpoint is not wired to it yet. All requests are authenticated via
 // API key.
 //
@@ -24,6 +24,7 @@ import (
 
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
+	"github.com/niq-run/niq/core/runtime/eventbus"
 )
 
 // ── API Key Store ──
@@ -124,7 +125,7 @@ func generateKey() (string, error) {
 
 // ── HTTP Server ──
 
-// Server is the HTTP API server for the IdentityRegistry.
+// Server is the HTTP API server for a runtime IdentityTable.
 //
 // Endpoints:
 //
@@ -138,15 +139,15 @@ func generateKey() (string, error) {
 //
 // All endpoints except /keys require an API key in the Authorization header.
 type Server struct {
-	registry corebus.IdentityRegistry
+	registry eventbus.IdentityTable
 	keys     *keyStore
 	addr     string
 	mux      *stdhttp.ServeMux
 }
 
-// NewServer creates an HTTP API server for the IdentityRegistry.
+// NewServer creates an HTTP API server for a runtime IdentityTable.
 // The API keys are stored in the given keyPath (e.g., ~/.niq/id/api_keys.json).
-func NewServer(registry corebus.IdentityRegistry, keyPath, addr string) (*Server, error) {
+func NewServer(registry eventbus.IdentityTable, keyPath, addr string) (*Server, error) {
 	ks, err := loadKeyStore(keyPath)
 	if err != nil {
 		return nil, err
@@ -230,7 +231,7 @@ func (s *Server) handleListIdentities(w stdhttp.ResponseWriter, r *stdhttp.Reque
 	if !s.requireAuth(w, r) {
 		return
 	}
-	// IdentityRegistry exposes List(), but this endpoint predates it and has not
+	// IdentityTable exposes List(), but this endpoint predates it and has not
 	// been wired to the interface yet. For now, return an empty list.
 	// TODO: list identities from the registry and filter per the query.
 	w.Header().Set("Content-Type", "application/json")
@@ -241,7 +242,6 @@ func (s *Server) handleListIdentities(w stdhttp.ResponseWriter, r *stdhttp.Reque
 
 type registerRequest struct {
 	WorkerID       string                 `json:"worker_id"`
-	Credential     string                 `json:"credential"`
 	PublishAllow   []event.PublishPattern `json:"publish_allow"`
 	SubscribeAllow []event.EventPattern   `json:"subscribe_allow"`
 }
@@ -263,7 +263,6 @@ func (s *Server) handleRegisterIdentity(w stdhttp.ResponseWriter, r *stdhttp.Req
 
 	id := corebus.Identity{
 		WorkerID:       req.WorkerID,
-		Credential:     req.Credential,
 		PublishAllow:   req.PublishAllow,
 		SubscribeAllow: req.SubscribeAllow,
 	}

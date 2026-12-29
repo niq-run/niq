@@ -33,7 +33,7 @@ import (
 //	srv.Start(ctx)
 type Server struct {
 	engine   *eventbus.Engine
-	registry corebus.IdentityRegistry
+	registry eventbus.IdentityTable
 	signer   *eventbus.TokenSigner // token mint/verify; nil refuses all remote auth
 	addr     string
 	listener net.Listener
@@ -44,7 +44,7 @@ type Server struct {
 // NewServer creates an HTTP transport server. signer authenticates remote
 // connections (see eventbus.TokenSigner); a nil signer means no remote worker
 // can connect (the bus is not exposing a token-issuing authority here).
-func NewServer(engine *eventbus.Engine, registry corebus.IdentityRegistry, signer *eventbus.TokenSigner, addr string) *Server {
+func NewServer(engine *eventbus.Engine, registry eventbus.IdentityTable, signer *eventbus.TokenSigner, addr string) *Server {
 	return &Server{
 		engine:   engine,
 		registry: registry,

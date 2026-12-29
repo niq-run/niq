@@ -27,9 +27,8 @@ func newAuthHarness(t *testing.T) (*eventbus.TokenSigner, *Server) {
 	signer := eventbus.NewTokenSigner([]byte("test-secret"))
 
 	// A provisioned remote worker — may connect.
-	tok, _ := signer.Mint("remote-w", time.Hour)
 	if err := reg.Register(corebus.Identity{
-		WorkerID: "remote-w", Type: "mcp", Remote: true, Credential: tok,
+		WorkerID: "remote-w", Type: "mcp", Remote: true,
 		PublishAllow: []event.PublishPattern{event.NewPublishPattern("*")},
 	}); err != nil {
 		t.Fatal(err)

@@ -5,7 +5,7 @@
 event goes, keeps the identity table the router consults, and defines the
 token and persistence seams remote transports build on. It is a mechanism, not
 a worker — it lets workers connect, route, and recover, but does no work itself.
-The assembly (`app/`) builds an `Engine`, seeds the identity registry, and
+The assembly (`app/`) builds an `Engine`, seeds the local identity table, and
 attaches transports (`httptrans`, `inprocess`) that call into it.
 
 ## The routing loop
@@ -36,13 +36,14 @@ broadcasts against `PublishAllow` alone. An undeliverable request gets a
 
 ## Identity, memory tiers and tokens
 
-Three `corebus.IdentityRegistry` implementations cover the contexts:
-`MemoryIdentityRegistry` (the runtime table, seeded from the durable store by
-`busctl` at startup), `FileIdentityRegistry` (a JSON file for standalone hosts
-and tests — explicitly *not* a project's durable owner), and `LayeredRegistry`
-(a memory tier read through to a durable registry, holding host-launched temp
-identities; temp and durable ids cannot shadow each other, and the tier dies with
-the process).
+The eventbus-local `IdentityTable` contract is a runtime read projection, not
+the bus authority: durable identity, ACL and credential transactions belong to
+`bus.IdentityController` implementations. Three implementations cover runtime
+testing/contexts: `MemoryIdentityRegistry` (the runtime table), `FileIdentityRegistry`
+(a JSON file for standalone hosts and tests — explicitly *not* a project's durable
+owner), and `LayeredRegistry` (a memory tier read through to a durable table,
+holding host-launched temp identities; temp and durable ids cannot shadow each
+other, and the tier dies with the process).
 
 Persistence is a hook: `persistEvent` writes to `store.Append` when configured and
 always fans out to `onEvent`. `Transient` events (streaming deltas, presence) are
@@ -64,8 +65,8 @@ failures return typed sentinels (`ErrNoSigner`, `ErrInvalidToken`,
 
 - Starts no goroutines of its own — concurrency lives in the transport's
   `Attach`/`watch` goroutine and the observer's `Subscribe`.
-- Does not own durable identity: that survives a restart in `busctl`; this
-  package only carries the live projection.
+- Does not own durable identity: that belongs to the deployment's
+  `bus.IdentityController`; this package only carries the local live projection.
 - Speaks no wire protocol: `httptrans`/`inprocess` implement `BusSideChannel`.
 - Is never a worker: no roster identity, and peers never address it over the bus.
 
@@ -91,7 +92,7 @@ pattern); remote transports hold a `*TokenSigner` and call it after `Verify`.
 |---|---|
 | `engine.go` | `Engine`: channel map, Send/Broadcast routing, ACL checks, transient-request tracking, persist hook, `onEvent` hooks, `PersistStats` |
 | `attach.go` | `Attach`/`watch`: `Connect` + the per-connection goroutine that reads `Request`s, calls `HandleRequest`, then `DisconnectChannel` |
-| `memory_registry.go` | `MemoryIdentityRegistry`: the runtime identity table, seeded from the durable store |
+| `memory_registry.go` | `MemoryIdentityRegistry`: the runtime identity table |
 | `registry.go` | `FileIdentityRegistry`: JSON-file identity registry; also carries the package doc |
 | `layered.go` | `LayeredRegistry`: memory tier over a durable registry for process-lifetime temp identities |
 | `store.go` | `MemoryEventStore`: in-memory `AppendStore`/`EventStore` with filtering and pagination |

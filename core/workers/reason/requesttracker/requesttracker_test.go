@@ -176,6 +176,40 @@ func TestRequestTrackerTrackedRequests(t *testing.T) {
 	}
 }
 
+// TestRequestTrackerReclassifyParked verifies restore-time reclassification
+// moves only matching parked causes (e.g. async -> restart), leaves pending
+// and other parked causes alone, and returns stable copies for placeholder
+// rewrites.
+func TestRequestTrackerReclassifyParked(t *testing.T) {
+	m := NewRequestTracker()
+	m.AddEvent("ws", "bash", []llm.ContentBlock{tcBlock("async", "request")})
+	m.AddEvent("ws", "bash", []llm.ContentBlock{tcBlock("timeout", "request")})
+	m.AddEvent("ws", "bash", []llm.ContentBlock{tcBlock("pending", "request")})
+	m.Park("async", PreemptCauseAsync)
+	m.Park("timeout", PreemptCauseTimeout)
+
+	changed := m.ReclassifyParked(PreemptCauseAsync, PreemptCauseRestart)
+	if len(changed) != 1 || changed[0].CallID != "async" || changed[0].ParkCause != PreemptCauseRestart {
+		t.Fatalf("reclassified = %+v, want async -> restart", changed)
+	}
+	byID := map[string]TrackedRequest{}
+	for _, r := range m.TrackedRequests() {
+		byID[r.CallID] = r
+	}
+	if byID["async"].ParkCause != PreemptCauseRestart {
+		t.Fatalf("async cause = %q, want restart", byID["async"].ParkCause)
+	}
+	if byID["timeout"].ParkCause != PreemptCauseTimeout {
+		t.Fatalf("timeout cause changed: %q", byID["timeout"].ParkCause)
+	}
+	if byID["pending"].Status != RequestPending {
+		t.Fatalf("pending call changed: %+v", byID["pending"])
+	}
+	if again := m.ReclassifyParked(PreemptCauseAsync, PreemptCauseRestart); len(again) != 0 {
+		t.Fatalf("second reclassify = %+v, want none", again)
+	}
+}
+
 // TestRequestTrackerResolvedEmpty verifies a fresh tracker is considered
 // resolved (no pending calls to await).
 func TestRequestTrackerResolvedEmpty(t *testing.T) {

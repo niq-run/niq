@@ -1,76 +1,99 @@
-# worker — worker identity, placement and lifecycle contracts
+# worker — worker declarations, lifecycle, directory and mailbox contracts
 
-`worker` is the contract layer for the workers a host owns: who they are, where
-they run, how they are built and how their existence changes. It holds the
-`Worker` / `ManagedWorker` interfaces, the `Placement` vocabulary, the serializable
-`WorkerConfig` and `SpawnSpec`, the `WorkerInfo` read view, the `Tool`
-declaration, and `Backend` — the single control surface a host worker depends
-on. Implementations live above: `app/standalone/worker` implements `Backend`,
-`runtime/workerctl` drives live `ManagedWorker` instances, and built-in workers
-satisfy `ManagedWorker`.
+`worker` is the contract layer for the workers a host owns: what they are, how
+they are declared, whether/how they run, where they are active, and how they
+receive events. It is a pure `itfs` package: interfaces and value types only, no
+IO and no execution.
 
-## The shape
+## Core controllers
 
-Two runtime interfaces. `Worker` is `ID()` plus `Start(ctx)` — the idle loop.
-`ManagedWorker` adds `Stop()`, `Snapshot() ([]byte, error)` and `Restore([]byte)`,
-the opaque-state pair that makes suspend/resume and crash recovery possible.
-`WorkerState` names the two live states, `StateRunning` and `StateSuspended`.
+`ManifestController` is the declaration/metadata control plane:
 
-`Placement` answers where a worker runs and who owns it. `PlacementInProcess` is
-built by a type builder inside the host and fully host-managed (create, suspend,
-resume, restart, destroy); `PlacementManagedProcess` is an OS process the host
-launches and supervises (backoff restart, group kill); `PlacementUnmanagedProcess`
-starts itself and dials in, so the host only declares it and issues its identity. An
-empty placement in a `WorkerSpec` defaults to in-process.
+```go
+type ManifestController interface {
+    Get(id string) (WorkerInfo, bool, error)
+    List(archived bool) []WorkerInfo
+    Create(ctx context.Context, spec WorkerSpec) (WorkerInfo, error)
+    Update(ctx context.Context, id string, patch WorkerPatch) (WorkerInfo, error)
+    Archive(ctx context.Context, id string, archived bool) error
+    Delete(ctx context.Context, id string) error
+    Protected(id string) bool
+}
+```
 
-Construction is split by durability. `WorkerConfig` is the serializable definition
-— `ID`, `Type`, `Params`, display metadata (`Tags`, `Description`, `Label`), and
-`PublishAllow` / `SubscribeAllow` as a seed for the bus identity. `SpawnSpec` adds
-the non-persisted `Connect` / `Build` closures an assembly supplies to (re)create
-a connection and instance, which is how a worker can disconnect on suspend and
-reconnect on resume. `WorkerSpec` embeds `WorkerConfig` plus the launch fields
-(`Command`, `Cwd`, `AcceptFrom`, `Ephemeral`).
+`Create` records a declaration only; it does not start an instance. Archive is
+a declaration-set change; callers stop a live worker through the lifecycle
+controller first. Delete removes the declaration only; runtime teardown and bus
+identity unregistration are composed by the caller.
 
-`Backend` is `Lifecycle` + `Manifest`. `Lifecycle` is the runtime half: `Create`,
-`Suspend`, `Resume`, `Restart`, `Destroy`, `Archive`, and `Protected` (may this
-id never be suspended, restarted, archived or destroyed?). `Manifest` is the
-declaration half: `Get`, `List(archived)`, and `Update(patch)`. `WorkerInfo` is
-the one read view — identity, placement, state (`running` / `suspended` /
-`stopped`), archived flag, and display metadata. `WorkerPatch` edits the
-declared half with merge semantics for `Params`; the ACL is deliberately absent.
+`LifecycleController` is the runtime lifecycle control plane (it replaces the
+old `Activator`):
 
-`Tool` is a schema-only capability declaration (`Name`, `Description`, JSON-Schema
-`Parameters`, `Provider`). `ToolFunc` is the shared handler signature
-`(ctx, args) (any, error)`, used by the workspace worker, returning
-JSON-serializable content rather than an `llm` type.
+```go
+type LifecycleController interface {
+    EnsureActive(ctx context.Context, workerID string, reason WakeReason) (Activation, error)
+    Deactivate(ctx context.Context, workerID string) error
+    Suspend(ctx context.Context, workerID string) error
+    Resume(ctx context.Context, workerID string) error
+    Restart(ctx context.Context, workerID string) error
+    Checkpoint(ctx context.Context, workerID string) error
+    Destroy(ctx context.Context, workerID string) error
+}
+```
+
+`EnsureActive` is the idempotent wake/ensure path. `Destroy` tears down the
+runtime instance and its runtime state only; deleting the declaration and
+unregistering the bus identity are separate steps. Standalone implements this
+controller over its local placements (in-process, managed-process,
+unmanaged-process); distributed composes `worker-directory` + `worker-runtime`.
+
+`ConfigPatcher` is the per-worker, scoped handle for editing the worker's own
+declared configuration (it replaces the old `Control` name):
+
+```go
+type ConfigPatcher interface {
+    PatchConfig(ctx context.Context, patch map[string]any) error
+}
+```
+
+Validation, ACL checks and persistence belong to the injected implementation;
+mailbox subscription changes write through this handle.
+
+## Runtime/routing contracts
+
+- `WakeKind` (`event.directed`, `event.subscribed`, `resume`, `restore`,
+  `control`; no timer), `WakeReason`, `Activation`, and `WakeResolver` describe
+  wake triggers and target resolution.
+- `Directory` is the distributed placement/ownership contract. `Owner` carries
+  only `WorkerID`, `RuntimeID`, `Epoch`, `ExpiresAt`; `RuntimeInfo` is the single
+  owner of `Endpoint`, labels, capacity and last-seen. The interface exposes
+  `Lookup`, `Runtime`, `EnsureOwner`, `RenewOwner`, `ReleaseOwner`,
+  `RegisterRuntime`, `HeartbeatRuntime` and `Runtimes`. `EnsureOwner` means
+  "ensure exactly one valid owner exists" (selecting a runtime if needed), not
+  "the caller acquires ownership".
+- `Mailbox` / `Delivery`: the runtime-owned receive endpoint of one activation
+  — bounded FIFO, window=1 (`Ack` releases the next), expiry filtering and local
+  flow control. `Subscribe` writes the worker's runtime subscription through the
+  assembly's patch path; it does not edit bus ACLs.
+
+## Value types
+
+`Worker` (`ID`, `Start`) and `ManagedWorker` (`Stop`, `Snapshot`, `Restore`)
+name the executable contract; `WorkerState` is `running` / `suspended`.
+`Placement` names where a worker runs (`in-process`, `managed-process`,
+`unmanaged-process`). `WorkerConfig` is the serializable definition;
+`SpawnSpec` adds non-persisted `Connect` / `Build` closures. `WorkerSpec`
+extends `WorkerConfig` with placement/launch fields. `WorkerPatch` is the partial
+edit surface — `Params` merges, `Subscribe` replaces runtime interest when
+non-nil, and ACL fields are deliberately absent. `WorkerInfo` is the single read
+view (`running` / `suspended` / `stopped`, archived, protected, metadata).
 
 ## Boundaries
 
-The package declares lifecycle, it does not perform it. There is no snapshot
-format, no process supervision, no manifest store and no bus attachment here —
-`workerctl` runs instances, the assembly implements `Backend`, and the bus control
-plane owns durable ACLs. `Backend` intentionally excludes recovery: restoring
-declared workers is the control plane's startup step and process liveness belongs
-to the assembly. `WorkerPatch` cannot edit publish/subscribe grants, and an
-unmanaged process is never launched or supervised by the host.
-
-## Place in the ladder
-
-An `itfs` package: interfaces and value types, no IO and no execution. The only
-code is value-level (`SpawnSpec.ID`, `SpawnSpec.Type`, placement defaults). Above
-it, `app/standalone/worker` satisfies `Backend`, `runtime/workerctl` holds
-`ManagedWorker` instances, `workers/host` consumes `Backend`, and the project API
-reads `worker.Manifest`.
-
-## Usage sketch
-
-```go
-spec := worker.WorkerSpec{
-    WorkerConfig: worker.WorkerConfig{ID: "w1", Type: "reason", Params: p},
-    Placement:    worker.PlacementInProcess,
-}
-info, err := backend.Create(ctx, spec) // backend is a worker.Backend
-```
-
-The returned `WorkerInfo` is the identity the bus and the manifest use; for an
-in-process worker the builder may have derived it (a workspace from its path).
+This package declares contracts, not mechanisms. Implementations live above:
+`app/standalone` implements the local controllers and `core/runtime/lifecycle`
+manages in-process instances; `app/distributed` provides manifest, identity,
+directory and runtime services; `core/workers/host` consumes only
+`ManifestController + LifecycleController`. `Subscribe` is runtime interest
+persisted in the worker config (effective = `Subscribe ∩ SubscribeAllow`), not a
+bus ACL grant; `SubscribeAllow` belongs to `core/itfs/bus.IdentityController`.

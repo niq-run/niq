@@ -35,7 +35,6 @@ func TestEventsHeadersFlushWithoutTraffic(t *testing.T) {
 	if err := reg.Register(corebus.Identity{
 		WorkerID:       "w1",
 		Type:           "lark",
-		Credential:     tok,
 		Remote:         true,
 		PublishAllow:   []event.PublishPattern{event.NewPublishPattern("*")},
 		SubscribeAllow: []event.EventPattern{{Type: "*"}},

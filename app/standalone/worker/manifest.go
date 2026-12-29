@@ -21,6 +21,7 @@ import (
 	"strings"
 
 	"github.com/niq-run/niq/app/standalone/helper"
+	"github.com/niq-run/niq/core/itfs/event"
 	coreworker "github.com/niq-run/niq/core/itfs/worker"
 )
 
@@ -51,6 +52,12 @@ type Manifest struct {
 	Label       string   `json:"label,omitempty"`
 	Tags        []string `json:"tags,omitempty"`
 	Description string   `json:"description,omitempty"`
+
+	// Subscribe is the worker's runtime subscription (its attention): the
+	// patterns its mailbox matches and wakes on. Empty means no extra narrowing
+	// (effective = the identity's SubscribeAllow). It is runtime interest, not a
+	// bus ACL grant — the grants live in the bus control plane.
+	Subscribe []event.EventPattern `json:"subscribe,omitempty"`
 
 	// Local third-party process launch spec.
 	Command []string `json:"command,omitempty"`
@@ -199,6 +206,7 @@ func SpawnConfig(d Manifest) coreworker.WorkerConfig {
 		Label:       d.Label,
 		Tags:        append([]string(nil), d.Tags...),
 		Description: d.Description,
+		Subscribe:   append([]event.EventPattern(nil), d.Subscribe...),
 	}
 }
 
@@ -231,6 +239,7 @@ func ManifestFromSpec(spec coreworker.WorkerSpec) Manifest {
 		Label:       spec.Label,
 		Tags:        append([]string(nil), spec.Tags...),
 		Description: spec.Description,
+		Subscribe:   append([]event.EventPattern(nil), spec.Subscribe...),
 		Command:     spec.Command,
 		Cwd:         spec.Cwd,
 	}

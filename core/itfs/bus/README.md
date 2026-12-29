@@ -24,13 +24,22 @@ The bus protocol has three layers, each with a distinct lifecycle:
 
 `Identity` is an offline registration record. It is created by the control plane and persists independently of any runtime connection. A worker that crashes and reconnects keeps its identity — the channel is new, but who the worker is and what it subscribes to remains the same.
 
-An identity carries:
+An identity's public view carries:
 - `WorkerID` — unique address on the bus
-- `Credential` — authentication token for connect-time verification
+- `Type` — worker type label
+- `Remote` — whether the identity may connect over the remote transport
 - `PublishAllow` — event types the worker may publish
 - `SubscribeAllow` — event patterns the worker subscribes to
+- `AcceptFrom` — optional inbound directed-send allowlist
 
-`IdentityRegistry` is the control-plane interface for managing identities: register, update allow lists, revoke, and look up.
+Credentials are not part of the public `Identity` view: the `IdentityController` implementation owns them internally.
+
+`IdentityController` is the single authoritative control-plane interface:
+`Register` / `Unregister`, `UpdateACL`, `IssueCredential` / `RevokeCredential`,
+`Lookup` / `List`. It is a closed-loop service contract: durable state and the
+authoritative live state are owned and updated inside the implementation, not by
+an external Store + Registry double write. Runtime read tables/caches are
+implementation details outside this contract.
 
 ## Channel
 

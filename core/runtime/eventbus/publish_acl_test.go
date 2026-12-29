@@ -8,6 +8,7 @@ import (
 
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
+	"github.com/niq-run/niq/core/kit/helper"
 )
 
 // TestPublishTargetACL verifies the publisher-side ACL introduced alongside the
@@ -111,45 +112,45 @@ func TestPublishTargetACL(t *testing.T) {
 // both broadcast and any-target send, and that JSON unmarshalling of the old
 // string-only form still works.
 func TestPublishPatternBackwardCompat(t *testing.T) {
-	if !event.NewPublishPattern("request.completed").BroadcastAllowed("request.completed") {
+	if !helper.PublishPatternBroadcastAllowed(event.NewPublishPattern("request.completed"), "request.completed") {
 		t.Fatal("NewPublishPattern should allow broadcast")
 	}
-	if !event.NewPublishPattern("request.completed").SendAllowed("request.completed", "anywhere") {
+	if !helper.PublishPatternSendAllowed(event.NewPublishPattern("request.completed"), "request.completed", "anywhere") {
 		t.Fatal("NewPublishPattern should allow send to any target")
 	}
 
 	tgt := event.PublishPattern{Type: "request.completed", Target: "tool-a"}
-	if tgt.BroadcastAllowed("request.completed") {
+	if helper.PublishPatternBroadcastAllowed(tgt, "request.completed") {
 		t.Fatal("targeted grant must not allow broadcast")
 	}
-	if !tgt.SendAllowed("request.completed", "tool-a") {
+	if !helper.PublishPatternSendAllowed(tgt, "request.completed", "tool-a") {
 		t.Fatal("targeted grant should allow send to its target")
 	}
-	if tgt.SendAllowed("request.completed", "tool-b") {
+	if helper.PublishPatternSendAllowed(tgt, "request.completed", "tool-b") {
 		t.Fatal("targeted grant must not allow send to another target")
 	}
 
 	// Type mismatch.
-	if event.NewPublishPattern("request.completed").SendAllowed("worker.ready", "tool-a") {
+	if helper.PublishPatternSendAllowed(event.NewPublishPattern("request.completed"), "worker.ready", "tool-a") {
 		t.Fatal("type mismatch must be denied")
 	}
 
 	// Explicit "*" target is unrestricted (any target + broadcast).
 	star := event.PublishPattern{Type: "request.completed", Target: "*"}
-	if !star.BroadcastAllowed("request.completed") {
+	if !helper.PublishPatternBroadcastAllowed(star, "request.completed") {
 		t.Fatal("explicit * target should allow broadcast")
 	}
-	if !star.SendAllowed("request.completed", "somewhere") {
+	if !helper.PublishPatternSendAllowed(star, "request.completed", "somewhere") {
 		t.Fatal("explicit * target should allow send to any target")
 	}
 
 	// An empty target matches nothing (no legacy alias): both send and broadcast
 	// are denied.
 	none := event.PublishPattern{Type: "request.completed"}
-	if none.BroadcastAllowed("request.completed") {
+	if helper.PublishPatternBroadcastAllowed(none, "request.completed") {
 		t.Fatal("empty target must not allow broadcast")
 	}
-	if none.SendAllowed("request.completed", "somewhere") {
+	if helper.PublishPatternSendAllowed(none, "request.completed", "somewhere") {
 		t.Fatal("empty target must not allow send")
 	}
 
@@ -246,7 +247,7 @@ func TestPublishTypeWildcardTargetNarrowing(t *testing.T) {
 		if pp.Type != "*" || pp.Target != "niq" {
 			t.Fatalf("unmarshal object -> %+v, want {type:* target:niq}", pp)
 		}
-		if !pp.SendAllowed("anything", "niq") || pp.SendAllowed("anything", "workspace") {
+		if !helper.PublishPatternSendAllowed(pp, "anything", "niq") || helper.PublishPatternSendAllowed(pp, "anything", "workspace") {
 			t.Fatal("parsed grant should allow only its named target")
 		}
 	}

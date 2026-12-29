@@ -3,10 +3,10 @@
 // capability catalogue (worker.discover) is protocol-level in BaseWorker.
 //
 // HostWorker is deliberately thin: it handles the bus protocol (tool
-// invocation events and replies) and forwards lifecycle operations to a
-// worker.Backend. It holds no knowledge of how specific worker types are
-// built, where manifests live, or how a third-party process is launched — that
-// is the backend the deployment form supplies.
+// invocation events and replies) and composes the shared worker contracts:
+// ManifestController for declarations and LifecycleController for runtime
+// lifecycle. It holds no knowledge of how specific worker types are built,
+// where manifests live, or how a third-party process is launched.
 //
 // Lifecycle operations are host's ONLY job. The fleet roster (who exists, with
 // what tools) deliberately lives on the separate directory worker — a reason
@@ -30,10 +30,11 @@ import (
 type Config struct {
 	ID  string
 	Bus corebus.WorkerSideChannel // data-plane client
-	// Engine is the worker control plane: the full lifecycle + manifest surface.
-	// It carries no ACL editing — identity writes belong to the bus control
-	// plane, not to the bus event world.
-	Engine worker.Backend
+	// Manifest and Lifecycle are the two shared control-plane contracts. Host
+	// worker composes them for operations that span declaration + runtime
+	// (spawn/destroy/archive); it does not depend on a mixed Backend.
+	Manifest  worker.ManifestController
+	Lifecycle worker.LifecycleController
 	// Params is the manifest's construction params, read only for the optional
 	// readme/readme_append guide customization.
 	Params map[string]any
@@ -53,7 +54,8 @@ type Config struct {
 // The agent's world manages worker lifecycles, not permissions.
 type HostWorker struct {
 	baseworker.BaseWorker
-	engine         worker.Backend
+	manifest       worker.ManifestController
+	lifecycle      worker.LifecycleController
 	params         map[string]any
 	spawnContracts map[string][]worker.SpawnParam
 	started        bool
@@ -69,7 +71,8 @@ func New(cfg Config) *HostWorker {
 	}
 	w := &HostWorker{
 		BaseWorker:     baseworker.NewBaseWorker(id, cfg.Bus),
-		engine:         cfg.Engine,
+		manifest:       cfg.Manifest,
+		lifecycle:      cfg.Lifecycle,
 		params:         cfg.Params,
 		spawnContracts: cfg.SpawnContracts,
 	}
@@ -123,10 +126,10 @@ func (w *HostWorker) Stop() error {
 	return nil
 }
 
-// Snapshot has no host state to persist: lifecycle state lives in the backend.
+// Snapshot has no host state to persist: lifecycle state lives in the controllers.
 func (w *HostWorker) Snapshot() ([]byte, error) { return nil, nil }
 
-// Restore is a no-op for the host; the backend owns recovered lifecycle state.
+// Restore is a no-op for the host; the controllers own recovered lifecycle state.
 func (w *HostWorker) Restore([]byte) error { return nil }
 
 // ── Event loop ──

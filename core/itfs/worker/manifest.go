@@ -2,6 +2,8 @@ package worker
 
 import (
 	"context"
+
+	"github.com/niq-run/niq/core/itfs/event"
 )
 
 // Placement is where a worker runs and who owns its lifecycle. It replaces the
@@ -28,8 +30,8 @@ const (
 	PlacementUnmanagedProcess Placement = "unmanaged-process"
 )
 
-// WorkerSpec is the input of Backend.Create: everything needed to bring a
-// worker into existence, in either placement. Config carries the identity,
+// WorkerSpec is the declaration input of ManifestController.Create: everything
+// needed to declare a worker, in either placement. Config carries the identity,
 // display metadata and type-specific construction params; the remaining fields
 // are the launch spec of a managed-process worker (ignored otherwise).
 //
@@ -72,6 +74,10 @@ type WorkerPatch struct {
 	Tags        []string       `json:"tags,omitempty"`
 	Description *string        `json:"description,omitempty"`
 	Params      map[string]any `json:"params,omitempty"`
+	// Subscribe replaces the worker's runtime subscription list when non-nil;
+	// nil leaves it unchanged and a non-nil empty slice clears it (back to "no
+	// extra narrowing"). This is runtime interest, not the bus ACL.
+	Subscribe []event.EventPattern `json:"subscribe,omitempty"`
 }
 
 // WorkerInfo is the single read view of a worker: identity, where it runs, the
@@ -98,61 +104,34 @@ type WorkerInfo struct {
 	Tags        []string       `json:"tags,omitempty"`
 	Description string         `json:"description,omitempty"`
 	Params      map[string]any `json:"params,omitempty"`
+	// Subscribe is the worker's runtime subscription (empty = no extra
+	// narrowing; see WorkerConfig.Subscribe).
+	Subscribe []event.EventPattern `json:"subscribe,omitempty"`
 }
 
-// Lifecycle is the runtime half: the operations that change whether a worker
-// exists or is running.
-type Lifecycle interface {
-	// Create brings a new worker into existence in the spec's placement and
-	// records its manifest. It returns the worker as resolved by its builder (an
-	// in-process builder may derive an id, e.g. a workspace from its path),
-	// which is the identity the bus and the manifest use.
-	Create(ctx context.Context, spec WorkerSpec) (WorkerInfo, error)
-	// Suspend stops a running worker. For an in-process worker the state is
-	// snapshotted first; a managed-process worker is stopped and its successor
-	// replays whatever the third party persisted itself.
-	Suspend(ctx context.Context, id string) error
-	// Resume starts a worker that is declared but not running — a suspended
-	// in-process worker resumes from its snapshot, a managed-process worker is
-	// relaunched, an unmanaged one gets its identity re-ensured.
-	Resume(ctx context.Context, id string) error
-	// Restart rebuilds a worker from its manifest: an in-process worker keeps
-	// the state it owns (its snapshot), a managed-process worker is relaunched.
-	Restart(ctx context.Context, id string) error
-	// Destroy stops a worker and removes every trace of it: manifest, persisted
-	// state, bus connection and identity.
-	Destroy(ctx context.Context, id string) error
-	// Archive moves a worker in or out of the archived set. Archiving suspends
-	// it if live and drops its runtime identity but keeps the manifest (and the
-	// durable identity) so it can be restored unchanged.
-	Archive(ctx context.Context, id string, archived bool) error
-	// Protected reports whether id may never be suspended, restarted, archived
-	// or destroyed (the host itself, the WebUI's interface worker, whatever the
-	// assembly marks essential). It lets the host refuse such a request up front
-	// instead of handing it to the backend.
-	Protected(id string) bool
-}
-
-// Manifest is the declaration half: read views plus the one edit that is not a
-// lifecycle step.
-type Manifest interface {
+// ManifestController is the declaration/metadata control plane: it owns what a
+// worker is, not whether/how it is running. It carries no lifecycle execution,
+// placement routing, process supervision or bus ACL editing.
+type ManifestController interface {
 	// Get returns one active worker. An archived worker reports ok=false.
 	Get(id string) (WorkerInfo, bool, error)
 	// List returns the manifests of one set. archived=false is the active set,
 	// archived=true the archived set.
 	List(archived bool) []WorkerInfo
+	// Create records a new declaration. It does not start an instance; callers
+	// compose activation through LifecycleController.EnsureActive.
+	Create(ctx context.Context, spec WorkerSpec) (WorkerInfo, error)
 	// Update applies a partial edit to the declared half.
 	Update(ctx context.Context, id string, patch WorkerPatch) (WorkerInfo, error)
-}
-
-// Backend is the complete control surface for one host's workers: lifecycle
-// plus manifest. It is the only interface the host worker depends on, so a
-// different deployment form (another placement set, a distributed scheduler)
-// changes the backend and leaves the host untouched.
-//
-// Recovery is NOT here: restoring the declared set is the control plane's own
-// startup step, and process liveness belongs to the assembly.
-type Backend interface {
-	Lifecycle
-	Manifest
+	// Archive moves a worker in or out of the archived set. The caller stops a
+	// live worker through LifecycleController before archiving it.
+	Archive(ctx context.Context, id string, archived bool) error
+	// Delete removes the declaration. It does not stop runtime instances or
+	// unregister bus identities; callers compose those through
+	// LifecycleController.Destroy and IdentityController.Unregister.
+	Delete(ctx context.Context, id string) error
+	// Protected reports whether id may never be suspended, restarted, archived,
+	// edited or destroyed (the host itself, the WebUI's interface worker,
+	// whatever the assembly marks essential).
+	Protected(id string) bool
 }

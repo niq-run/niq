@@ -1,4 +1,4 @@
-// Package workerctl manages live worker instances: construct, connect, start,
+// Package lifecycle manages live worker instances: construct, connect, start,
 // snapshot, suspend, resume, restart, destroy, and their persisted state.
 //
 // It knows nothing about bus semantics or placements. It receives a Build
@@ -14,7 +14,7 @@
 // Checkpoint intentionally does not take the per-id lock: it is called from a
 // worker's own durable-state callback and may run while that worker is being
 // suspended. It only updates the cached snapshot under the registry lock.
-package workerctl
+package lifecycle
 
 import (
 	"context"
@@ -32,7 +32,7 @@ import (
 // bus transport.
 type Builder func(cfg worker.WorkerConfig) (worker.SpawnSpec, error)
 
-// Config parameterizes a Manager.
+// Config parameterizes a Controller.
 type Config struct {
 	// Store persists runtime state and snapshots. Optional: nil disables
 	// persistence (tests, ephemeral hosts).
@@ -53,10 +53,10 @@ type workerEntry struct {
 	snapSeq  uint64 // increments whenever snapshot is replaced
 }
 
-// Manager manages worker lifecycles. It has no awareness of event types,
+// Controller manages worker lifecycles. It has no awareness of event types,
 // subscriptions or placements — it only knows about worker.SpawnSpec,
 // ManagedWorker and lifecycle operations.
-type Manager struct {
+type Controller struct {
 	entries   []workerEntry
 	build     Builder
 	store     WorkerStore     // optional; nil disables persistence
@@ -68,9 +68,9 @@ type Manager struct {
 	locks map[string]*sync.Mutex
 }
 
-// New creates a Manager over cfg.
-func New(cfg Config) *Manager {
-	return &Manager{
+// New creates a Controller over cfg.
+func New(cfg Config) *Controller {
+	return &Controller{
 		build:     cfg.Build,
 		store:     cfg.Store,
 		protected: map[string]bool{},
@@ -79,18 +79,18 @@ func New(cfg Config) *Manager {
 }
 
 // buildSpec runs the injected builder, naming the wrapper clearly in errors.
-func (m *Manager) buildSpec(cfg worker.WorkerConfig) (worker.SpawnSpec, error) {
+func (m *Controller) buildSpec(cfg worker.WorkerConfig) (worker.SpawnSpec, error) {
 	if m.build == nil {
-		return worker.SpawnSpec{}, fmt.Errorf("workerctl: no builder configured")
+		return worker.SpawnSpec{}, fmt.Errorf("lifecycle: no builder configured")
 	}
 	spec, err := m.build(cfg)
 	if err != nil {
-		return worker.SpawnSpec{}, fmt.Errorf("workerctl: build %q: %w", cfg.ID, err)
+		return worker.SpawnSpec{}, fmt.Errorf("lifecycle: build %q: %w", cfg.ID, err)
 	}
 	return spec, nil
 }
 
-func (s *Manager) isProtected(id string) bool {
+func (s *Controller) isProtected(id string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.protected[id]
@@ -99,7 +99,7 @@ func (s *Manager) isProtected(id string) bool {
 // idLock returns the per-worker lifecycle mutex. Call it BEFORE taking s.mu
 // for the operation; the returned lock is held across the whole lifecycle
 // transition.
-func (s *Manager) idLock(id string) *sync.Mutex {
+func (s *Controller) idLock(id string) *sync.Mutex {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	l, ok := s.locks[id]
@@ -111,7 +111,7 @@ func (s *Manager) idLock(id string) *sync.Mutex {
 }
 
 // SetStore attaches a persistence backend. May be nil to disable persistence.
-func (s *Manager) SetStore(store WorkerStore) {
+func (s *Controller) SetStore(store WorkerStore) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.store = store
@@ -121,7 +121,7 @@ func (s *Manager) SetStore(store WorkerStore) {
 // declaring layer (project) uses it to persist the declaration of a worker
 // spawned at runtime, so it survives a restart. Recovery does not go through
 // it — declared workers are already on disk.
-func (s *Manager) SetSpawnHook(fn func(cfg worker.WorkerConfig) error) {
+func (s *Controller) SetSpawnHook(fn func(cfg worker.WorkerConfig) error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.onSpawn = fn
@@ -136,7 +136,7 @@ func (s *Manager) SetSpawnHook(fn func(cfg worker.WorkerConfig) error) {
 // input): a builder may derive the worker's id or complete its params, and that
 // resolved config — not the request — is the worker's identity on the bus and in
 // its declaration.
-func (s *Manager) Create(ctx context.Context, cfg worker.WorkerConfig) (worker.WorkerConfig, error) {
+func (s *Controller) Create(ctx context.Context, cfg worker.WorkerConfig) (worker.WorkerConfig, error) {
 	spec, err := s.buildSpec(cfg)
 	if err != nil {
 		return worker.WorkerConfig{}, err
@@ -146,7 +146,7 @@ func (s *Manager) Create(ctx context.Context, cfg worker.WorkerConfig) (worker.W
 	l.Lock()
 	defer l.Unlock()
 	if s.Has(spec.ID()) {
-		return worker.WorkerConfig{}, fmt.Errorf("workerctl: worker %s already exists", spec.ID())
+		return worker.WorkerConfig{}, fmt.Errorf("lifecycle: worker %s already exists", spec.ID())
 	}
 	if err := s.spawn(ctx, spec); err != nil {
 		return worker.WorkerConfig{}, err
@@ -158,7 +158,7 @@ func (s *Manager) Create(ctx context.Context, cfg worker.WorkerConfig) (worker.W
 	if s.onSpawn != nil {
 		if err := s.onSpawn(spec.Config); err != nil {
 			_ = s.destroyLocked(spec.ID())
-			return spec.Config, fmt.Errorf("workerctl: declare %q: %w", spec.ID(), err)
+			return spec.Config, fmt.Errorf("lifecycle: declare %q: %w", spec.ID(), err)
 		}
 	}
 	return spec.Config, nil
@@ -166,20 +166,20 @@ func (s *Manager) Create(ctx context.Context, cfg worker.WorkerConfig) (worker.W
 
 // spawn connects, builds and starts a worker from a SpawnSpec, then records it.
 // The caller holds the worker's id lock.
-func (s *Manager) spawn(ctx context.Context, spec worker.SpawnSpec) error {
+func (s *Controller) spawn(ctx context.Context, spec worker.SpawnSpec) error {
 	// Check before opening a connection: a duplicate must not leak a worker or
 	// a channel. The id lock makes this a definitive check.
 	if s.Has(spec.ID()) {
-		return fmt.Errorf("workerctl: worker %s already exists", spec.ID())
+		return fmt.Errorf("lifecycle: worker %s already exists", spec.ID())
 	}
 	ch, err := spec.Connect()
 	if err != nil {
-		return fmt.Errorf("workerctl: connect %q: %w", spec.ID(), err)
+		return fmt.Errorf("lifecycle: connect %q: %w", spec.ID(), err)
 	}
 	w := spec.Build(ch)
 	if err := w.Start(ctx); err != nil {
 		_ = ch.Close()
-		return fmt.Errorf("workerctl: start %q: %w", spec.ID(), err)
+		return fmt.Errorf("lifecycle: start %q: %w", spec.ID(), err)
 	}
 
 	s.mu.Lock()
@@ -187,7 +187,7 @@ func (s *Manager) spawn(ctx context.Context, spec worker.SpawnSpec) error {
 		s.mu.Unlock()
 		_ = w.Stop()
 		_ = ch.Close()
-		return fmt.Errorf("workerctl: worker %s already exists", spec.ID())
+		return fmt.Errorf("lifecycle: worker %s already exists", spec.ID())
 	}
 	s.entries = append(s.entries, workerEntry{
 		spec:   spec,
@@ -200,10 +200,10 @@ func (s *Manager) spawn(ctx context.Context, spec worker.SpawnSpec) error {
 	s.mu.Unlock()
 	if store != nil {
 		if err := store.SaveState(spec.ID(), worker.StateRunning, nil); err != nil {
-			log.Printf("[workerctl] persist state %s: %v", spec.ID(), err)
+			log.Printf("[lifecycle] persist state %s: %v", spec.ID(), err)
 		}
 	}
-	log.Printf("[workerctl] created worker %s (type=%s)", spec.ID(), spec.Type())
+	log.Printf("[lifecycle] created worker %s (type=%s)", spec.ID(), spec.Type())
 	return nil
 }
 
@@ -212,7 +212,7 @@ func (s *Manager) spawn(ctx context.Context, spec worker.SpawnSpec) error {
 // making persisted state authoritative over any (template-sourced) definition.
 // When snapshot is non-empty it is applied before Start. Used by project
 // recovery; it records the worker as running and persists it again.
-func (s *Manager) RestoreAndRun(ctx context.Context, cfg worker.WorkerConfig, snapshot []byte) error {
+func (s *Controller) RestoreAndRun(ctx context.Context, cfg worker.WorkerConfig, snapshot []byte) error {
 	spec, err := s.buildSpec(cfg)
 	if err != nil {
 		return err
@@ -226,24 +226,24 @@ func (s *Manager) RestoreAndRun(ctx context.Context, cfg worker.WorkerConfig, sn
 // restoreAndRunLocked connects/builds/restores/starts a worker and records it.
 // The caller holds the worker's id lock; the duplicate check happens before a
 // connection is opened, and a race is cleaned up rather than leaked.
-func (s *Manager) restoreAndRunLocked(ctx context.Context, spec worker.SpawnSpec, snapshot []byte) error {
+func (s *Controller) restoreAndRunLocked(ctx context.Context, spec worker.SpawnSpec, snapshot []byte) error {
 	if s.Has(spec.ID()) {
-		return fmt.Errorf("workerctl: worker %s already exists", spec.ID())
+		return fmt.Errorf("lifecycle: worker %s already exists", spec.ID())
 	}
 	ch, err := spec.Connect()
 	if err != nil {
-		return fmt.Errorf("workerctl: connect %q: %w", spec.ID(), err)
+		return fmt.Errorf("lifecycle: connect %q: %w", spec.ID(), err)
 	}
 	w := spec.Build(ch)
 	if len(snapshot) > 0 {
 		if err := w.Restore(snapshot); err != nil {
 			_ = ch.Close()
-			return fmt.Errorf("workerctl: restore %q: %w", spec.ID(), err)
+			return fmt.Errorf("lifecycle: restore %q: %w", spec.ID(), err)
 		}
 	}
 	if err := w.Start(ctx); err != nil {
 		_ = ch.Close()
-		return fmt.Errorf("workerctl: start %q: %w", spec.ID(), err)
+		return fmt.Errorf("lifecycle: start %q: %w", spec.ID(), err)
 	}
 
 	s.mu.Lock()
@@ -251,7 +251,7 @@ func (s *Manager) restoreAndRunLocked(ctx context.Context, spec worker.SpawnSpec
 		s.mu.Unlock()
 		_ = w.Stop()
 		_ = ch.Close()
-		return fmt.Errorf("workerctl: worker %s already exists", spec.ID())
+		return fmt.Errorf("lifecycle: worker %s already exists", spec.ID())
 	}
 	s.entries = append(s.entries, workerEntry{
 		spec:   spec,
@@ -266,17 +266,17 @@ func (s *Manager) restoreAndRunLocked(ctx context.Context, spec worker.SpawnSpec
 	// durable state untouched; writing an empty snapshot back would clobber it.
 	if store != nil && !(spec.LazyRestore && len(snapshot) == 0) {
 		if err := store.SaveState(spec.ID(), worker.StateRunning, snapshot); err != nil {
-			log.Printf("[workerctl] persist state %s: %v", spec.ID(), err)
+			log.Printf("[lifecycle] persist state %s: %v", spec.ID(), err)
 		}
 	}
-	log.Printf("[workerctl] restored worker %s (type=%s)", spec.ID(), spec.Type())
+	log.Printf("[lifecycle] restored worker %s (type=%s)", spec.ID(), spec.Type())
 	return nil
 }
 
 // Suspend stops a running worker: snapshots its state, stops its
 // goroutine, and releases its bus connection. The worker's identity and
 // definition are retained so it can be resumed. no-op if already suspended.
-func (s *Manager) Suspend(id string) error {
+func (s *Controller) Suspend(id string) error {
 	l := s.idLock(id)
 	l.Lock()
 	defer l.Unlock()
@@ -287,16 +287,16 @@ func (s *Manager) Suspend(id string) error {
 // Snapshot/Stop run outside s.mu: they can be slow and may call back into the
 // service (durable checkpoints), so holding the registry lock would stall every
 // worker operation.
-func (s *Manager) suspendLocked(id string) error {
+func (s *Controller) suspendLocked(id string) error {
 	s.mu.Lock()
 	if s.protected[id] {
 		s.mu.Unlock()
-		return fmt.Errorf("workerctl: worker %s is protected and cannot be suspended", id)
+		return fmt.Errorf("lifecycle: worker %s is protected and cannot be suspended", id)
 	}
 	e := s.findLocked(id)
 	if e == nil {
 		s.mu.Unlock()
-		return fmt.Errorf("workerctl: worker %s not found", id)
+		return fmt.Errorf("lifecycle: worker %s not found", id)
 	}
 	if e.state == worker.StateSuspended {
 		s.mu.Unlock()
@@ -310,10 +310,10 @@ func (s *Manager) suspendLocked(id string) error {
 	// Snapshot must happen before stopping so we capture a consistent state.
 	snap, err := w.Snapshot()
 	if err != nil {
-		return fmt.Errorf("workerctl: snapshot %s: %w", id, err)
+		return fmt.Errorf("lifecycle: snapshot %s: %w", id, err)
 	}
 	if err := w.Stop(); err != nil {
-		return fmt.Errorf("workerctl: stop %s: %w", id, err)
+		return fmt.Errorf("lifecycle: stop %s: %w", id, err)
 	}
 	if ch != nil {
 		_ = ch.Close()
@@ -337,10 +337,10 @@ func (s *Manager) suspendLocked(id string) error {
 	}
 	store := s.store
 	s.mu.Unlock()
-	log.Printf("[workerctl] suspended worker %s", id)
+	log.Printf("[lifecycle] suspended worker %s", id)
 	if store != nil {
 		if err := store.SaveState(id, worker.StateSuspended, snap); err != nil {
-			log.Printf("[workerctl] persist state %s: %v", id, err)
+			log.Printf("[lifecycle] persist state %s: %v", id, err)
 		}
 	}
 	return nil
@@ -348,7 +348,7 @@ func (s *Manager) suspendLocked(id string) error {
 
 // Resume restores a suspended worker: reconnects its bus channel,
 // rebuilds the instance, restores its snapshot, and starts it. no-op if running.
-func (s *Manager) Resume(ctx context.Context, id string) error {
+func (s *Controller) Resume(ctx context.Context, id string) error {
 	l := s.idLock(id)
 	l.Lock()
 	defer l.Unlock()
@@ -357,7 +357,7 @@ func (s *Manager) Resume(ctx context.Context, id string) error {
 	e := s.findLocked(id)
 	if e == nil {
 		s.mu.Unlock()
-		return fmt.Errorf("workerctl: worker %s not found", id)
+		return fmt.Errorf("lifecycle: worker %s not found", id)
 	}
 	if e.state == worker.StateRunning {
 		s.mu.Unlock()
@@ -369,18 +369,18 @@ func (s *Manager) Resume(ctx context.Context, id string) error {
 
 	ch, err := spec.Connect()
 	if err != nil {
-		return fmt.Errorf("workerctl: reconnect %q: %w", id, err)
+		return fmt.Errorf("lifecycle: reconnect %q: %w", id, err)
 	}
 	w := spec.Build(ch)
 	if snapshot != nil {
 		if err := w.Restore(snapshot); err != nil {
 			_ = ch.Close()
-			return fmt.Errorf("workerctl: restore %q: %w", id, err)
+			return fmt.Errorf("lifecycle: restore %q: %w", id, err)
 		}
 	}
 	if err := w.Start(ctx); err != nil {
 		_ = ch.Close()
-		return fmt.Errorf("workerctl: start %q: %w", id, err)
+		return fmt.Errorf("lifecycle: start %q: %w", id, err)
 	}
 
 	s.mu.Lock()
@@ -391,10 +391,10 @@ func (s *Manager) Resume(ctx context.Context, id string) error {
 	}
 	store := s.store
 	s.mu.Unlock()
-	log.Printf("[workerctl] resumed worker %s", id)
+	log.Printf("[lifecycle] resumed worker %s", id)
 	if store != nil && !(spec.LazyRestore && len(snapshot) == 0) {
 		if err := store.SaveState(id, worker.StateRunning, snapshot); err != nil {
-			log.Printf("[workerctl] persist state %s: %v", id, err)
+			log.Printf("[lifecycle] persist state %s: %v", id, err)
 		}
 	}
 	return nil
@@ -410,16 +410,16 @@ func (s *Manager) Resume(ctx context.Context, id string) error {
 // Safe to call from the worker's own goroutine: it holds the service lock only
 // to look the entry up, and takes the snapshot outside it — the snapshot
 // itself takes the worker's lock, so the caller must not hold it.
-func (s *Manager) Checkpoint(id string) error {
+func (s *Controller) Checkpoint(id string) error {
 	s.mu.Lock()
 	e := s.findLocked(id)
 	if e == nil {
 		s.mu.Unlock()
-		return fmt.Errorf("workerctl: worker %s not found", id)
+		return fmt.Errorf("lifecycle: worker %s not found", id)
 	}
 	if e.worker == nil {
 		s.mu.Unlock()
-		return fmt.Errorf("workerctl: worker %s is not running (nothing to snapshot)", id)
+		return fmt.Errorf("lifecycle: worker %s is not running (nothing to snapshot)", id)
 	}
 	w := e.worker
 	store := s.store
@@ -430,7 +430,7 @@ func (s *Manager) Checkpoint(id string) error {
 	}
 	snap, err := w.Snapshot()
 	if err != nil {
-		return fmt.Errorf("workerctl: snapshot %s: %w", id, err)
+		return fmt.Errorf("lifecycle: snapshot %s: %w", id, err)
 	}
 
 	// Keep the entry's cached snapshot in step: it is what a later
@@ -440,21 +440,21 @@ func (s *Manager) Checkpoint(id string) error {
 	e = s.findLocked(id)
 	if e == nil || e.worker != w || e.state != worker.StateRunning {
 		s.mu.Unlock()
-		return fmt.Errorf("workerctl: worker %s stopped while checkpointing", id)
+		return fmt.Errorf("lifecycle: worker %s stopped while checkpointing", id)
 	}
 	e.snapshot = snap
 	e.snapSeq++
 	s.mu.Unlock()
 
 	if err := store.SaveState(id, worker.StateRunning, snap); err != nil {
-		return fmt.Errorf("workerctl: persist state %s: %w", id, err)
+		return fmt.Errorf("lifecycle: persist state %s: %w", id, err)
 	}
 	return nil
 }
 
 // Destroy stops a worker, removes it from the registry and deletes its
 // persisted state.
-func (s *Manager) Destroy(id string) error {
+func (s *Controller) Destroy(id string) error {
 	l := s.idLock(id)
 	l.Lock()
 	defer l.Unlock()
@@ -465,16 +465,16 @@ func (s *Manager) Destroy(id string) error {
 // persisted state. The caller holds the id lock. Stop/Close run outside s.mu.
 // If Stop fails the entry is left in place and no state is deleted: a failed
 // destroy must not make a still-live worker invisible.
-func (s *Manager) destroyLocked(id string) error {
+func (s *Controller) destroyLocked(id string) error {
 	s.mu.Lock()
 	if s.protected[id] {
 		s.mu.Unlock()
-		return fmt.Errorf("workerctl: worker %s is protected and cannot be destroyed", id)
+		return fmt.Errorf("lifecycle: worker %s is protected and cannot be destroyed", id)
 	}
 	e := s.findLocked(id)
 	if e == nil {
 		s.mu.Unlock()
-		return fmt.Errorf("workerctl: worker %s not found", id)
+		return fmt.Errorf("lifecycle: worker %s not found", id)
 	}
 	w := e.worker
 	ch := e.ch
@@ -483,7 +483,7 @@ func (s *Manager) destroyLocked(id string) error {
 
 	if w != nil {
 		if err := w.Stop(); err != nil {
-			return fmt.Errorf("workerctl: stop %s: %w", id, err)
+			return fmt.Errorf("lifecycle: stop %s: %w", id, err)
 		}
 	}
 	if ch != nil {
@@ -496,7 +496,7 @@ func (s *Manager) destroyLocked(id string) error {
 	if store != nil {
 		_ = store.Delete(id)
 	}
-	log.Printf("[workerctl] destroyed worker %s", id)
+	log.Printf("[lifecycle] destroyed worker %s", id)
 	return nil
 }
 
@@ -522,7 +522,7 @@ func (s *Manager) destroyLocked(id string) error {
 //
 // The id does not have to be live — an unknown id is simply started, which lets
 // callers use one path for "restart" and "start from declaration".
-func (s *Manager) Restart(ctx context.Context, cfg worker.WorkerConfig) error {
+func (s *Controller) Restart(ctx context.Context, cfg worker.WorkerConfig) error {
 	spec, err := s.buildSpec(cfg)
 	if err != nil {
 		return err
@@ -536,13 +536,13 @@ func (s *Manager) Restart(ctx context.Context, cfg worker.WorkerConfig) error {
 		return s.restoreAndRunLocked(ctx, spec, s.persistedSnapshot(spec.ID()))
 	}
 	if s.isProtected(spec.ID()) {
-		return fmt.Errorf("workerctl: worker %s is protected and cannot be restarted", spec.ID())
+		return fmt.Errorf("lifecycle: worker %s is protected and cannot be restarted", spec.ID())
 	}
 
 	// Suspend snapshots before stopping and persists the result, so the state a
 	// restart has to keep is on disk before the live instance goes away.
 	if err := s.suspendLocked(spec.ID()); err != nil {
-		return fmt.Errorf("workerctl: restart %q: %w", spec.ID(), err)
+		return fmt.Errorf("lifecycle: restart %q: %w", spec.ID(), err)
 	}
 
 	s.mu.Lock()
@@ -563,7 +563,7 @@ func (s *Manager) Restart(ctx context.Context, cfg worker.WorkerConfig) error {
 		snap = s.persistedSnapshot(spec.ID())
 	}
 	if prevType != "" && prevType != spec.Type() {
-		log.Printf("[workerctl] restart %s: type %s -> %s, dropping the %s snapshot", spec.ID(), prevType, spec.Type(), prevType)
+		log.Printf("[lifecycle] restart %s: type %s -> %s, dropping the %s snapshot", spec.ID(), prevType, spec.Type(), prevType)
 		snap = nil
 	}
 	return s.restoreAndRunLocked(ctx, spec, snap)
@@ -572,14 +572,14 @@ func (s *Manager) Restart(ctx context.Context, cfg worker.WorkerConfig) error {
 // persistedSnapshot returns the snapshot persisted for id, or nil when there is
 // none: no store, no record for that worker, or an unreadable store. It is the
 // disk copy of the state a start has to replay.
-func (s *Manager) persistedSnapshot(id string) []byte {
+func (s *Controller) persistedSnapshot(id string) []byte {
 	if s.store == nil {
 		return nil
 	}
 	if loader, ok := s.store.(stateByIDLoader); ok {
 		rec, ok, err := loader.LoadState(id)
 		if err != nil {
-			log.Printf("[workerctl] read persisted state %s: %v", id, err)
+			log.Printf("[lifecycle] read persisted state %s: %v", id, err)
 			return nil
 		}
 		if !ok {
@@ -589,7 +589,7 @@ func (s *Manager) persistedSnapshot(id string) []byte {
 	}
 	recs, err := s.store.LoadAll()
 	if err != nil {
-		log.Printf("[workerctl] read persisted state %s: %v", id, err)
+		log.Printf("[lifecycle] read persisted state %s: %v", id, err)
 		return nil
 	}
 	for _, rec := range recs {
@@ -602,7 +602,7 @@ func (s *Manager) persistedSnapshot(id string) []byte {
 
 // SnapshotAll snapshots every running worker and persists it, so a clean
 // shutdown leaves the latest state on disk. Called on process shutdown.
-func (s *Manager) SnapshotAll() {
+func (s *Controller) SnapshotAll() {
 	type target struct {
 		id  string
 		w   worker.ManagedWorker
@@ -628,7 +628,7 @@ func (s *Manager) SnapshotAll() {
 		}
 		snap, err := t.w.Snapshot()
 		if err != nil {
-			log.Printf("[workerctl] shutdown snapshot %s: %v", t.id, err)
+			log.Printf("[lifecycle] shutdown snapshot %s: %v", t.id, err)
 			continue
 		}
 		s.mu.Lock()
@@ -643,7 +643,7 @@ func (s *Manager) SnapshotAll() {
 		s.mu.Unlock()
 		if store != nil {
 			if err := store.SaveState(t.id, worker.StateRunning, snap); err != nil {
-				log.Printf("[workerctl] persist shutdown state %s: %v", t.id, err)
+				log.Printf("[lifecycle] persist shutdown state %s: %v", t.id, err)
 			}
 		}
 	}
@@ -653,7 +653,7 @@ func (s *Manager) SnapshotAll() {
 // List returns the live instances' identity and state, optionally filtered by
 // type. Placement is not known here — the control plane fills it in from the
 // manifest.
-func (s *Manager) List(typ string) []worker.WorkerInfo {
+func (s *Controller) List(typ string) []worker.WorkerInfo {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -672,7 +672,7 @@ func (s *Manager) List(typ string) []worker.WorkerInfo {
 }
 
 // Type returns the type label for the given worker ID, or false.
-func (s *Manager) Type(id string) (string, bool) {
+func (s *Controller) Type(id string) (string, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if e := s.findLocked(id); e != nil {
@@ -682,14 +682,14 @@ func (s *Manager) Type(id string) (string, bool) {
 }
 
 // Has reports whether the given worker ID is managed by this service.
-func (s *Manager) Has(id string) bool {
+func (s *Controller) Has(id string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.findLocked(id) != nil
 }
 
 // Worker returns the live ManagedWorker instance for a running worker, or nil.
-func (s *Manager) Instance(id string) (worker.ManagedWorker, bool) {
+func (s *Controller) Instance(id string) (worker.ManagedWorker, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if e := s.findLocked(id); e != nil && e.worker != nil {
@@ -699,7 +699,7 @@ func (s *Manager) Instance(id string) (worker.ManagedWorker, bool) {
 }
 
 // LoadAll returns every persisted worker state record from the store.
-func (s *Manager) LoadAll() ([]StateRecord, error) {
+func (s *Controller) LoadAll() ([]StateRecord, error) {
 	if s.store == nil {
 		return nil, nil
 	}
@@ -711,7 +711,7 @@ func (s *Manager) LoadAll() ([]StateRecord, error) {
 // The snapshot from the persisted record is retained on the entry so a later
 // Resume replays it (without it, a resumed worker would start empty).
 // The worker is available for a later manual Resume.
-func (s *Manager) RestoreSuspended(cfg worker.WorkerConfig, snapshot []byte) error {
+func (s *Controller) RestoreSuspended(cfg worker.WorkerConfig, snapshot []byte) error {
 	spec, err := s.buildSpec(cfg)
 	if err != nil {
 		return err
@@ -719,7 +719,7 @@ func (s *Manager) RestoreSuspended(cfg worker.WorkerConfig, snapshot []byte) err
 	return s.restoreSuspendedSpec(spec, snapshot)
 }
 
-func (s *Manager) restoreSuspendedSpec(spec worker.SpawnSpec, snapshot []byte) error {
+func (s *Controller) restoreSuspendedSpec(spec worker.SpawnSpec, snapshot []byte) error {
 	l := s.idLock(spec.ID())
 	l.Lock()
 	defer l.Unlock()
@@ -734,7 +734,7 @@ func (s *Manager) restoreSuspendedSpec(spec worker.SpawnSpec, snapshot []byte) e
 		state:    worker.StateSuspended,
 		snapshot: snapshot,
 	})
-	log.Printf("[workerctl] restored suspended worker %s (type=%s)", spec.ID(), spec.Type())
+	log.Printf("[lifecycle] restored suspended worker %s (type=%s)", spec.ID(), spec.Type())
 	return nil
 }
 
@@ -743,22 +743,22 @@ func (s *Manager) restoreSuspendedSpec(spec worker.SpawnSpec, snapshot []byte) e
 // suspended). Lazy-restore workers start without loading or replaying their
 // snapshot and pull it on first use. protect lists ids that may never be
 // suspended, restarted or destroyed. It is the single startup entry point —
-// the assembly only builds the Manager and calls this.
-func (s *Manager) RecoverAll(ctx context.Context, workers []worker.WorkerConfig, protect []string) error {
+// the assembly only builds the Controller and calls this.
+func (s *Controller) RecoverAll(ctx context.Context, workers []worker.WorkerConfig, protect []string) error {
 	// Build the specs first so we know which workers are lazy before touching
 	// the store; their large state files must not be read on startup.
 	specs := make([]worker.SpawnSpec, 0, len(workers))
 	for _, cfg := range workers {
 		spec, err := s.buildSpec(cfg)
 		if err != nil {
-			log.Printf("[workerctl] recover worker %s: %v", cfg.ID, err)
+			log.Printf("[lifecycle] recover worker %s: %v", cfg.ID, err)
 			continue
 		}
 		specs = append(specs, spec)
 	}
 	byID, err := s.loadRecoveryStates(specs)
 	if err != nil {
-		return fmt.Errorf("workerctl: load all: %w", err)
+		return fmt.Errorf("lifecycle: load all: %w", err)
 	}
 
 	protected := map[string]bool{}
@@ -783,12 +783,12 @@ func (s *Manager) RecoverAll(ctx context.Context, workers []worker.WorkerConfig,
 			err := s.restoreAndRunLocked(ctx, spec, rec.Snapshot)
 			l.Unlock()
 			if err != nil {
-				log.Printf("[workerctl] recover worker %s: %v", id, err)
+				log.Printf("[lifecycle] recover worker %s: %v", id, err)
 			}
 			continue
 		}
 		if err := s.restoreSuspendedSpec(spec, rec.Snapshot); err != nil {
-			log.Printf("[workerctl] recover worker %s: %v", id, err)
+			log.Printf("[lifecycle] recover worker %s: %v", id, err)
 		}
 	}
 	return nil
@@ -797,7 +797,7 @@ func (s *Manager) RecoverAll(ctx context.Context, workers []worker.WorkerConfig,
 // loadRecoveryStates reads persisted records for the declared specs. With the
 // assembly's point/status extensions it reads only non-lazy snapshots and only
 // lazy lifecycle states; a plain WorkerStore keeps the whole-store fallback.
-func (s *Manager) loadRecoveryStates(specs []worker.SpawnSpec) (map[string]StateRecord, error) {
+func (s *Controller) loadRecoveryStates(specs []worker.SpawnSpec) (map[string]StateRecord, error) {
 	byID := map[string]StateRecord{}
 	if s.store == nil {
 		return byID, nil
@@ -857,7 +857,7 @@ func (s *Manager) loadRecoveryStates(specs []worker.SpawnSpec) (map[string]State
 }
 
 // StopAll stops all registered workers in reverse registration order.
-func (s *Manager) StopAll() {
+func (s *Controller) StopAll() {
 	s.mu.Lock()
 	workers := make([]worker.ManagedWorker, 0, len(s.entries))
 	for _, e := range slices.Backward(s.entries) {
@@ -867,12 +867,12 @@ func (s *Manager) StopAll() {
 	}
 	s.mu.Unlock()
 	for _, w := range workers {
-		log.Printf("[workerctl] stopping worker %s", w.ID())
+		log.Printf("[lifecycle] stopping worker %s", w.ID())
 		_ = w.Stop()
 	}
 }
 
-func (s *Manager) findLocked(id string) *workerEntry {
+func (s *Controller) findLocked(id string) *workerEntry {
 	for i := range s.entries {
 		if s.entries[i].spec.ID() == id {
 			return &s.entries[i]

@@ -10,6 +10,7 @@ import (
 
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
+	"github.com/niq-run/niq/core/kit/helper"
 )
 
 // Engine is the core event routing engine — the "ball".
@@ -27,7 +28,7 @@ import (
 type Engine struct {
 	mu       sync.RWMutex
 	channels map[string]corebus.BusSideChannel
-	registry corebus.IdentityRegistry
+	registry IdentityTable
 	store    event.AppendStore   // optional, nil to disable persistence
 	onEvent  []func(event.Event) // optional hooks, called for every routed event
 
@@ -70,7 +71,7 @@ func (e *Engine) PersistStats() (total, dropped uint64) {
 
 // NewEngine creates a new Engine.
 // store may be nil; if nil, events are not persisted.
-func NewEngine(registry corebus.IdentityRegistry, store event.AppendStore) *Engine {
+func NewEngine(registry IdentityTable, store event.AppendStore) *Engine {
 	return &Engine{
 		channels: make(map[string]corebus.BusSideChannel),
 		registry: registry,
@@ -632,7 +633,7 @@ func (e *Engine) publishSendAllowed(from string, typ event.EventType, target str
 		return false
 	}
 	for _, p := range id.PublishAllow {
-		if p.SendAllowed(typ, target) {
+		if helper.PublishPatternSendAllowed(p, typ, target) {
 			return true
 		}
 	}
@@ -647,7 +648,7 @@ func (e *Engine) publishBroadcastAllowed(from string, typ event.EventType) bool 
 		return false
 	}
 	for _, p := range id.PublishAllow {
-		if p.BroadcastAllowed(typ) {
+		if helper.PublishPatternBroadcastAllowed(p, typ) {
 			return true
 		}
 	}
@@ -697,7 +698,7 @@ func (e *Engine) publishBroadcastAllowedDelegated(from string, evt event.Event) 
 // agree on both type and source matching.
 func patternMatchesAny(evt event.Event, patterns []event.EventPattern) bool {
 	for _, p := range patterns {
-		if p.Matches(evt) {
+		if helper.EventPatternMatches(p, evt) {
 			return true
 		}
 	}

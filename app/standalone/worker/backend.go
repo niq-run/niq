@@ -19,6 +19,7 @@ import (
 	"github.com/niq-run/niq/app/standalone/worker/builtin"
 	"github.com/niq-run/niq/app/standalone/worker/process"
 	corebus "github.com/niq-run/niq/core/itfs/bus"
+	"github.com/niq-run/niq/core/itfs/event"
 	coreworker "github.com/niq-run/niq/core/itfs/worker"
 	"github.com/niq-run/niq/core/runtime/eventbus"
 	"github.com/niq-run/niq/core/runtime/workerctl"
@@ -375,6 +376,7 @@ func (b *workerHostBackend) createInProcess(ctx context.Context, spec coreworker
 		Tags:        resolved.Tags,
 		Description: resolved.Description,
 		Params:      resolved.Params,
+		Subscribe:   append([]event.EventPattern(nil), resolved.Subscribe...),
 	}, nil
 }
 
@@ -482,6 +484,9 @@ func (b *workerHostBackend) Update(_ context.Context, id string, patch coreworke
 	}
 	if patch.Description != nil {
 		next.Description = *patch.Description
+	}
+	if patch.Subscribe != nil {
+		next.Subscribe = append([]event.EventPattern(nil), patch.Subscribe...)
 	}
 	if patch.Params != nil {
 		merged := make(map[string]any, len(m.Params)+len(patch.Params))
@@ -843,6 +848,7 @@ func (b *workerHostBackend) infoFor(m *Manifest) coreworker.WorkerInfo {
 		Tags:        m.Tags,
 		Description: m.Description,
 		Params:      m.Params,
+		Subscribe:   append([]event.EventPattern(nil), m.Subscribe...),
 		Protected:   b.isProtected(m.ID),
 	}
 	switch vi.Placement {

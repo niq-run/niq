@@ -776,6 +776,15 @@ func (w *BaseReasonWorker) restoreState(state []byte) error {
 	// that Restore just brought back. No request.cancel here (unlike
 	// parkPending): nothing has been sent on this instance's channel yet.
 	w.parkRequests(requesttracker.PreemptCauseRestart)
+	// Asynchronous calls parked before the restart cannot be assumed to still be
+	// running in this process. Keep them matchable for late results but mark
+	// them restart-interrupted, so activity/UI no longer advertises stale
+	// background tasks from an old process.
+	for _, tr := range w.requestTracker.ReclassifyParked(requesttracker.PreemptCauseAsync, requesttracker.PreemptCauseRestart) {
+		w.transcript.Apply(transcript.ToolParkedPatch{
+			CallID: tr.CallID, Name: tr.Name, Cause: string(requesttracker.PreemptCauseRestart),
+		})
+	}
 	// A restored transcript means a prompt may already be cached at the provider,
 	// so a program change recorded here must wait for a reset boundary rather than
 	// be rendered on the first round after the restart.

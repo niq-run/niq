@@ -99,7 +99,7 @@ func TestNotesLifecycleShared(t *testing.T) {
 // an agent can read the contract before calling them.
 func TestNotesCoverUpdateArchive(t *testing.T) {
 	ch := &recordingChannel{}
-	w := New(Config{ID: "host", Bus: ch, Engine: &fakeBackend{}})
+	w := New(Config{ID: "host", Bus: ch, Manifest: &fakeBackend{}, Lifecycle: &fakeBackend{}})
 	for cap, want := range map[string]string{
 		"update":  "params",
 		"archive": "archived",

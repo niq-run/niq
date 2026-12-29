@@ -14,6 +14,7 @@ import (
 	"github.com/niq-run/niq/app/standalone/worker/builtin"
 	projprocess "github.com/niq-run/niq/app/standalone/worker/process"
 	corebus "github.com/niq-run/niq/core/itfs/bus"
+	"github.com/niq-run/niq/core/itfs/event"
 	coreworker "github.com/niq-run/niq/core/itfs/worker"
 	"github.com/niq-run/niq/core/kit/baseworker"
 	"github.com/niq-run/niq/core/runtime/busctl"
@@ -889,5 +890,45 @@ func TestControlPlaneStateFallsBackToLoadAll(t *testing.T) {
 	snap, ok, err := cp.State("user")
 	if err != nil || !ok || string(snap) != `{"inbox":[]}` {
 		t.Fatalf("State(user) = %q, ok %v, err %v", snap, ok, err)
+	}
+}
+
+// TestUpdateSubscribeReplacesAndNilKeeps pins the WorkerPatch.Subscribe rule:
+// nil leaves the runtime subscription alone, a non-nil slice replaces it, and
+// an empty non-nil slice clears it (back to no extra narrowing).
+func TestUpdateSubscribeReplacesAndNilKeeps(t *testing.T) {
+	rig := newTestRig(t)
+	ctx := context.Background()
+	if _, err := rig.backend.Create(ctx, coreworker.WorkerSpec{
+		WorkerConfig: coreworker.WorkerConfig{ID: "w1", Type: "fake"},
+	}); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	sub := []event.EventPattern{{Type: "worker.input", SourceID: "*"}, {Type: "issue.labeled", SourceID: "gh"}}
+	info, err := rig.backend.Update(ctx, "w1", coreworker.WorkerPatch{Subscribe: sub})
+	if err != nil {
+		t.Fatalf("Update subscribe: %v", err)
+	}
+	if len(info.Subscribe) != 2 || info.Subscribe[0].Type != "worker.input" {
+		t.Fatalf("info subscribe = %+v", info.Subscribe)
+	}
+	d, _, _ := rig.manifests.Get("w1")
+	if len(d.Subscribe) != 2 || d.Subscribe[1].SourceID != "gh" {
+		t.Fatalf("manifest subscribe = %+v", d.Subscribe)
+	}
+	// An omitted Subscribe (nil) leaves the declaration unchanged.
+	label := "x"
+	if _, err := rig.backend.Update(ctx, "w1", coreworker.WorkerPatch{Label: &label}); err != nil {
+		t.Fatalf("Update label: %v", err)
+	}
+	if d, _, _ = rig.manifests.Get("w1"); len(d.Subscribe) != 2 {
+		t.Fatalf("nil subscribe cleared it: %+v", d.Subscribe)
+	}
+	// A non-nil empty slice clears it.
+	if _, err := rig.backend.Update(ctx, "w1", coreworker.WorkerPatch{Subscribe: []event.EventPattern{}}); err != nil {
+		t.Fatalf("Update clear subscribe: %v", err)
+	}
+	if d, _, _ = rig.manifests.Get("w1"); len(d.Subscribe) != 0 {
+		t.Fatalf("empty subscribe did not clear: %+v", d.Subscribe)
 	}
 }

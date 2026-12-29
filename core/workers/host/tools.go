@@ -309,8 +309,13 @@ func (w *HostWorker) handleSpawn(tc baseworker.ToolCall) (any, error) {
 	spec.Description = desc
 	spec.PublishAllow = publish
 	spec.SubscribeAllow = subscribe
-	info, err := w.engine.Create(context.Background(), spec)
+	info, err := w.manifest.Create(context.Background(), spec)
 	if err != nil {
+		return "", err
+	}
+	if _, err := w.lifecycle.EnsureActive(context.Background(), info.ID, worker.WakeReason{Kind: worker.WakeControl, Note: "spawn"}); err != nil {
+		// Roll back the declaration so a failed spawn does not leave a dead worker.
+		_ = w.manifest.Delete(context.Background(), info.ID)
 		return "", err
 	}
 	return map[string]any{
@@ -367,7 +372,7 @@ func (w *HostWorker) handleSuspend(tc baseworker.ToolCall) (any, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := w.engine.Suspend(context.Background(), id); err != nil {
+	if err := w.lifecycle.Suspend(context.Background(), id); err != nil {
 		return "", err
 	}
 	return map[string]any{"worker_id": id, "status": "suspended"}, nil
@@ -378,7 +383,7 @@ func (w *HostWorker) handleResume(tc baseworker.ToolCall) (any, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := w.engine.Resume(context.Background(), id); err != nil {
+	if err := w.lifecycle.Resume(context.Background(), id); err != nil {
 		return "", err
 	}
 	return map[string]any{"worker_id": id, "status": "running"}, nil
@@ -389,10 +394,13 @@ func (w *HostWorker) handleDestroy(tc baseworker.ToolCall) (any, error) {
 	if err != nil {
 		return "", err
 	}
-	if w.engine.Protected(id) {
+	if w.manifest.Protected(id) {
 		return "", fmt.Errorf("worker %s is protected and cannot be destroyed", id)
 	}
-	if err := w.engine.Destroy(context.Background(), id); err != nil {
+	if err := w.lifecycle.Destroy(context.Background(), id); err != nil {
+		return "", err
+	}
+	if err := w.manifest.Delete(context.Background(), id); err != nil {
 		return "", err
 	}
 	return map[string]any{"worker_id": id, "status": "destroyed"}, nil
@@ -403,7 +411,7 @@ func (w *HostWorker) handleRestart(tc baseworker.ToolCall) (any, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := w.engine.Restart(context.Background(), id); err != nil {
+	if err := w.lifecycle.Restart(context.Background(), id); err != nil {
 		return "", err
 	}
 	return map[string]any{"worker_id": id, "status": "running"}, nil
@@ -439,7 +447,7 @@ func (w *HostWorker) handleUpdate(tc baseworker.ToolCall) (any, error) {
 		}
 		patch.Params = m
 	}
-	if _, err := w.engine.Update(context.Background(), id, patch); err != nil {
+	if _, err := w.manifest.Update(context.Background(), id, patch); err != nil {
 		return "", err
 	}
 	return map[string]any{"worker_id": id, "status": "updated"}, nil
@@ -451,11 +459,21 @@ func (w *HostWorker) handleArchive(tc baseworker.ToolCall) (any, error) {
 		return "", err
 	}
 	archived, _ := tc.Args["archived"].(bool)
-	if w.engine.Protected(id) {
+	if w.manifest.Protected(id) {
 		return "", fmt.Errorf("worker %s is protected and cannot be archived", id)
 	}
-	if err := w.engine.Archive(context.Background(), id, archived); err != nil {
+	if archived {
+		if err := w.lifecycle.Deactivate(context.Background(), id); err != nil {
+			return "", err
+		}
+	}
+	if err := w.manifest.Archive(context.Background(), id, archived); err != nil {
 		return "", err
+	}
+	if !archived {
+		if _, err := w.lifecycle.EnsureActive(context.Background(), id, worker.WakeReason{Kind: worker.WakeRestore, Note: "unarchive"}); err != nil {
+			return "", err
+		}
 	}
 	return map[string]any{"worker_id": id, "archived": archived}, nil
 }

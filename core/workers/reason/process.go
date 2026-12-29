@@ -24,6 +24,7 @@ import (
 
 	"github.com/niq-run/niq/core/itfs/event"
 	"github.com/niq-run/niq/core/itfs/llm"
+	"github.com/niq-run/niq/core/kit/helper"
 	"github.com/niq-run/niq/core/workers/reason/requesttracker"
 	"github.com/niq-run/niq/core/workers/reason/transcript"
 )
@@ -397,7 +398,7 @@ func isToolResultEvent(typ event.EventType) bool {
 // Matching uses the subscription's full semantics (type + optional source).
 func (w *BaseReasonWorker) convertEvent(evt event.Event) []llm.Message {
 	for _, h := range w.eventConverters {
-		if h.Pattern.Matches(evt) {
+		if helper.EventPatternMatches(h.Pattern, evt) {
 			return h.Converter(evt)
 		}
 	}
