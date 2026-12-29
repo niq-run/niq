@@ -13,6 +13,7 @@ import ChoicePills from '../components/ui/ChoicePills'
 import PopupMenu from '../components/ui/PopupMenu'
 import ThemeSchemeDrawer from '../components/theme/ThemeSchemeDrawer'
 import ThemeBackgroundDrawer from '../components/theme/ThemeBackgroundDrawer'
+import ThemeVarsControls from '../components/theme/ThemeVarsControls'
 import ThemeManagerDrawer from '../components/theme/ThemeManagerDrawer'
 import { contextMenuElementStyle } from '../hooks/useContextMenu'
 import { isEditableTarget, isMacOS } from '../shortcuts'
@@ -760,6 +761,9 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
   // Hover-open submenu for the footer's 配色 row, and the right-side drawer
   // (palette editor or background image settings) it can launch.
   const [schemeMenuOpen, setSchemeMenuOpen] = useState(false)
+  // Theme options (texture + custom variables) opens as a sub-view of the same
+  // panel; it is only offered when the selected theme has extra options.
+  const [themeOptionsOpen, setThemeOptionsOpen] = useState(false)
   // Second-level flyout for the notification tone row, same shape as the
   // color-scheme submenu next to it.
   const [toneMenuOpen, setToneMenuOpen] = useState(false)
@@ -1081,6 +1085,12 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
     setSchemeQuery('')
     setPreviewScheme(null)
   }, [footerMenuOpen, themeDrawer, setPreviewScheme])
+  // Closing the scheme picker collapses the theme-options sub-view, so
+  // reopening starts from the scheme list again.
+  useEffect(() => {
+    if (schemeMenuOpen) return
+    setThemeOptionsOpen(false)
+  }, [schemeMenuOpen])
   // Opening the scheme picker focuses its search box so typing immediately
   // filters the list instead of going nowhere.
   useEffect(() => {
@@ -2049,6 +2059,9 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
     cursor: 'pointer', userSelect: 'none', display: 'flex', alignItems: 'center', gap: 8,
     padding: '6px 12px', fontSize: fontSizes.sm, color: colors.text, lineHeight: 1.4,
   }
+  // Only themes that declare a texture or adjustable variables get a Theme
+  // options entry; the rest keep the original three-row actions block.
+  const activeHasThemeOptions = !!(activeScheme.textureCss || (activeScheme.varsSchema && activeScheme.varsSchema.length > 0))
 
   // The swapped project nav is bottom-anchored above the footer. Its collapsed
   // geometry is intentionally fixed: swap divider 17 + 8/8 margins, section
@@ -3390,8 +3403,8 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
                   }}
                 />
               </div>
-              {/* Color scheme row: hover previews a scheme globally, clicking
-                  confirms it and closes the footer flyout (and its submenu). */}
+              {/* Color scheme row: clicking a scheme confirms/previews it and
+                  keeps the flyout open so its options can be adjusted below. */}
               <div style={{ position: 'relative' }}>
                 <div
                   style={{ ...footerMenuRow, cursor: 'pointer' }}
@@ -3399,7 +3412,11 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
                   onClick={(e) => {
                     e.stopPropagation()
                     setToneMenuOpen(false)
-                    if (schemeMenuOpen) { setPreviewScheme(null); setSchemeQuery('') }
+                    if (schemeMenuOpen) {
+                      setPreviewScheme(null)
+                      setSchemeQuery('')
+                      setThemeOptionsOpen(false)
+                    }
                     setSchemeMenuOpen(v => !v)
                   }}
                 >
@@ -3413,7 +3430,6 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
                   <div
                     className="theme-scheme-submenu"
                     style={{ position: 'absolute', left: '100%', bottom: 0, paddingLeft: 6, zIndex: 70 }}
-                    onMouseLeave={() => setPreviewScheme(null)}
                   >
                     <div style={{
                       width: 252, background: colors.overlayBg, border: '1px solid ' + colors.border,
@@ -3422,188 +3438,182 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
                       maxHeight: 'min(520px, calc(100vh - 140px))',
                       overflow: 'hidden',
                     }}>
-                      {/* Search across every scheme; the list scrolls inside
-                          the popup so many presets stay reachable. */}
-                      <div style={{ flexShrink: 0 }}>
-                        <input
-                          ref={schemeSearchRef}
-                          autoFocus
-                          data-search-input=""
-                          value={schemeQuery}
-                          onChange={(e) => { setPreviewScheme(null); setSchemeQuery(e.target.value) }}
-                          onClick={(e) => e.stopPropagation()}
-                          placeholder={t('theme.scheme.search')}
-                          aria-label={t('theme.scheme.search')}
-                          className="niq-input niq-search-input"
-                          style={searchFieldStyle(colors, { padding: '8px 12px' })}
-                        />
-                      </div>
-                      <div style={{ overflowY: 'auto', flex: '1 1 auto', minHeight: 0, padding: '4px 0' }}>
-                        {schemeGroupsShown.length === 0 ? (
-                          <div style={{ padding: '20px 12px', textAlign: 'center', color: colors.textDimmed, fontSize: fontSizes.sm }}>
-                            {visibleSchemeCount === 0 ? t('theme.scheme.none') : t('theme.scheme.noMatch')}
+                      {themeOptionsOpen ? (
+                        <div
+                          data-theme-options=""
+                          style={{ overflowY: 'auto', flex: '1 1 auto', minHeight: 0, display: 'flex', flexDirection: 'column' }}
+                        >
+                          <div
+                            className="btn-hover"
+                            role="button"
+                            aria-label={t('theme.options.back')}
+                            onClick={(e) => { e.stopPropagation(); setThemeOptionsOpen(false) }}
+                            style={{ ...schemeSubmenuRow, borderBottom: '1px solid ' + colors.border, padding: '8px 12px' }}
+                          >
+                            <span style={{ color: colors.textDimmed, flexShrink: 0 }}>{'‹'}</span>
+                            <span style={{ flex: 1 }}>{t('theme.options.title')}</span>
                           </div>
-                        ) : schemeGroupsShown.map(({ groupDark, groupLabel, items }, gi) => (
-                          <div key={groupDark ? 'dark' : 'light'} style={gi ? { borderTop: '1px solid ' + colors.border, marginTop: 4, paddingTop: 4 } : undefined}>
-                            <div style={{ padding: '4px 12px 2px', fontSize: fontSizes.xs, color: colors.textDimmed }}>
-                              {groupLabel}
-                            </div>
-                            {items.map((sc) => {
-                              const selected = selectedByGroup[groupDark ? 'dark' : 'light'] === sc.id
-                              const previewing = previewScheme?.id === sc.id
-                              return (
-                                <div
-                                  key={sc.id}
-                                  className={previewing ? 'btn-hover is-active' : 'btn-hover'}
-                                  onMouseDown={(e) => e.preventDefault()}
-                                  onMouseEnter={() => setPreviewScheme(sc)}
-                                  onClick={(e) => {
-                                    e.stopPropagation()
-                                    confirmScheme(sc.id)
-                                    setPreviewScheme(null)
-                                    setSchemeQuery('')
-                                    setSchemeMenuOpen(false)
-                                    setFooterMenuOpen(false)
-                                  }}
-                                  style={{ ...schemeSubmenuRow }}
-                                >
-                                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
-                                    <span style={{ width: 10, height: 10, borderRadius: 3, background: sc.colors.accent, border: '1px solid ' + colors.border }} />
-                                    <span style={{ width: 10, height: 10, borderRadius: 3, background: sc.colors.bg, border: '1px solid ' + colors.border }} />
-                                    <span style={{ width: 10, height: 10, borderRadius: 3, background: sc.colors.inputBg, border: '1px solid ' + colors.border }} />
-                                  </span>
-                                  <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{schemeLabel(sc)}</span>
-                                  {selected && <span style={{ color: colors.sidebarAccent, flexShrink: 0 }}>{'✓'}</span>}
-                                </div>
-                              )
-                            })}
+                          <div style={{ padding: '8px 12px 2px', fontSize: fontSizes.xs, color: colors.textDimmed }}>
+                            {t('theme.options.texture')}
                           </div>
-                        ))}
-                      </div>
-                      <div style={{ borderTop: '1px solid ' + colors.border, flexShrink: 0, padding: '4px 0 2px' }}>
-                        <div
-                          className="btn-hover"
-                          style={{ ...schemeSubmenuRow }}
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            setPreviewScheme(null)
-                            setSchemeQuery('')
-                            setSchemeMenuOpen(false)
-                            setFooterMenuOpen(false)
-                            setThemeDrawer({ kind: 'scheme' })
-                          }}
-                        >
-                          <span>{t('theme.scheme.add')}</span>
-                        </div>
-                        <div
-                          className="btn-hover"
-                          style={{ ...schemeSubmenuRow }}
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            setPreviewScheme(null)
-                            setSchemeQuery('')
-                            setSchemeMenuOpen(false)
-                            setFooterMenuOpen(false)
-                            setThemeDrawer({ kind: 'manage' })
-                          }}
-                        >
-                          <span style={{ flex: 1 }}>{t('theme.scheme.manage')}</span>
-                          {visibleSchemeCount < schemes.length && <span style={{ width: 6, height: 6, borderRadius: '50%', background: colors.sidebarAccent, flexShrink: 0 }} />}
-                        </div>
-                        {/* Background image row: clicking it opens the
-                            per-scheme background drawer; the switch turns
-                            this scheme's image on/off without leaving the
-                            menu. Hover-previewing another scheme edits that
-                            hovered scheme, and opening the drawer confirms
-                            it first so the drawer and switch agree. */}
-                        <div
-                          className="btn-hover"
-                          style={{ ...schemeSubmenuRow, paddingRight: 10 }}
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            if (previewScheme) confirmScheme(previewScheme.id)
-                            setSchemeQuery('')
-                            setSchemeMenuOpen(false)
-                            setFooterMenuOpen(false)
-                            setThemeDrawer({ kind: 'background' })
-                          }}
-                        >
-                          <span style={{ flex: 1 }}>{t('theme.scheme.background')}</span>
-                          <span
+                          <div
+                            className="btn-hover"
                             role="switch"
-                            aria-checked={!!background.image && background.enabled !== false}
-                            aria-disabled={!background.image || undefined}
-                            aria-label={t('theme.background.title')}
-                            title={background.image ? undefined : t('theme.background.unavailable')}
+                            aria-checked={!!activeScheme.textureCss && textureEnabled}
+                            aria-disabled={!activeScheme.textureCss || undefined}
+                            aria-label={t('theme.texture.label')}
+                            title={activeScheme.textureCss ? undefined : t('theme.texture.unavailable')}
                             onClick={(e) => {
                               e.stopPropagation()
-                              if (!background.image) {
-                                if (previewScheme) confirmScheme(previewScheme.id)
-                                setSchemeQuery('')
-                                setSchemeMenuOpen(false)
-                                setFooterMenuOpen(false)
-                                setThemeDrawer({ kind: 'background' })
-                                return
-                              }
-                              setBackground({ enabled: background.enabled === false })
+                              if (!activeScheme.textureCss) return
+                              setTextureEnabled(!textureEnabled)
                             }}
                             style={{
-                              position: 'relative', width: 34, height: 20, borderRadius: 10, flexShrink: 0,
-                              cursor: background.image ? 'pointer' : 'default',
-                              background: background.image && background.enabled !== false ? colors.sidebarAccent : colors.border,
-                              transition: 'background 0.15s ease',
-                              opacity: background.image ? 1 : 0.45,
+                              ...schemeSubmenuRow,
+                              opacity: activeScheme.textureCss ? 1 : 0.45,
+                              padding: '6px 12px',
                             }}
                           >
-                            <span style={{
-                              position: 'absolute', top: 3, left: background.image && background.enabled !== false ? 17 : 3,
-                              width: 14, height: 14, borderRadius: '50%',
-                              background: background.image && background.enabled !== false ? colors.onAccent : colors.bg,
-                              transition: 'left 0.15s ease',
-                            }} />
-                          </span>
+                            <span style={{ flex: 1 }}>{t('theme.texture.label')}</span>
+                            <span
+                              aria-hidden="true"
+                              style={{
+                                position: 'relative', width: 34, height: 20, borderRadius: 10, flexShrink: 0,
+                                cursor: activeScheme.textureCss ? 'pointer' : 'default',
+                                background: activeScheme.textureCss && textureEnabled ? colors.sidebarAccent : colors.border,
+                                transition: 'background 0.15s ease',
+                              }}
+                            >
+                              <span style={{
+                                position: 'absolute', top: 3, left: activeScheme.textureCss && textureEnabled ? 17 : 3,
+                                width: 14, height: 14, borderRadius: '50%',
+                                background: activeScheme.textureCss && textureEnabled ? colors.onAccent : colors.bg,
+                                transition: 'left 0.15s ease',
+                              }} />
+                            </span>
+                          </div>
+                          <ThemeVarsControls />
                         </div>
-                        {/* Surface texture toggle lives alongside the per-scheme
-                            background image row. It always renders so toggling
-                            or previewing a scheme never changes the submenu
-                            height; schemes without a texture dim the switch
-                            and ignore clicks. */}
-                        <div
-                          className="btn-hover"
-                          role="switch"
-                          aria-checked={!!activeScheme.textureCss && textureEnabled}
-                          aria-disabled={!activeScheme.textureCss || undefined}
-                          aria-label={t('theme.texture.label')}
-                          title={activeScheme.textureCss ? undefined : t('theme.texture.unavailable')}
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            if (!activeScheme.textureCss) return
-                            setTextureEnabled(!textureEnabled)
-                          }}
-                          style={{
-                            ...schemeSubmenuRow,
-                            opacity: activeScheme.textureCss ? 1 : 0.45,
-                          }}
-                        >
-                          <span style={{ flex: 1 }}>{t('theme.texture.label')}</span>
-                          <span
-                            aria-hidden="true"
-                            style={{
-                              position: 'relative', width: 34, height: 20, borderRadius: 10, flexShrink: 0,
-                              cursor: activeScheme.textureCss ? 'pointer' : 'default',
-                              background: activeScheme.textureCss && textureEnabled ? colors.sidebarAccent : colors.border,
-                              transition: 'background 0.15s ease',
-                            }}
+                      ) : (
+                        <>
+                          {/* Search across every scheme; the list scrolls inside
+                              the popup so many presets stay reachable. */}
+                          <div style={{ flexShrink: 0 }}>
+                            <input
+                              ref={schemeSearchRef}
+                              autoFocus
+                              data-search-input=""
+                              value={schemeQuery}
+                              onChange={(e) => { setPreviewScheme(null); setSchemeQuery(e.target.value) }}
+                              onClick={(e) => e.stopPropagation()}
+                              placeholder={t('theme.scheme.search')}
+                              aria-label={t('theme.scheme.search')}
+                              className="niq-input niq-search-input"
+                              style={searchFieldStyle(colors, { padding: '8px 12px' })}
+                            />
+                          </div>
+                          <div style={{ overflowY: 'auto', flex: '1 1 auto', minHeight: 0, padding: '4px 0' }}>
+                            {schemeGroupsShown.length === 0 ? (
+                              <div style={{ padding: '20px 12px', textAlign: 'center', color: colors.textDimmed, fontSize: fontSizes.sm }}>
+                                {visibleSchemeCount === 0 ? t('theme.scheme.none') : t('theme.scheme.noMatch')}
+                              </div>
+                            ) : schemeGroupsShown.map(({ groupDark, groupLabel, items }, gi) => (
+                              <div key={groupDark ? 'dark' : 'light'} style={gi ? { borderTop: '1px solid ' + colors.border, marginTop: 4, paddingTop: 4 } : undefined}>
+                                <div style={{ padding: '4px 12px 2px', fontSize: fontSizes.xs, color: colors.textDimmed }}>
+                                  {groupLabel}
+                                </div>
+                                {items.map((sc) => {
+                                  const selected = selectedByGroup[groupDark ? 'dark' : 'light'] === sc.id
+                                  return (
+                                    <div
+                                      key={sc.id}
+                                      className="btn-hover"
+                                      onMouseDown={(e) => e.preventDefault()}
+                                      onClick={(e) => {
+                                        e.stopPropagation()
+                                        confirmScheme(sc.id)
+                                        setPreviewScheme(null)
+                                      }}
+                                      style={{ ...schemeSubmenuRow }}
+                                    >
+                                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
+                                        <span style={{ width: 10, height: 10, borderRadius: 3, background: sc.colors.accent, border: '1px solid ' + colors.border }} />
+                                        <span style={{ width: 10, height: 10, borderRadius: 3, background: sc.colors.bg, border: '1px solid ' + colors.border }} />
+                                        <span style={{ width: 10, height: 10, borderRadius: 3, background: sc.colors.inputBg, border: '1px solid ' + colors.border }} />
+                                      </span>
+                                      <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{schemeLabel(sc)}</span>
+                                      {selected && <span style={{ color: colors.sidebarAccent, flexShrink: 0 }}>{'✓'}</span>}
+                                    </div>
+                                  )
+                                })}
+                              </div>
+                            ))}
+                          </div>
+                          <div
+                            data-scheme-actions=""
+                            style={{ borderTop: '1px solid ' + colors.border, flexShrink: 0, padding: '4px 0 2px' }}
                           >
-                            <span style={{
-                              position: 'absolute', top: 3, left: activeScheme.textureCss && textureEnabled ? 17 : 3,
-                              width: 14, height: 14, borderRadius: '50%',
-                              background: activeScheme.textureCss && textureEnabled ? colors.onAccent : colors.bg,
-                              transition: 'left 0.15s ease',
-                            }} />
-                          </span>
-                        </div>
-                      </div>
+                              <div
+                                className="btn-hover"
+                                style={{ ...schemeSubmenuRow }}
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  setPreviewScheme(null)
+                                  setSchemeQuery('')
+                                  setSchemeMenuOpen(false)
+                                  setFooterMenuOpen(false)
+                                  setThemeDrawer({ kind: 'manage' })
+                                }}
+                              >
+                                <span style={{ flex: 1 }}>{t('theme.scheme.manage')}</span>
+                                {visibleSchemeCount < schemes.length && <span style={{ width: 6, height: 6, borderRadius: '50%', background: colors.sidebarAccent, flexShrink: 0 }} />}
+                              </div>
+                              <div
+                                className="btn-hover"
+                                style={{ ...schemeSubmenuRow }}
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  setPreviewScheme(null)
+                                  setSchemeQuery('')
+                                  setSchemeMenuOpen(false)
+                                  setFooterMenuOpen(false)
+                                  setThemeDrawer({ kind: 'scheme' })
+                                }}
+                              >
+                                <span>{t('theme.scheme.add')}</span>
+                              </div>
+                              {activeHasThemeOptions && (
+                                <div
+                                  className="btn-hover"
+                                  data-theme-options-entry=""
+                                  style={{ ...schemeSubmenuRow }}
+                                  onClick={(e) => {
+                                    e.stopPropagation()
+                                    setThemeOptionsOpen(true)
+                                  }}
+                                >
+                                  <span style={{ flex: 1 }}>{t('theme.options.title')}</span>
+                                  <span style={{ color: colors.textDimmed, flexShrink: 0 }}>{'›'}</span>
+                                </div>
+                              )}
+                              {/* Background management is a separate drawer;
+                                  this row just opens it. */}
+                              <div
+                                className="btn-hover"
+                                style={{ ...schemeSubmenuRow }}
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  setSchemeQuery('')
+                                  setSchemeMenuOpen(false)
+                                  setFooterMenuOpen(false)
+                                  setThemeDrawer({ kind: 'background' })
+                                }}
+                              >
+                                <span style={{ flex: 1 }}>{t('theme.scheme.background')}</span>
+                              </div>
+                            </div>
+                        </>
+                      )}
                     </div>
                   </div>
                 )}

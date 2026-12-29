@@ -52,8 +52,8 @@ html, body {
 .md-content code:not(pre code) {
   /* Same reasoning as tables: relative to the body, so it scales with it. */
   padding: 1px 5px; border-radius: 0; font-size: 0.86em;
-  background: var(--niq-md-inline-code-bg, #404040);
-  color: var(--niq-md-inline-code-fg, #e6c7a0);
+  background: var(--niq-md-inline-code-bg, rgba(60, 120, 180, 0.22));
+  color: var(--niq-md-inline-code-fg, #e0e0e0);
 }
 /* Fenced blocks: a single panel, clearly distinct from the inline chip.
    The syntax highlighter renders its own inner <div> (with a white bg in

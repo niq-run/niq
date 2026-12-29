@@ -573,8 +573,14 @@ export default function App() {
       '--niq-md-code-fg': colors.text,
       '--niq-md-fullscreen-code-bg': colors.inputBg,
       '--niq-md-thinking-code-bg': colors.bgLight,
-      '--niq-md-inline-code-bg': colors.bgLighter,
-      '--niq-md-inline-code-fg': colors.accent,
+      // Inline code uses a modest accent tint and the normal text colour. A
+      // solid grey chip plus the raw accent as foreground sits around 2:1 on
+      // the default blue scheme (and other dark-accent schemes), which makes
+      // code hard to read; the tint keeps the scheme's hue without dimming
+      // the glyphs. Slightly stronger than accentBg so the chip stays visible
+      // against the reply card while keeping contrast high.
+      '--niq-md-inline-code-bg': withAlphaColor(colors.accent, dark ? 0.22 : 0.16),
+      '--niq-md-inline-code-fg': colors.text,
       '--niq-md-border': colors.border,
       '--niq-md-table-head-bg': colors.bgLight,
       '--niq-md-table-even-bg': colors.detailBg,

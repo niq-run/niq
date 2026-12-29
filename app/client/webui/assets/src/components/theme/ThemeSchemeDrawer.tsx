@@ -116,6 +116,7 @@ export default function ThemeSchemeDrawer({ initialDark: initialDarkProp, scheme
       custom: true,
       ...(css.trim() ? { css } : null),
       ...(editScheme?.textureCss ? { textureCss: editScheme.textureCss } : null),
+      ...(editScheme?.varsSchema ? { varsSchema: editScheme.varsSchema } : null),
     })
     return () => setPreviewScheme(null)
   }, [dark, draft, name, editName, isEdit, css, setPreviewScheme])
