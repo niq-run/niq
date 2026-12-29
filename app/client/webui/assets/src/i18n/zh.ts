@@ -1700,6 +1700,7 @@ export const zh: Record<StringKey, string> = {
   'filePreview.loading': '读取中…',
   'filePreview.error': '读取文件失败：{error}',
   'filePreview.menu.open': '文件预览',
+  'filePreview.fontSize.hint': '选择预设或拖动滑块调整 Markdown 预览文字大小',
   // ── 空分屏占位视图 ──
   'emptyPane.title': '选择要显示的内容',
   'emptyPane.hint': '选择下面的视图，或聚焦此分屏后点击左侧的工作单元。',

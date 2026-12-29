@@ -26,9 +26,11 @@ export const FONT_SCALES: { value: number; label: StringKey }[] = [
 // matching the current multiplier is filled; a value set by the slider or
 // Cmd+wheel between steps fills none, which is why the callers show the
 // percentage too.
-export default function FontSizeChoices({ value, onChange }: {
+export default function FontSizeChoices({ value, onChange, hint }: {
   value: number
   onChange: (n: number) => void
+  // Optional contextual tooltip for the slider; defaults to the talk hint.
+  hint?: string
 }) {
   const { t } = useI18n()
   const { colors } = useTheme()
@@ -60,7 +62,7 @@ export default function FontSizeChoices({ value, onChange }: {
           type="range"
           className="niq-font-slider"
           aria-label={t('view.fontSize')}
-          title={t('view.fontSize.hint')}
+          title={hint ?? t('view.fontSize.hint')}
           min={FONT_SCALE_MIN}
           max={FONT_SCALE_MAX}
           step={FONT_SCALE_STEP}

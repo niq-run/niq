@@ -9,6 +9,8 @@ import ViewHeader from '../components/shell/ViewHeader'
 import PaneViewTitle, { type PaneViewSwitch } from '../components/shell/PaneViewTitle'
 import LoadingDots from '../components/ui/LoadingDots'
 import { CONTROL_H, TextInput, controlButtonStyles } from '../components/ui/Form'
+import FontSizePopover from '../components/theme/FontSizePopover'
+import { FONT_SCALE_MAX, FONT_SCALE_MIN } from '../components/theme/FontSizeChoices'
 import { useTheme, fontSizes } from '../theme'
 import { useI18n } from '../i18n'
 import { makeMdComponents, filePreviewUrlTransform } from '../components/talk/MarkdownComponents'
@@ -43,6 +45,18 @@ interface LoadedFile {
 
 const RENDER_TYPES: FilePreviewRenderType[] = ['text', 'markdown', 'html']
 const MONO = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
+const MD_FONT_SCALE_KEY = 'niq-file-preview-md-font-scale'
+
+function loadMdFontScale(): number {
+  try {
+    const raw = globalThis.localStorage?.getItem(MD_FONT_SCALE_KEY)
+    const n = raw ? Number(raw) : 1
+    if (!Number.isFinite(n)) return 1
+    return Math.min(FONT_SCALE_MAX, Math.max(FONT_SCALE_MIN, n))
+  } catch {
+    return 1
+  }
+}
 
 export default function FilePreviewView({ paneIndex, onClose, nav, focused = false, viewSwitch }: FilePreviewViewProps) {
   const { dark, colors } = useTheme()
@@ -53,8 +67,15 @@ export default function FilePreviewView({ paneIndex, onClose, nav, focused = fal
   const [addError, setAddError] = useState('')
   const [nonces, setNonces] = useState<Record<string, number>>({})
   const [loaded, setLoaded] = useState<Record<string, LoadedFile>>({})
+  const [mdFontScale, setMdFontScale] = useState<number>(loadMdFontScale)
   const loadedRef = useRef(loaded)
   loadedRef.current = loaded
+
+  useEffect(() => {
+    try {
+      globalThis.localStorage?.setItem(MD_FONT_SCALE_KEY, String(mdFontScale))
+    } catch { /* storage unavailable: in-memory scale still works */ }
+  }, [mdFontScale])
 
   const activeNonce = active?.url ? (nonces[active.id] ?? 0) : 0
   const activeLoaded = active?.url ? loaded[active.id] : undefined
@@ -233,7 +254,10 @@ export default function FilePreviewView({ paneIndex, onClose, nav, focused = fal
     }
     if (tab.renderType === 'markdown') {
       return (
-        <div className="md-content" style={{ padding: '16px 20px 24px', color: colors.text, fontSize: fontSizes.md, lineHeight: 1.65 }}>
+        <div className="md-content" style={{
+          padding: '16px 20px 24px', color: colors.text,
+          fontSize: Math.round(fontSizes.md * mdFontScale), lineHeight: 1.65,
+        }}>
           <FilePreviewOpenContext.Provider value={openFromPreview}>
             <Markdown remarkPlugins={[remarkGfm, remarkFilePaths]} urlTransform={filePreviewUrlTransform} components={makeMdComponents(dark, colors)}>
               {content}
@@ -377,6 +401,9 @@ export default function FilePreviewView({ paneIndex, onClose, nav, focused = fal
           >
             {active.url}
           </span>
+          {active.renderType === 'markdown' && (
+            <FontSizePopover value={mdFontScale} onChange={setMdFontScale} />
+          )}
           <select
             value={active.renderType}
             aria-label={t('filePreview.render')}
