@@ -1,12 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
-import {useTheme, fontSizes, useFontScale, useFullscreenFontScale, useSetFullscreenFontScale, useFullscreenWidth, useSetFullscreenWidth, withAlphaColor, POPUP_RADIUS } from '../../theme'
+import {useTheme, fontSizes, useFontScale, useFullscreenFontScale, useSetFullscreenFontScale, useFullscreenWidth, useSetFullscreenWidth, POPUP_RADIUS } from '../../theme'
 import { useI18n } from '../../i18n'
-import { pushEscape } from '../ui/escapeStack'
 import { formatCompact, formatDateTime, formatDuration, formatElapsed, formatPercent, formatTime, getContentText, getRoundMeta, oneLine, splitSystemReminder, type TurnUsage, type TurnInput } from './talk-utils'
 import TurnUsagePopover, { TurnStartPicker } from './TurnUsagePopover'
-import FontSizeChoices from '../theme/FontSizeChoices'
-import WidthChoices from '../theme/WidthChoices'
 import TextButton from '../ui/TextButton'
 import FullscreenCorner, { QuickSendContext } from './FullscreenCorner'
 import RetryButton from './RetryButton'
@@ -15,9 +12,9 @@ import { useIsMobile } from '../../hooks/useIsMobile'
 import Modal from '../ui/Modal'
 import type { UsageAnchor } from './ContextUsagePanel'
 import StreamingText from './StreamingText'
-import { FullscreenLayerContext, fullscreenClickMode, fullscreenShortcutMode, useFullscreenPlacement, usePaneIndex, type FullscreenMode } from './fullscreen'
+import { FullscreenLayerContext, fullscreenClickMode, fullscreenShortcutMode, useFullscreenPlacement, type FullscreenMode } from './fullscreen'
+import FullscreenReader from '../ui/FullscreenReader'
 import { copyText } from '../../services/clipboard'
-import { isMacDesktopApp } from '../../services/desktop'
 import type { EventPayload } from '../../types'
 
 
@@ -131,98 +128,11 @@ function TurnChip({ turnUsage, colors, t }: {
   )
 }
 
-// FullscreenSizeControl is the reader's text-size control, tucked into the
-// bottom-right corner. It mirrors the conversation's view-settings popover —
-// the same four steps, the same live percentage — because the reader has its
-// own multiplier (the reading surface can be resized without touching the
-// conversation behind it). A preset click and Cmd+wheel write the same value,
-// so the percentage is the honest readout in both cases.
-function FullscreenSizeControl({ colors, t }: { colors: any; t: (k: any) => string }) {
-  const scale = useFullscreenFontScale()
-  const setScale = useSetFullscreenFontScale()
-  const width = useFullscreenWidth()
-  const setWidth = useSetFullscreenWidth()
-  const [open, setOpen] = useState(false)
-  const ref = useRef<HTMLDivElement>(null)
-
-  // Outside click closes the choices. Registered a frame late so the click
-  // that opens them does not immediately count as one.
-  useEffect(() => {
-    if (!open) return
-    const onDown = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
-    }
-    const id = window.setTimeout(() => document.addEventListener('mousedown', onDown), 0)
-    return () => {
-      window.clearTimeout(id)
-      document.removeEventListener('mousedown', onDown)
-    }
-  }, [open])
-
-  // Escape closes the choices first: the reader pushed its own handler on
-  // mount and this one sits above it while the popover is open, so a second
-  // Escape still leaves full screen.
-  useEffect(() => {
-    if (!open) return
-    return pushEscape(() => setOpen(false))
-  }, [open])
-
-  // No setter means the host has no reading size to change (a reader opened
-  // outside the talk view); the corner stays clean instead of offering a
-  // control that cannot do anything.
-  if (!setScale) return null
-
-  return (
-    <div ref={ref} style={{ position: 'relative', display: 'inline-flex' }}>
-      <span
-        onClick={() => setOpen(v => !v)}
-        title={t('view.fontSize.hint')}
-        className="btn-hover"
-        style={{
-          cursor: 'pointer', color: colors.textDim, fontSize: fontSizes.sm,
-          // Same opaque chrome as the close button beside it: the controls sit
-          // over the scrolling reply, so plain text would vanish wherever a
-          // line of content passes underneath.
-          padding: '1px 8px', borderRadius: 0, userSelect: 'none', whiteSpace: 'nowrap',
-          lineHeight: '20px', display: 'inline-flex', alignItems: 'center',
-          background: colors.bg, border: '1px solid ' + colors.border,
-        }}
-      >
-        {t('view.fontSize')}
-        <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, marginLeft: 6, fontVariantNumeric: 'tabular-nums' }}>{Math.round(scale * 100)}%</span>
-      </span>
-      {open && (
-        <div style={{
-          position: 'absolute', top: '100%', right: 0, marginTop: 6, zIndex: 601,
-          background: colors.overlayBg, border: '1px solid ' + colors.border, borderRadius: POPUP_RADIUS,
-          boxShadow: 'var(--niq-popup-shadow)', padding: '10px 12px',
-          display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 8,
-        }}>
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6 }}>
-            <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, whiteSpace: 'nowrap' }}>{t('view.fontSize.hint')}</span>
-            <FontSizeChoices value={scale} onChange={setScale} />
-          </div>
-          {setWidth && (
-            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6 }}>
-              <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, whiteSpace: 'nowrap' }}>{t('view.width.hint')}</span>
-              <WidthChoices value={width} onChange={setWidth} />
-            </div>
-          )}
-        </div>
-      )}
-    </div>
-  )
-}
-
 // FullscreenResponse is the reading view: the response alone, on an opaque
 // canvas, in one centered column. App-level covers the viewport; pane-level
-// covers just the split/conversation pane that owns the reply. In both, the
-// sidebar, conversation, and card chrome are gone, so a long answer is read
-// without the reply bubble squeezing its line length.
-//
-// Dismissal is Escape or the corner button; the backdrop deliberately does not
-// close it, because a click that ends a text selection would otherwise throw
-// the reader out mid-sentence.
+// covers just the split/conversation pane that owns the reply. The shared
+// FullscreenReader owns the canvas, controls, Escape handling and reading
+// column style, so replies and the Markdown file preview stay identical.
 function FullscreenResponse({ text, dark, colors, t, mode, onClose, onQuickSend, streaming = false, streamKey }: {
   text: string
   dark: boolean
@@ -239,11 +149,11 @@ function FullscreenResponse({ text, dark, colors, t, mode, onClose, onQuickSend,
   // The reader's own size and measure, not the conversation's: the two are
   // independent, so Cmd+wheel or the corner control in one leaves the other
   // where it was.
-  const { background } = useTheme()
   const fontScale = useFullscreenFontScale()
   const width = useFullscreenWidth()
+  const setScale = useSetFullscreenFontScale()
+  const setWidth = useSetFullscreenWidth()
   const placement = useFullscreenPlacement(mode)
-  const pane = usePaneIndex()
   // The layer host is published to descendants (a diagram opened inside the
   // reader) so its own full screen mounts on top of this layer instead of
   // disappearing behind it.
@@ -251,130 +161,39 @@ function FullscreenResponse({ text, dark, colors, t, mode, onClose, onQuickSend,
   const [layerEl, setLayerEl] = useState<HTMLDivElement | null>(null)
   useLayoutEffect(() => { setLayerEl(layerRef.current) }, [])
 
-  // Push the Escape handler ONCE on mount (through a ref), so a later re-render
-  // (onClose is an inline arrow) cannot re-order it above a diagram's own full
-  // screen opened on top of this one.
-  const closeRef = useRef(onClose)
-  closeRef.current = onClose
-  useEffect(() => pushEscape(() => closeRef.current()), [])
-  // Paint the reader shell (opaque canvas + controls + fade-in) first, then
-  // mount the duplicated markdown on the next frame. For a long reply parsing
-  // and laying out a second markdown tree in the opening commit blocked the
-  // first paint, which made the fade start only after a visible pause.
-  const [bodyReady, setBodyReady] = useState(false)
-  useEffect(() => {
-    let second = 0
-    const first = requestAnimationFrame(() => {
-      second = requestAnimationFrame(() => setBodyReady(true))
-    })
-    return () => {
-      cancelAnimationFrame(first)
-      if (second) cancelAnimationFrame(second)
-    }
-  }, [])
-
   if (!placement) return null
-  return createPortal(
+  return (
     <FullscreenLayerContext.Provider value={layerEl}>
-      <div
-        ref={layerRef}
-        role="dialog"
-        aria-modal="true"
-        className="fade-in"
-        data-font-zoom="fullscreen"
-        data-fullscreen-mode={mode}
-        data-pane={placement.pane}
-        data-niq-sharp=""
-        style={{
-          position: placement.contained ? 'absolute' : 'fixed', inset: 0, zIndex: 600,
-          // The page canvas, not a dim scrim: this is a place to read, so the
-          // surface matches the app's own background in both themes.
-          background: colors.bg,
-          overflow: 'hidden',
-        }}
+      <FullscreenReader
+        placement={placement}
+        width={width}
+        scale={fontScale}
+        onScaleChange={setScale ?? undefined}
+        onWidthChange={setWidth ?? undefined}
+        exitTitle={t('response.fullscreen.exit')}
+        onClose={onClose}
+        rootRef={layerRef}
+        dataFontZoom
+        fullscreenMode={mode}
+        pane={placement.pane}
+        corner={<FullscreenCorner onSend={onQuickSend} onClose={onClose} position={placement.contained ? 'absolute' : 'fixed'} />}
       >
-        {background.enabled !== false && background.image && (
-          // The reader covers the whole app, so the conversation behind it is
-          // not visible through a translucent canvas. Re-paint the scheme's
-          // background image inside the reader and apply the fullscreen-
-          // message transparency as a bg-coloured scrim over it; at the default
-          // 100% opacity the scrim is opaque and the reader looks unchanged.
-          <div aria-hidden="true" style={{ position: 'absolute', inset: 0, zIndex: 0, pointerEvents: 'none' }}>
-            <div style={{
-              position: 'absolute', inset: 0,
-              backgroundImage: `url("${background.image.replace(/"/g, '\\"')}")`,
-              backgroundSize: 'cover', backgroundPosition: 'center center', backgroundRepeat: 'no-repeat',
-              opacity: Math.min(1, Math.max(0.05, background.imageOpacity)),
-            }} />
-            <div style={{ position: 'absolute', inset: 0, background: withAlphaColor(colors.bg, background.fullscreenOpacity) }} />
-          </div>
+        {({ className, style }) => (
+          <QuickSendContext.Provider value={onQuickSend}>
+            <StreamingText
+              text={text}
+              streaming={streaming}
+              staticInitial
+              dark={dark}
+              colors={colors}
+              className={className}
+              style={style}
+              streamKey={streamKey}
+            />
+          </QuickSendContext.Provider>
         )}
-        {isMacDesktopApp() && (
-          <div
-            data-tauri-drag-region="deep"
-            style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 48, zIndex: 600 }}
-          />
-        )}
-        <div style={{
-          position: 'absolute', inset: 0, zIndex: 1, overflowY: 'auto',
-          WebkitOverflowScrolling: 'touch', overscrollBehavior: 'contain',
-        }}>
-          <div style={{ display: 'flex', justifyContent: 'center', padding: '56px 32px 96px' }}>
-            {/* Line length is what the bubble never gets right in fullscreen:
-                cap the measure and let the text breathe at reading size. */}
-            {bodyReady && (
-            <QuickSendContext.Provider value={onQuickSend}>
-              <StreamingText
-                text={text}
-                streaming={streaming}
-                staticInitial
-                dark={dark}
-                colors={colors}
-                className="md-content md-fullscreen"
-                style={{
-                  width: '100%', maxWidth: width + '%',
-                  fontSize: Math.round(fontSizes.md * fontScale),
-                  lineHeight: 1.75,
-                  // The same body tone as the card: entering full screen must not
-                  // change how the text reads, only how much room it has.
-                  color: colors.replyText,
-                }}
-                streamKey={streamKey}
-              />
-            </QuickSendContext.Provider>
-            )}
-          </div>
-        </div>
-        {/* The reader's controls, top right: text size beside the close mark
-            (the reading surface owns its own size, so the control belongs to
-            the page chrome, not the corner). */}
-        <div
-          data-tauri-drag-region="false"
-          style={{
-            position: 'absolute', top: 14, right: 18, zIndex: 601,
-            display: 'flex', alignItems: 'center', gap: 10,
-          }}
-        >
-          <FullscreenSizeControl colors={colors} t={t} />
-          <span
-            onClick={onClose}
-            className="btn-hover"
-            title={t('response.fullscreen.exit')}
-            style={{
-              cursor: 'pointer', userSelect: 'none',
-              border: '1px solid ' + colors.border, borderRadius: 0,
-              padding: '1px 8px', lineHeight: '20px',
-              fontSize: fontSizes.sm, color: colors.textDim,
-              background: colors.bg,
-            }}
-          >
-            {'\u2715'}
-          </span>
-        </div>
-        <FullscreenCorner onSend={onQuickSend} onClose={onClose} position={placement.contained ? 'absolute' : 'fixed'} />
-      </div>
-    </FullscreenLayerContext.Provider>,
-    placement.target,
+      </FullscreenReader>
+    </FullscreenLayerContext.Provider>
   )
 }
 
