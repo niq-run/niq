@@ -384,10 +384,11 @@ export default function FilePreviewView({ paneIndex, onClose, nav, focused = fal
       >
         <div
           ref={tabScrollRef}
+          className="tab-scroll"
           style={{
             display: 'flex', alignItems: 'stretch', gap: 2, minWidth: 0, height: '100%',
             flex: '0 1 auto', overflowX: 'auto', overflowY: 'hidden',
-            scrollbarWidth: 'thin', overscrollBehaviorX: 'contain',
+            scrollbarWidth: 'none', overscrollBehaviorX: 'contain',
           }}
         >
           {tabs.map((tab) => {
