@@ -35,6 +35,27 @@ import { readWebUIStorage, writeWebUIStorage } from '../services/webuiStorage'
 import CreateUnitDialog from './CreateUnitDialog'
 import CreateWorkspaceDialog from './CreateWorkspaceDialog'
 
+// Shorten a long path to maxWidth px by keeping both ends and hiding the
+// middle behind an ellipsis, so the repository name stays readable.
+let middleEllipsisCtx: CanvasRenderingContext2D | null | undefined
+function middleEllipsis(text: string, maxWidth: number): string {
+  if (typeof document === 'undefined' || !text) return text
+  if (middleEllipsisCtx === undefined) middleEllipsisCtx = document.createElement('canvas').getContext('2d')
+  const ctx = middleEllipsisCtx
+  if (!ctx) return text
+  ctx.font = `12px system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif`
+  const measure = (value: string) => ctx.measureText(value).width
+  if (measure(text) <= maxWidth) return text
+  let head = Math.ceil(text.length / 2)
+  let tail = text.length - head
+  const build = () => text.slice(0, head) + '\u2026' + (tail > 0 ? text.slice(text.length - tail) : '')
+  while (measure(build()) > maxWidth && (head > 1 || tail > 1)) {
+    if (head >= tail) head -= 1
+    else tail -= 1
+  }
+  return build()
+}
+
 // The catch-all groups. Sentinels, not worker ids: they are persisted as fold
 // and order keys like the real groups. One per mode, so dragging the tag
 // mode's catch-all cannot move the workspace mode's.
@@ -2811,9 +2832,9 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
                 }}
               >
                 {branchTip.repos?.length ? branchTip.repos.map(repo => (
-                  <span key={repo.dir} style={{ display: 'flex', gap: 12, justifyContent: 'space-between', whiteSpace: 'nowrap' }}>
-                    <span style={{ color: colors.textDimmed }}>{repo.dir}</span>
-                    <span>{repo.branch}</span>
+                  <span key={repo.dir} style={{ display: 'flex', gap: 12, justifyContent: 'space-between', alignItems: 'baseline', whiteSpace: 'nowrap' }}>
+                    <span style={{ color: colors.textDimmed }}>{middleEllipsis(repo.dir, 240)}</span>
+                    <span style={{ flexShrink: 0, maxWidth: 140, overflow: 'hidden', textOverflow: 'ellipsis' }}>{repo.branch}</span>
                   </span>
                 )) : (copiedBranchId === g.id
                   ? t('sidebar.workerSelector.workspaceBranch.copied')

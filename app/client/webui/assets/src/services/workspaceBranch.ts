@@ -7,22 +7,23 @@ import { sendWorkerEvent } from './api'
 import { awaitReply } from './awaitReply'
 
 export interface WorkspaceBranchRepo {
-  // Subdirectory relative to the workspace's primary mount; '' when the
-  // primary mount itself is the git repository.
+  // Absolute path of the repository directory; '' when the primary mount
+  // itself is the git repository.
   dir: string
   branch: string
 }
 
-// Prints `<dir>\t<branch>`: the primary mount's branch when it is a git repo
-// (dir `.`), otherwise the branch of every immediate child directory that is
-// a git repo. Non-git directories, detached HEAD, and git failures produce no
-// line for that directory.
+// Prints `<path>\t<branch>`: the primary mount's branch when it is a git repo
+// (path `.`), otherwise the absolute path and branch of every immediate child
+// directory that is a git repo. Non-git directories, detached HEAD, and git
+// failures produce no line for that directory.
 export const WORKSPACE_BRANCH_COMMAND = [
   'b=$(git symbolic-ref --short -q HEAD 2>/dev/null);',
   'if [ -n "$b" ]; then printf ".\\t%s\\n" "$b"; else',
+  'p=$(pwd);',
   'for d in */; do [ -d "$d" ] || continue;',
   'b=$(git -C "$d" symbolic-ref --short -q HEAD 2>/dev/null);',
-  '[ -n "$b" ] && printf "%s\\t%s\\n" "${d%/}" "$b";',
+  '[ -n "$b" ] && printf "%s\\t%s\\n" "${p%/}/${d%/}" "$b";',
   'done; fi',
 ].join(' ')
 
