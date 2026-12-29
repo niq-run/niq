@@ -105,8 +105,11 @@ export default function ViewHeader({ title, count, after, right, center, leading
   }
   const row: CSSProperties = { display: 'flex', alignItems: 'center', gap: 10, height: '100%', minWidth: 0 }
   // The title takes every pixel available before the fixed action group, and
-  // only clips when it would otherwise run into those controls.
-  const titleSlotStyle: CSSProperties = { fontWeight: 600, flex: '0 1 auto', minWidth: 0 }
+  // only clips when it would otherwise run into those controls. A flex container
+  // here (instead of a plain block wrapping an inline-flex title) avoids
+  // WebKit resolving percentage max-widths against a shrink-to-fit width and
+  // collapsing long titles to their min-content width.
+  const titleSlotStyle: CSSProperties = { fontWeight: 600, display: 'flex', alignItems: 'center', flex: '0 1 auto', minWidth: 0 }
   // The leading button comes and goes with the sidebar, so the title's left
   // inset and the button itself move on the sidebar's own slide instead of
   // jumping: the title glides over as the panel folds away (and back).

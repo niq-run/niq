@@ -30,7 +30,7 @@ export default function TalkTitle({ ids, labels, accent }: {
     <span
       title={t('talk.title.workers')}
       style={{
-        display: 'block', flex: '0 1 auto', minWidth: 0, maxWidth: '100%',
+        display: 'block', minWidth: 0,
         overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
         color: accent ? colors.accent : undefined,
       }}

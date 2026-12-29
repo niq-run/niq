@@ -84,12 +84,16 @@ export default function PaneViewTitle({
           setOpen(true)
         }}
         style={{
-          cursor: 'pointer', userSelect: 'none', display: 'inline-flex', alignItems: 'center',
-          gap: 6, minWidth: 0, maxWidth: '100%', flexShrink: 1, padding: '2px 6px',
+          cursor: 'pointer', userSelect: 'none', display: 'flex', alignItems: 'center',
+          gap: 6, minWidth: 0, flex: '0 1 auto', padding: '2px 6px',
           marginLeft: -6, borderRadius: 4, color: accent ? colors.accent : undefined,
         }}
       >
-        {children}
+        <span style={{
+          display: 'block', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+        }}>
+          {children}
+        </span>
       </span>
       {open && (
         <PopupMenu
