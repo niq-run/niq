@@ -97,6 +97,8 @@ export function ContextWindowField({ modelMax, value, onChange, onCommit, fieldL
   const { colors } = useTheme()
   const { t } = useI18n()
   const pending = useRef<number | null>(null)
+  const trackRef = useRef<HTMLDivElement>(null)
+  const dragId = useRef<number | null>(null)
   if (!modelMax || modelMax < MIN_CONTEXT_WINDOW) return null
   const effective = value > 0 ? Math.min(modelMax, value) : modelMax
   // The top step may fall below an unaligned model maximum (e.g. 200000): the
@@ -121,45 +123,99 @@ export function ContextWindowField({ modelMax, value, onChange, onCommit, fieldL
     pending.current = null
     onCommit?.(next)
   }
+  const pickAt = (clientX: number) => {
+    const el = trackRef.current
+    if (!el) return
+    const rect = el.getBoundingClientRect()
+    if (rect.width <= 0) return
+    const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width))
+    const steps = Math.round(((sliderMax - MIN_CONTEXT_WINDOW) * ratio) / CONTEXT_WINDOW_STEP)
+    const snapped = Math.min(sliderMax, MIN_CONTEXT_WINDOW + steps * CONTEXT_WINDOW_STEP)
+    const next = snapped >= sliderMax ? 0 : snapped
+    pending.current = next
+    onChange(next)
+  }
+  const stepBy = (steps: number) => {
+    const raw = Math.min(sliderMax, Math.max(MIN_CONTEXT_WINDOW, sliderValue + steps * CONTEXT_WINDOW_STEP))
+    const next = raw >= sliderMax ? 0 : raw
+    pending.current = next
+    onChange(next)
+  }
   return (
-    <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: fontSizes.xs, color: fieldLabelColor ?? colors.textDimmed }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: fontSizes.xs, color: fieldLabelColor ?? colors.textDimmed }}>
       <span style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
         <span>{t('wd.contextWindow')}</span>
         <span style={{ color: colors.textDim, fontVariantNumeric: 'tabular-nums' }}>{readout}</span>
       </span>
       {/* Shaped like a form input: the filled background marks the selected
-          part of the range, and the native thumb is hidden in styles.css. */}
-      <div style={{ position: 'relative', width: '100%', height: CONTROL_H }}>
-        <input
-          type="range"
-          className="context-window-slider"
-          min={MIN_CONTEXT_WINDOW}
-          max={sliderMax}
-          step={CONTEXT_WINDOW_STEP}
-          value={sliderValue}
-          title={t('wd.contextWindow.hint')}
-          onChange={(e) => {
-            const v = Number(e.target.value)
-            const next = v >= sliderMax ? 0 : v
-            pending.current = next
-            onChange(next)
-          }}
-          onPointerUp={commit}
-          onKeyUp={commit}
-          onBlur={commit}
-          style={{
-            display: 'block',
-            width: '100%',
-            boxSizing: 'border-box',
-            height: CONTROL_H,
-            padding: 0,
-            margin: 0,
-            border: '1px solid ' + colors.border,
-            borderRadius: 4,
-            cursor: 'pointer',
-            background: `linear-gradient(to right, ${colors.bgLight} 0%, ${colors.bgLight} ${fillPercent}%, ${colors.bg} ${fillPercent}%, ${colors.bg} 100%)`,
-          }}
-        />
+          part of the range. A pointer-driven slider rather than a native
+          <input type="range">: the native control's thumb is hidden to keep
+          only the fill edge, and with no visible thumb mobile browsers would
+          not start a drag from the track. Here pressing anywhere on the bar
+          grabs it, dragging tracks the finger (touch-action: none keeps the
+          modal from scrolling), and pointer capture keeps the drag alive off
+          the bar. Keyboard arrows/Home/End still work through role=slider. */}
+      <div
+        ref={trackRef}
+        role="slider"
+        tabIndex={0}
+        aria-label={t('wd.contextWindow')}
+        aria-valuemin={MIN_CONTEXT_WINDOW}
+        aria-valuemax={Math.max(modelMax, MIN_CONTEXT_WINDOW)}
+        aria-valuenow={effective}
+        aria-valuetext={readout}
+        title={t('wd.contextWindow.hint')}
+        data-context-window-slider=""
+        className="context-window-slider"
+        onPointerDown={(e) => {
+          if (e.pointerType === 'mouse' && e.button !== 0) return
+          e.preventDefault()
+          e.currentTarget.focus({ preventScroll: true })
+          dragId.current = e.pointerId
+          try { e.currentTarget.setPointerCapture(e.pointerId) } catch { /* unsupported */ }
+          pickAt(e.clientX)
+        }}
+        onPointerMove={(e) => {
+          if (dragId.current !== e.pointerId) return
+          e.preventDefault()
+          pickAt(e.clientX)
+        }}
+        onPointerUp={(e) => {
+          if (dragId.current !== e.pointerId) return
+          dragId.current = null
+          pickAt(e.clientX)
+          commit()
+        }}
+        onPointerCancel={(e) => {
+          if (dragId.current !== e.pointerId) return
+          dragId.current = null
+          commit()
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowRight' || e.key === 'ArrowUp') { e.preventDefault(); stepBy(1) }
+          else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') { e.preventDefault(); stepBy(-1) }
+          else if (e.key === 'PageUp') { e.preventDefault(); stepBy(10) }
+          else if (e.key === 'PageDown') { e.preventDefault(); stepBy(-10) }
+          else if (e.key === 'Home') { e.preventDefault(); pending.current = MIN_CONTEXT_WINDOW; onChange(MIN_CONTEXT_WINDOW) }
+          else if (e.key === 'End') { e.preventDefault(); pending.current = 0; onChange(0) }
+        }}
+        onKeyUp={commit}
+        onBlur={commit}
+        style={{
+          position: 'relative',
+          width: '100%',
+          height: CONTROL_H,
+          boxSizing: 'border-box',
+          border: '1px solid ' + colors.border,
+          borderRadius: 4,
+          cursor: 'pointer',
+          touchAction: 'none',
+          userSelect: 'none',
+          WebkitUserSelect: 'none',
+          WebkitTouchCallout: 'none',
+          background: `linear-gradient(to right, ${colors.bgLight} 0%, ${colors.bgLight} ${fillPercent}%, ${colors.bg} ${fillPercent}%, ${colors.bg} 100%)`,
+        }}
+      >
         <span
           style={{
             position: 'absolute',
@@ -178,7 +234,7 @@ export function ContextWindowField({ modelMax, value, onChange, onCommit, fieldL
           {t('wd.contextWindow.placeholder')}
         </span>
       </div>
-    </label>
+    </div>
   )
 }
 

@@ -540,37 +540,19 @@ button.btn-round { border-radius: 50% !important; }
 
 /* ── Context-window slider ──
    Drawn as an input-sized bar: the inline background gradient is the filled
-   (selected) portion, and the native range thumb stays invisible so the fill
-   edge alone marks the value. */
-input.context-window-slider {
-  -webkit-appearance: none;
-  appearance: none;
-  outline: none;
+   (selected) portion, and the fill edge alone marks the value. The control is
+   a pointer-driven surface (not a native range input) so a drag can start
+   anywhere on the bar on touch screens; touch-action keeps the dialog from
+   scrolling under the finger. */
+.context-window-slider {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
-input.context-window-slider::-webkit-slider-runnable-track {
-  height: 100%;
-  background: transparent;
-}
-input.context-window-slider::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 1px;
-  height: 100%;
-  background: transparent;
-  border: none;
-  box-shadow: none;
-}
-input.context-window-slider::-moz-range-track {
-  height: 100%;
-  background: transparent;
-  border: none;
-}
-input.context-window-slider::-moz-range-thumb {
-  width: 1px;
-  height: 100%;
-  background: transparent;
-  border: none;
-  box-shadow: none;
+.context-window-slider:focus-visible {
+  outline: 2px solid var(--niq-accent, rgb(60, 120, 180));
+  outline-offset: 2px;
 }
 
 /* ── Font-size slider ──
