@@ -130,8 +130,9 @@ function parseWorkspaceRepos(stdout: string): WorkspaceRepoGit[] {
     const parts = line.split('\t')
     if (parts.length < 6) continue
     const [mount, path, branch, additions, deletions, files] = parts
-    if (!mount || !path || seen.has(path)) continue
-    seen.add(path)
+    const key = mount + '\0' + path
+    if (!mount || !path || seen.has(key)) continue
+    seen.add(key)
     repos.push({
       mount,
       path,

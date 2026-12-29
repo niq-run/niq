@@ -27,6 +27,14 @@ export default function WorkspaceDirectories({
   const [busy, setBusy] = useState<'' | 'add' | 'remove'>('')
   const [busyPath, setBusyPath] = useState('')
   const [error, setError] = useState('')
+  // Branch pills hug their own text, but share one left edge: the branch
+  // column is sized to the longest branch name (in monospace `ch`) so the
+  // short ones do not get stretched into wide boxes.
+  const maxBranchChars = Math.min(24, repos.reduce(
+    (max, repo) => Math.max(max, [...(repo.branch || '—')].length),
+    4,
+  ))
+  const branchColumn = `calc(${maxBranchChars}ch + 18px)`
 
   const submitAdd = async () => {
     const trimmed = path.trim()
@@ -157,13 +165,14 @@ export default function WorkspaceDirectories({
                     {showPath ? repo.path : ''}
                   </span>
                   <span style={{
-                    flexShrink: 0, display: 'grid', gridTemplateColumns: '96px 96px', columnGap: 10,
+                    flexShrink: 0, display: 'grid', gridTemplateColumns: branchColumn + ' 96px', columnGap: 10,
                     alignItems: 'center', minWidth: 0,
                   }}>
                     <span
                       title={repo.branch}
                       style={{
-                        width: '100%', boxSizing: 'border-box', padding: '1px 7px', borderRadius: 4,
+                        justifySelf: 'start', maxWidth: '100%', boxSizing: 'border-box',
+                        padding: '1px 7px', borderRadius: 4,
                         border: '1px solid ' + colors.accentBorder, background: colors.accentBg,
                         color: colors.accent, fontFamily: MONO, fontSize: fontSizes.xs,
                         lineHeight: '16px', textAlign: 'left', whiteSpace: 'nowrap',
