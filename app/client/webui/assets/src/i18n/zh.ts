@@ -1687,7 +1687,6 @@ export const zh: Record<StringKey, string> = {
   'filePreview.add': '打开文件',
   'filePreview.add.placeholder': 'file:///文件路径 或 workspace://worker/路径',
   'filePreview.add.confirm': '打开',
-  'filePreview.add.cancel': '取消',
   'filePreview.add.invalid': '请输入绝对路径、file:// 或 workspace:// 地址',
   'filePreview.tab.new': '新标签页',
   'filePreview.tab.close': '关闭标签',

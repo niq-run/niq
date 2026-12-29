@@ -179,19 +179,6 @@ export default function FilePreviewView({ paneIndex, onClose, nav, focused = fal
             >
               {t('filePreview.add.confirm')}
             </span>
-            {isBlankTab && tabs.length > 1 && (
-              <span
-                role="button"
-                className="btn-hover"
-                onClick={() => { if (active) closeFilePreviewTab(active.id) }}
-                style={{
-                  ...controlButtonStyles(colors).base,
-                  height: CONTROL_H, padding: '0 12px', fontSize: fontSizes.sm, flexShrink: 0,
-                }}
-              >
-                {t('filePreview.add.cancel')}
-              </span>
-            )}
           </div>
           {addError && <div style={{ color: colors.toolFailed, fontSize: fontSizes.xs }}>{addError}</div>}
         </div>

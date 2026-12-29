@@ -1701,7 +1701,6 @@ export const en = {
   'filePreview.add': 'Open file',
   'filePreview.add.placeholder': 'file:///path/to/file or workspace://worker/path',
   'filePreview.add.confirm': 'Open',
-  'filePreview.add.cancel': 'Cancel',
   'filePreview.add.invalid': 'Enter an absolute path, a file:// or workspace:// address',
   'filePreview.tab.new': 'New tab',
   'filePreview.tab.close': 'Close tab',
