@@ -11,9 +11,7 @@ import { fontSizes, useTheme } from '../../theme'
 import { useI18n } from '../../i18n'
 import type { WorkerInfo } from '../../types'
 import { useWorkspaceViewData } from './useWorkspaceViewData'
-import WorkspaceMounts from './WorkspaceMounts'
-import WorkspaceBranches from './WorkspaceBranches'
-import WorkspaceDiffStats from './WorkspaceDiffStats'
+import WorkspaceDirectories from './WorkspaceDirectories'
 
 const MONO = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
 
@@ -60,13 +58,10 @@ export default function WorkspaceView({ worker, paneIndex, focused = false, nav,
               onClick={data.refresh}
               style={{
                 cursor: 'pointer', userSelect: 'none', display: 'inline-flex', alignItems: 'center',
-                gap: 5, height: 24, padding: '0 8px', borderRadius: 4,
+                height: 24, padding: '0 8px', borderRadius: 4,
                 color: colors.textMuted, fontSize: fontSizes.xs, whiteSpace: 'nowrap',
               }}
             >
-              <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-                <path d="M10 5.25A4.25 4.25 0 1 0 9.1 8.8M10 2.5v2.75H7.25" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
               <span>{t('workspaceView.refresh')}</span>
             </span>
             <span
@@ -136,9 +131,14 @@ export default function WorkspaceView({ worker, paneIndex, focused = false, nav,
                   {t('workspaceView.gitError', { error: data.gitError })}
                 </div>
               )}
-              <WorkspaceMounts mounts={data.mounts} primary={data.primary} loading={false} />
-              <WorkspaceBranches mounts={data.mounts} repos={data.repos} />
-              <WorkspaceDiffStats repos={data.repos} />
+              <WorkspaceDirectories
+                mounts={data.mounts}
+                primary={data.primary}
+                repos={data.repos}
+                loading={data.loading}
+                onAdd={data.addMount}
+                onRemove={data.removeMount}
+              />
             </>
           )}
         </div>

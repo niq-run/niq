@@ -3,6 +3,7 @@
 // silently while visible; manual refresh bumps the same sequence.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { WorkerInfo } from '../../types'
+import { mutateWorkerMount } from '../../services/api'
 import { queryWorkspaceGit, resolveWorkspaceMounts, type WorkspaceRepoGit } from './workspaceGit'
 
 const REFRESH_MS = 10_000
@@ -35,7 +36,16 @@ function errorText(e: unknown): string {
   return (e as Error)?.message || String(e)
 }
 
-export function useWorkspaceViewData(worker: WorkerInfo): WorkspaceViewData & { refresh: () => void } {
+export interface MountMutationResult {
+  done: boolean
+  error?: string
+}
+
+export function useWorkspaceViewData(worker: WorkerInfo): WorkspaceViewData & {
+  refresh: () => void
+  addMount: (path: string) => Promise<MountMutationResult>
+  removeMount: (path: string) => Promise<MountMutationResult>
+} {
   const [data, setData] = useState<WorkspaceViewData>(INITIAL)
   const [refreshSeq, setRefreshSeq] = useState(0)
   const workerRef = useRef(worker)
@@ -43,6 +53,26 @@ export function useWorkspaceViewData(worker: WorkerInfo): WorkspaceViewData & { 
   const mountsParamKey = JSON.stringify(worker.params?.mounts ?? null)
 
   const refresh = useCallback(() => setRefreshSeq((n) => n + 1), [])
+
+  const mutateMount = useCallback(async (action: 'add' | 'remove', path: string): Promise<MountMutationResult> => {
+    try {
+      const res = await mutateWorkerMount(workerRef.current.id, action, path)
+      if (!res.done) return { done: false, error: res.error || 'mount update failed' }
+      if (res.mounts) {
+        setData((prev) => ({
+          ...prev,
+          mounts: res.mounts || prev.mounts,
+          primary: res.primary || res.mounts?.[0] || prev.primary,
+        }))
+      }
+      setRefreshSeq((n) => n + 1)
+      return { done: true }
+    } catch (e) {
+      return { done: false, error: errorText(e) }
+    }
+  }, [])
+  const addMount = useCallback((path: string) => mutateMount('add', path), [mutateMount])
+  const removeMount = useCallback((path: string) => mutateMount('remove', path), [mutateMount])
 
   useEffect(() => {
     let alive = true
@@ -119,5 +149,5 @@ export function useWorkspaceViewData(worker: WorkerInfo): WorkspaceViewData & { 
     return () => window.clearInterval(timer)
   }, [worker.online])
 
-  return { ...data, refresh }
+  return { ...data, refresh, addMount, removeMount }
 }
