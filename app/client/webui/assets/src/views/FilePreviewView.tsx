@@ -85,6 +85,7 @@ export default function FilePreviewView({ paneIndex, onClose, nav, focused = fal
   const [mdFullWidth, setMdFullWidth] = useState<number>(loadMdFullscreenWidth)
   const [dragTabId, setDragTabId] = useState<string | null>(null)
   const [dropTarget, setDropTarget] = useState<{ id: string; side: 'before' | 'after' } | null>(null)
+  const [hoveredCloseTab, setHoveredCloseTab] = useState<string | null>(null)
   const tabScrollRef = useRef<HTMLDivElement>(null)
   const loadedRef = useRef(loaded)
   loadedRef.current = loaded
@@ -437,7 +438,7 @@ export default function FilePreviewView({ paneIndex, onClose, nav, focused = fal
                 style={{
                   display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0, maxWidth: 220,
                   flexShrink: 0, height: '100%', boxSizing: 'border-box', padding: '0 10px',
-                  cursor: dragging ? 'grabbing' : 'grab', userSelect: 'none',
+                  cursor: dragging ? 'grabbing' : 'default', userSelect: 'none',
                   opacity: dragging ? 0.45 : 1,
                   color: on ? colors.text : colors.textDim,
                   borderBottom: '2px solid ' + (on ? colors.accent : 'transparent'),
@@ -457,11 +458,17 @@ export default function FilePreviewView({ paneIndex, onClose, nav, focused = fal
                   aria-label={t('filePreview.tab.close')}
                   title={t('filePreview.tab.close')}
                   data-tab-close=""
-                  className="btn-hover"
+                  onMouseEnter={() => setHoveredCloseTab(tab.id)}
+                  onMouseLeave={() => setHoveredCloseTab((prev) => (prev === tab.id ? null : prev))}
                   onClick={(e) => { e.stopPropagation(); closeFilePreviewTab(tab.id) }}
                   style={{
                     flexShrink: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-                    width: 16, height: 16, borderRadius: 3, color: colors.textDimmed,
+                    width: 16, height: 16, borderRadius: 3, cursor: 'pointer',
+                    color: hoveredCloseTab === tab.id ? colors.text : colors.textDimmed,
+                    background: hoveredCloseTab === tab.id
+                      ? (dark ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.08)')
+                      : 'transparent',
+                    transition: 'background 0.12s ease, color 0.12s ease',
                   }}
                 >
                   <svg width="8" height="8" viewBox="0 0 8 8" fill="none" aria-hidden="true">
