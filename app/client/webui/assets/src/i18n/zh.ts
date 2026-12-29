@@ -15,6 +15,7 @@ export const zh: Record<StringKey, string> = {
   'sidebar.show': '显示侧边栏',
   'paneNav.back': '后退',
   'paneNav.forward': '前进',
+  'paneView.switch': '切换视图',
   'sidebar.backToProject': '返回 {name} 项目',
   'sidebar.section.collapse': '点击折叠',
   'sidebar.section.expand': '点击展开',

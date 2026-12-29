@@ -14,6 +14,7 @@ export const en = {
   'sidebar.show': 'show sidebar',
   'paneNav.back': 'Back',
   'paneNav.forward': 'Forward',
+  'paneView.switch': 'Switch view',
   'sidebar.backToProject': 'Back to {name} project',
   'sidebar.section.collapse': 'click to collapse',
   'sidebar.section.expand': 'click to expand',

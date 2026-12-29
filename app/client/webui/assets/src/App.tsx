@@ -17,6 +17,7 @@ import McpView from './views/McpView'
 import ViewHeader from './components/shell/ViewHeader'
 import SidebarRevealButton, { SidebarRevealContext } from './components/shell/SidebarReveal'
 import PaneNavButtons from './components/shell/PaneNavButtons'
+import type { PaneViewSwitch } from './components/shell/PaneViewTitle'
 import ViewBackButton, { ViewBackContext } from './components/shell/ViewBack'
 import ViewSettingsControl from './components/theme/ViewSettingsControl'
 import { FONT_SCALE_MIN, FONT_SCALE_MAX } from './components/theme/FontSizeChoices'
@@ -3217,6 +3218,29 @@ export default function App() {
       />
     )
   }
+  // Title-click view switcher for each pane: the other two pane views, with
+  // the workspace entry expanding to the project's workspace workers.
+  const paneViewSwitchFor = (pi: 0 | 1): PaneViewSwitch => {
+    const workspaces = workers
+      .filter((w) => w.type === 'workspace')
+      .slice()
+      .sort((a, b) => (a.label || a.id).localeCompare(b.label || b.id))
+    return {
+      workspaces,
+      onSelect: (kind, workspaceId) => {
+        focusPane(pi)
+        if (kind === 'talk') {
+          chooseEmptyTalk(pi)
+          return
+        }
+        if (kind === 'files') {
+          setPaneContent(pi, { kind: 'files' })
+          return
+        }
+        if (workspaceId) chooseEmptyDetail(pi, workspaceId)
+      },
+    }
+  }
   // One pane's composer, wired to that pane's own state. Focusing it activates
   // the pane, so send/abort (which read the active aliases) act on the side the
   // reader is typing in.
@@ -3328,6 +3352,7 @@ export default function App() {
         visible={visible}
         paneIndex={pi}
         paneNav={paneNavFor(pi)}
+        viewSwitch={paneViewSwitchFor(pi)}
         loading={(stream.initialLoading && streamEnabled) || !contextLoaded}
         scopeSeq={stream.scopeSeq}
       />
@@ -3363,6 +3388,7 @@ export default function App() {
               watchResolved={!!workerWatch[worker.id]}
               onClose={() => closePaneDetail(pi)}
               headerAfter={paneNavFor(pi)}
+              viewSwitch={paneViewSwitchFor(pi)}
               archived={archived}
               onToggleArchived={toggleArchived}
               onDeleted={() => { closePaneDetail(pi); refreshWorkers() }}
@@ -3384,6 +3410,7 @@ export default function App() {
           paneIndex={pi}
           focused={splitShown && activePane === pi && focusOwner === pi}
           nav={paneNavFor(pi)}
+          viewSwitch={paneViewSwitchFor(pi)}
           onClose={() => closePaneDetail(pi)}
         />
       </div>

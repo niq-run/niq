@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import ViewHeader from '../components/shell/ViewHeader'
+import PaneViewTitle, { type PaneViewSwitch } from '../components/shell/PaneViewTitle'
 import LoadingDots from '../components/ui/LoadingDots'
 import { CONTROL_H, TextInput, controlButtonStyles } from '../components/ui/Form'
 import { useTheme, fontSizes } from '../theme'
@@ -28,6 +29,8 @@ interface FilePreviewViewProps {
   nav?: ReactNode
   /** Whether this pane is the focused split pane (highlights the title). */
   focused?: boolean
+  /** View-switch menu shown when the header title is clicked. */
+  viewSwitch?: PaneViewSwitch
 }
 
 interface LoadedFile {
@@ -41,7 +44,7 @@ interface LoadedFile {
 const RENDER_TYPES: FilePreviewRenderType[] = ['text', 'markdown', 'html']
 const MONO = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
 
-export default function FilePreviewView({ paneIndex, onClose, nav, focused = false }: FilePreviewViewProps) {
+export default function FilePreviewView({ paneIndex, onClose, nav, focused = false, viewSwitch }: FilePreviewViewProps) {
   const { dark, colors } = useTheme()
   const { t } = useI18n()
   const { tabs, activeId } = useFilePreviewState()
@@ -259,7 +262,11 @@ export default function FilePreviewView({ paneIndex, onClose, nav, focused = fal
       }}
     >
       <ViewHeader
-        title={<span style={{ color: focused ? colors.accent : undefined }}>{t('filePreview.title')}</span>}
+        title={(
+          <PaneViewTitle current="files" viewSwitch={viewSwitch} accent={focused}>
+            {t('filePreview.title')}
+          </PaneViewTitle>
+        )}
         after={nav}
         hideSidebarReveal={paneIndex === 1}
         right={(

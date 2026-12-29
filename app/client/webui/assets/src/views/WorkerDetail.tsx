@@ -17,6 +17,7 @@ import Modal from '../components/ui/Modal'
 import CollapsibleCode from '../components/ui/CollapsibleCode'
 import TagInput from '../components/ui/TagInput'
 import { copyText } from '../services/clipboard'
+import PaneViewTitle, { type PaneViewSwitch } from '../components/shell/PaneViewTitle'
 import { makeMdComponents } from '../components/talk/MarkdownComponents'
 import { workerDetailExtensionsFor } from '../workerDetailExtensions'
 import { PublishAllowRows, SubscribeAllowRows, type PublishRow, type SubscribeRow } from '../components/security/AllowEditors'
@@ -48,6 +49,8 @@ interface WorkerDetailProps {
   onClose: () => void
   // Per-pane history buttons placed immediately after the header title.
   headerAfter?: ReactNode
+  // View-switch menu for the pane header title (absent in dialogs).
+  viewSwitch?: PaneViewSwitch
   archived: Set<string>
   onToggleArchived: (id: string) => void
   onDeleted: (id: string) => void
@@ -70,7 +73,7 @@ interface WorkerDetailProps {
   fillHeight?: boolean
 }
 
-export default function WorkerDetail({ worker, allWorkers, watch, watchResolved = true, onClose, headerAfter, archived, onToggleArchived, onDeleted, onRefresh, onOpenEvents, busPort, initialTab, fillHeight = false }: WorkerDetailProps) {
+export default function WorkerDetail({ worker, allWorkers, watch, watchResolved = true, onClose, headerAfter, viewSwitch, archived, onToggleArchived, onDeleted, onRefresh, onOpenEvents, busPort, initialTab, fillHeight = false }: WorkerDetailProps) {
   const { colors } = useTheme()
   const { t } = useI18n()
   const suspended = worker.managed && worker.state === 'suspended'
@@ -393,12 +396,14 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
           {/* One centred line: the id is the identity, the type qualifies it.
               The label is a human alias edited in the Info tab; it does not
               compete for the headline. */}
-          <span style={{ color: colors.text, fontSize: fontSizes.xxl, fontWeight: 600, letterSpacing: '-0.2px', lineHeight: 1.2, textAlign: 'left', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            {worker.id}
-            {worker.type && (
-              <span style={{ color: colors.textDimmed, fontWeight: 400 }}>{' [' + worker.type + ']'}</span>
-            )}
-          </span>
+          <PaneViewTitle current="detail" viewSwitch={viewSwitch}>
+            <span style={{ color: colors.text, fontSize: fontSizes.xxl, fontWeight: 600, letterSpacing: '-0.2px', lineHeight: 1.2, textAlign: 'left', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {worker.id}
+              {worker.type && (
+                <span style={{ color: colors.textDimmed, fontWeight: 400 }}>{' [' + worker.type + ']'}</span>
+              )}
+            </span>
+          </PaneViewTitle>
           {headerAfter}
           <span
             onClick={onClose}
