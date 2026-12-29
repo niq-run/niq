@@ -762,7 +762,12 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
             // the way out, so it turns into a close mark.
             <span
               className="btn-hover"
-              onClick={onToggleSplit}
+              data-context-menu-trigger=""
+              onClick={() => {
+                setSplitMenu(null)
+                setSplitPickingWorkspace(false)
+                onToggleSplit?.()
+              }}
               onContextMenu={(e) => {
                 e.preventDefault()
                 e.stopPropagation()

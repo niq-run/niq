@@ -69,6 +69,7 @@ export default function PaneViewTitle({
         aria-label={t('paneView.switch')}
         title={t('paneView.switch')}
         data-view-switch-trigger={current}
+        data-context-menu-trigger=""
         className="btn-hover"
         onMouseDown={(e) => e.stopPropagation()}
         onClick={(e) => {

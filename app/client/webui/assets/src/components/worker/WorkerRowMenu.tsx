@@ -1,11 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
-import {useTheme, fontSizes, POPUP_RADIUS} from '../../theme'
+import ContextMenu, { type ContextMenuItem } from '../ui/ContextMenu'
 import { useI18n } from '../../i18n'
-import { useIsMobile } from '../../hooks/useIsMobile'
-import Modal from '../ui/Modal'
-import { scrollMenuRow } from '../../keyboard/menuKeys'
-import { useMenuNavigation } from '../../keyboard/useMenuNavigation'
 
 interface WorkerRowMenuProps {
   x: number
@@ -57,186 +51,41 @@ interface WorkerRowMenuProps {
   onClose: () => void
 }
 
-interface MenuEntry {
-  key: string
-  label: string
-  run: () => void
-  dim?: boolean
-}
-
-// A small context menu anchored at the right-click position, offering 提及
-// (mention) for a talk partner, 查看详情 / 查看自述, plus 置顶 (pin) and 休眠
-// (sleep — a real suspend over the bus) for a worker row. The view entries read
-// exactly like the talk badge menu's, so right-clicking the same worker means
-// the same thing in both places. Closes on outside click / Escape; while open,
-// ↑/↓ or j/k move the active row and Enter runs it (the sidebar's `m` shortcut
-// opens it keyboard-first).
+// Worker row context menu (right-click or trailing dots): 提及 / 查看详情 /
+// 在分屏打开 / 自述 / 上下文用量 / 备注名 / 置顶 / 休眠. Rendered through the
+// shared ContextMenu, the same component as the header view switcher and split
+// button menus.
 export default function WorkerRowMenu({ x, y, anchor = 'point', pinned, asleep, mentionable, onMention, onDetail, onOpenSplit, onOpenLeft, onOpenRight, onReadme, onContext, onRename, temporary, onToggleTemporary, onTogglePin, onMoveTop, onToggleSleep, title, onClose }: WorkerRowMenuProps) {
-  const { colors } = useTheme()
   const { t } = useI18n()
-  const isMobile = useIsMobile()
-  const ref = useRef<HTMLDivElement>(null)
-  const [pos, setPos] = useState<{ left: number; top: number } | null>(null)
-  const [active, setActive] = useState(0)
+  const items: ContextMenuItem[] = []
+  if (mentionable) items.push({ key: 'mention', label: t('picker.mention'), onSelect: () => onMention?.() })
+  if (onDetail) items.push({ key: 'detail', label: t('badge.menu.detail'), onSelect: onDetail })
+  if (onOpenSplit) items.push({ key: 'openSplit', label: t('badge.menu.openSplit'), onSelect: onOpenSplit })
+  if (onOpenLeft) items.push({ key: 'openLeft', label: t('badge.menu.openLeft'), onSelect: onOpenLeft })
+  if (onOpenRight) items.push({ key: 'openRight', label: t('badge.menu.openRight'), onSelect: onOpenRight })
+  if (onReadme) items.push({ key: 'readme', label: t('badge.menu.readme'), onSelect: onReadme })
+  if (onContext) items.push({ key: 'context', label: t('badge.menu.context'), onSelect: onContext })
+  if (onRename) items.push({ key: 'rename', label: t('sidebar.rename'), onSelect: onRename })
+  if (onToggleTemporary) items.push({ key: 'temporary', label: temporary ? t('sidebar.moveToResident') : t('sidebar.moveToTemporary'), onSelect: onToggleTemporary })
+  if (onTogglePin) items.push({ key: 'pin', label: pinned ? t('pinned.unpin') : t('pinned.pin'), onSelect: onTogglePin })
+  if (onMoveTop) items.push({ key: 'moveTop', label: t('sidebar.moveTop'), onSelect: onMoveTop })
+  if (onToggleSleep) items.push({ key: 'sleep', label: asleep ? t('pinned.wake') : t('pinned.sleep'), onSelect: onToggleSleep, dim: true })
 
-  const entries: MenuEntry[] = []
-  if (mentionable) entries.push({ key: 'mention', label: t('picker.mention'), run: () => onMention?.() })
-  if (onDetail) entries.push({ key: 'detail', label: t('badge.menu.detail'), run: onDetail })
-  if (onOpenSplit) entries.push({ key: 'openSplit', label: t('badge.menu.openSplit'), run: onOpenSplit })
-  if (onOpenLeft) entries.push({ key: 'openLeft', label: t('badge.menu.openLeft'), run: onOpenLeft })
-  if (onOpenRight) entries.push({ key: 'openRight', label: t('badge.menu.openRight'), run: onOpenRight })
-  if (onReadme) entries.push({ key: 'readme', label: t('badge.menu.readme'), run: onReadme })
-  if (onContext) entries.push({ key: 'context', label: t('badge.menu.context'), run: onContext })
-  if (onRename) entries.push({ key: 'rename', label: t('sidebar.rename'), run: onRename })
-  if (onToggleTemporary) entries.push({ key: 'temporary', label: temporary ? t('sidebar.moveToResident') : t('sidebar.moveToTemporary'), run: onToggleTemporary })
-  if (onTogglePin) entries.push({ key: 'pin', label: pinned ? t('pinned.unpin') : t('pinned.pin'), run: onTogglePin })
-  if (onMoveTop) entries.push({ key: 'moveTop', label: t('sidebar.moveTop'), run: onMoveTop })
-  if (onToggleSleep) entries.push({ key: 'sleep', label: asleep ? t('pinned.wake') : t('pinned.sleep'), run: onToggleSleep, dim: true })
-  const handleMenuKey = useMenuNavigation({
-    count: entries.length,
-    current: active,
-    onCurrentChange: (i) => setActive(i),
-    letters: true,
-    getScroller: () => ref.current,
-    getRow: (i) => ref.current?.querySelector<HTMLElement>(`[data-worker-menu-idx="${i}"]`),
-  })
-
-  // Measure after mount: the panel's width depends on its longest entry (and on
-  // the language), so the anchor math needs the real box.
-  useLayoutEffect(() => {
-    const el = ref.current
-    if (!el) return
-    const margin = 8
-    const r = el.getBoundingClientRect()
-    const left = anchor === 'center'
-      ? Math.max(margin, Math.min(x - r.width / 2, window.innerWidth - r.width - margin))
-      : Math.min(x, window.innerWidth - r.width - margin)
-    // Below the trigger when it fits, above it otherwise (a row near the
-    // sidebar's bottom would otherwise push the panel off screen).
-    const top = y + r.height + margin > window.innerHeight
-      ? Math.max(margin, y - r.height - 4)
-      : y + 4
-    setPos({ left, top })
-  }, [x, y, anchor])
-
-  useEffect(() => {
-    setActive((i) => Math.min(Math.max(i, 0), Math.max(0, entries.length - 1)))
-  }, [entries.length])
-  useLayoutEffect(() => {
-    if (!pos) return
-    scrollMenuRow(ref.current, ref.current?.querySelector<HTMLElement>(`[data-worker-menu-idx="${active}"]`), 'nearest')
-  }, [active, pos])
-
-  useEffect(() => {
-    const onDown = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) onClose()
-    }
-    const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.altKey) return
-      if (handleMenuKey(e)) {
-        e.preventDefault()
-        e.stopPropagation()
-        return
-      }
-      if (e.ctrlKey) return
-      if (e.key === 'Escape') {
-        e.preventDefault()
-        e.stopPropagation()
-        onClose()
-        return
-      }
-      if (e.key === 'Enter') {
-        e.preventDefault()
-        e.stopPropagation()
-        const idx = Math.min(Math.max(active, 0), entries.length - 1)
-        const entry = entries[idx]
-        if (entry) {
-          entry.run()
-          onClose()
-        }
-      }
-    }
-    document.addEventListener('mousedown', onDown)
-    document.addEventListener('keydown', onKey)
-    return () => {
-      document.removeEventListener('mousedown', onDown)
-      document.removeEventListener('keydown', onKey)
-    }
-  }, [active, entries, onClose, handleMenuKey])
-
-  const item: React.CSSProperties = {
-    padding: '5px 12px', cursor: 'pointer', fontSize: fontSizes.sm,
-    color: colors.text, whiteSpace: 'nowrap', userSelect: 'none',
-  }
-
-  if (isMobile) {
-    return (
-      <Modal
-        onClose={onClose}
-        title={title}
-        headerBorder={!!title}
-        width={440}
-        maxHeight="82vh"
-        padded={false}
-        zIndex={400}
-        bodyStyle={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
-      >
-        <div style={{ display: 'flex', flexDirection: 'column', paddingTop: title ? 0 : 4 }}>
-          {entries.map((entry, i) => (
-            <div
-              key={entry.key}
-              className="btn-hover"
-              onClick={() => { entry.run(); onClose() }}
-              style={{
-                ...item,
-                padding: '14px 18px',
-                fontSize: fontSizes.base,
-                color: entry.dim ? colors.textDim : colors.text,
-                borderTop: i > 0 || !title ? '1px solid ' + colors.border : undefined,
-                ...(i === 0 && !title ? { borderTop: 'none' } : null),
-              }}
-            >
-              {entry.label}
-            </div>
-          ))}
-        </div>
-      </Modal>
-    )
-  }
-
-  return createPortal(
-    <div
-      ref={ref}
-      onClick={(e) => e.stopPropagation()}
-      style={{
-        position: 'fixed',
-        left: pos?.left ?? x,
-        top: pos?.top ?? y,
-        // Not painted until measured, so it never flashes at the raw point.
-        visibility: pos ? 'visible' : 'hidden',
-        zIndex: 300, background: colors.overlayBg, border: '1px solid ' + colors.border,
-        borderRadius: POPUP_RADIUS, boxShadow: 'var(--niq-popup-shadow)',
-        // No vertical padding: the first and last rows sit flush with the panel.
-        padding: 0, maxHeight: 'min(70vh, 360px)', overflowY: 'auto', overflowX: 'hidden',
-      }}
-    >
-      {entries.map((entry, i) => (
-        <div
-          key={entry.key}
-          data-worker-menu-idx={i}
-          className={i === active ? undefined : 'btn-hover'}
-          onMouseEnter={() => setActive(i)}
-          onClick={() => { entry.run(); onClose() }}
-          style={{
-            ...item,
-            color: entry.dim ? colors.textDim : colors.text,
-            background: i === active ? colors.bgLight : undefined,
-          }}
-        >
-          {entry.label}
-        </div>
-      ))}
-    </div>,
-    document.body,
+  return (
+    <ContextMenu
+      x={x}
+      y={y}
+      items={items}
+      anchor={anchor === 'center' ? 'trigger' : 'point'}
+      align={anchor === 'center' ? 'center' : 'left'}
+      mobileTitle={title}
+      mobileWidth={440}
+      mobileMaxHeight="82vh"
+      zIndex={300}
+      itemPadding="5px 12px"
+      menuDataAttr="data-worker-menu"
+      itemDataAttr="data-worker-menu-idx"
+      onClose={onClose}
+    />
   )
 }

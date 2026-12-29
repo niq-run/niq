@@ -2335,6 +2335,7 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
       role="button"
       aria-label={t('sidebar.rowMenu.open')}
       title={t('sidebar.rowMenu.open')}
+      data-context-menu-trigger=""
       draggable={false}
       onMouseDown={(e) => e.stopPropagation()}
       onClick={(e) => {
@@ -2966,6 +2967,7 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
         )}
         {g.detail && !showDetailHint && (
           <span
+            data-context-menu-trigger=""
             onMouseDown={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation()
@@ -3315,6 +3317,7 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
                   centres in the line box. No idle frame either — same as the
                   view control; hover paints the shared band. */}
               <span
+                data-context-menu-trigger=""
                 onMouseDown={(e) => e.stopPropagation()}
                 onClick={(e) => {
                   e.stopPropagation()
