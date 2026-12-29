@@ -21,8 +21,9 @@ import (
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
 	coreworker "github.com/niq-run/niq/core/itfs/worker"
+	"github.com/niq-run/niq/core/kit/helper"
 	"github.com/niq-run/niq/core/runtime/eventbus"
-	"github.com/niq-run/niq/core/runtime/workerctl"
+	"github.com/niq-run/niq/core/runtime/lifecycle"
 )
 
 // backendConfig is everything the lifecycle needs. Every dependency is an
@@ -33,7 +34,7 @@ type backendConfig struct {
 	// process log.
 	ProjectID string
 	// Manager runs live worker instances. Required.
-	Manager *workerctl.Manager
+	Manager *lifecycle.Controller
 	// Types resolves worker type → builder. Required.
 	Types *builtin.Registry
 	// Manifests is the manifest store. Required.
@@ -44,10 +45,10 @@ type backendConfig struct {
 	Supervisor *process.Supervisor
 	// Registry and Signer provision third-party identities. Required for the
 	// two process placements.
-	Registry corebus.IdentityRegistry
+	Registry eventbus.IdentityTable
 	Signer   *eventbus.TokenSigner
 	// Bus is the durable identity control plane. Required.
-	Bus corebus.Control
+	Bus corebus.IdentityController
 	// Engine is used to drop a destroyed worker's live bus channel (which also
 	// broadcasts worker.gone). Optional.
 	Engine *eventbus.Engine
@@ -63,12 +64,12 @@ type backendConfig struct {
 // the process supervisor, the manifest store and the bus control plane.
 type workerHostBackend struct {
 	projectID  string
-	manager    *workerctl.Manager
+	manager    *lifecycle.Controller
 	types      *builtin.Registry
 	manifests  ManifestStore
 	supervisor *process.Supervisor
-	registry   corebus.IdentityRegistry
-	bus        corebus.Control
+	registry   eventbus.IdentityTable
+	bus        corebus.IdentityController
 	signer     *eventbus.TokenSigner
 	engine     *eventbus.Engine
 	logf       func(string, ...any)
@@ -84,6 +85,11 @@ type workerHostBackend struct {
 	builtinsMu  sync.RWMutex
 	builtinList []string
 	builtins    map[string]builtinEntry
+
+	// ephemeral contains session-scoped unmanaged workers that were provisioned
+	// without a manifest. They exist only for the current process/connection.
+	ephemeralMu sync.Mutex
+	ephemeral   map[string]bool
 }
 
 // builtinEntry is one synthetic roster record. Hosted builtins (credential,
@@ -120,6 +126,7 @@ func newBackend(cfg backendConfig) *workerHostBackend {
 		protected:  map[string]bool{},
 		locks:      map[string]*sync.Mutex{},
 		builtins:   map[string]builtinEntry{},
+		ephemeral:  map[string]bool{},
 	}
 }
 
@@ -226,17 +233,13 @@ func placementOfSpec(spec coreworker.WorkerSpec) coreworker.Placement {
 
 // ── Create ──
 
-// Create brings a worker into existence in the requested placement and records
-// its manifest. Validation happens before anything is persisted, so a rejected
-// call leaves no trace.
+// Create records a declaration for a worker. It does not start an instance or
+// provision a credential; callers compose activation through EnsureActive.
 func (b *workerHostBackend) Create(ctx context.Context, spec coreworker.WorkerSpec) (coreworker.WorkerInfo, error) {
 	placement := placementOfSpec(spec)
 	if err := b.validateCreate(spec, placement); err != nil {
 		return coreworker.WorkerInfo{}, err
 	}
-	// Every reference a param carries must be usable now; a missing vault entry
-	// is a declaration error, not a surprise at request time. The value itself is
-	// persisted as given (a reference stays a reference, a literal stays literal).
 	if err := b.checkParamRefs(spec.Params); err != nil {
 		return coreworker.WorkerInfo{}, err
 	}
@@ -245,15 +248,33 @@ func (b *workerHostBackend) Create(ctx context.Context, spec coreworker.WorkerSp
 		l.Lock()
 		defer l.Unlock()
 	}
-	switch placement {
-	case coreworker.PlacementInProcess:
-		return b.createInProcess(ctx, spec)
-	case coreworker.PlacementManagedProcess:
-		return b.createManagedProcess(spec)
-	case coreworker.PlacementUnmanagedProcess:
-		return b.createUnmanagedProcess(spec)
+	if spec.Ephemeral {
+		info, err := b.createEphemeral(spec)
+		if err == nil {
+			b.ephemeralMu.Lock()
+			b.ephemeral[spec.ID] = true
+			b.ephemeralMu.Unlock()
+		}
+		return info, err
 	}
-	return coreworker.WorkerInfo{}, fmt.Errorf("worker: unknown placement %q", placement)
+	if placement == coreworker.PlacementInProcess && spec.ID == "" {
+		// The builder may derive the id (e.g. a workspace from its path). Resolve it
+		// before writing the declaration so the manifest and reply use the same id.
+		resolved, err := b.types.Build(spec.WorkerConfig)
+		if err != nil {
+			return coreworker.WorkerInfo{}, err
+		}
+		spec.WorkerConfig = resolved.Config
+		if err := b.validateCreate(spec, placement); err != nil {
+			return coreworker.WorkerInfo{}, err
+		}
+	}
+	m := b.manifestFromSpec(spec)
+	m.Placement = placement
+	if err := b.manifests.Add(&m); err != nil {
+		return coreworker.WorkerInfo{}, err
+	}
+	return b.infoFor(&m), nil
 }
 
 // validateWorkerID accepts any name that can serve as a bus identity and an
@@ -360,64 +381,6 @@ func validateProcessLaunch(spec coreworker.WorkerSpec) error {
 	return nil
 }
 
-// createInProcess builds a worker in the host process. The manifest is written
-// by the manager's spawn hook, from the resolved config.
-func (b *workerHostBackend) createInProcess(ctx context.Context, spec coreworker.WorkerSpec) (coreworker.WorkerInfo, error) {
-	resolved, err := b.manager.Create(ctx, spec.WorkerConfig)
-	if err != nil {
-		return coreworker.WorkerInfo{}, err
-	}
-	return coreworker.WorkerInfo{
-		ID:          resolved.ID,
-		Type:        resolved.Type,
-		Placement:   coreworker.PlacementInProcess,
-		State:       "running",
-		Label:       resolved.Label,
-		Tags:        resolved.Tags,
-		Description: resolved.Description,
-		Params:      resolved.Params,
-		Subscribe:   append([]event.EventPattern(nil), resolved.Subscribe...),
-	}, nil
-}
-
-// createManagedProcess declares + provisions + launches an OS process.
-func (b *workerHostBackend) createManagedProcess(spec coreworker.WorkerSpec) (coreworker.WorkerInfo, error) {
-	m := b.manifestFromSpec(spec)
-	m.Placement = coreworker.PlacementManagedProcess
-	if err := b.manifests.Add(&m); err != nil {
-		return coreworker.WorkerInfo{}, err
-	}
-	credential, err := process.ProvisionManagedProcess(b.registry, b.signer, b.bus, identityFromSpec(spec))
-	if err != nil {
-		// The manifest stays: the worker shows as declared-but-stopped and a
-		// Resume retries the launch.
-		return coreworker.WorkerInfo{}, err
-	}
-	if err := b.supervisor.Start(b.launchSpec(m, credential)); err != nil {
-		return coreworker.WorkerInfo{}, err
-	}
-	return b.infoFor(&m), nil
-}
-
-// createUnmanagedProcess declares + provisions a dial-in worker. Nothing is
-// launched: the third party connects on its own with the issued credential,
-// which is deliberately NOT part of the reply (it is read from the identity by
-// the UI).
-func (b *workerHostBackend) createUnmanagedProcess(spec coreworker.WorkerSpec) (coreworker.WorkerInfo, error) {
-	if spec.Ephemeral {
-		return b.createEphemeral(spec)
-	}
-	m := b.manifestFromSpec(spec)
-	m.Placement = coreworker.PlacementUnmanagedProcess
-	if err := b.manifests.Add(&m); err != nil {
-		return coreworker.WorkerInfo{}, err
-	}
-	if _, err := process.ProvisionUnmanagedProcess(b.bus, b.signer, identityFromSpec(spec)); err != nil {
-		return coreworker.WorkerInfo{}, err
-	}
-	return b.infoFor(&m), nil
-}
-
 // createEphemeral declares no manifest and writes no durable identity: it mints
 // a credential into the in-memory identity tier and returns. The worker
 // disappears when its connection closes (the assembly revokes temp identities on
@@ -432,8 +395,7 @@ func (b *workerHostBackend) createEphemeral(spec coreworker.WorkerSpec) (corewor
 	if spec.Placement != "" && spec.Placement != coreworker.PlacementUnmanagedProcess {
 		return coreworker.WorkerInfo{}, fmt.Errorf("ephemeral worker %s must use unmanaged-process", spec.ID)
 	}
-	tok, err := b.signer.Mint(spec.ID, 0) // no expiry: lifetime is the connection
-	if err != nil {
+	if _, err := b.signer.Mint(spec.ID, 0); err != nil { // no expiry: lifetime is the connection
 		return coreworker.WorkerInfo{}, err
 	}
 	idt := process.BuildRemoteIdentity(&process.IdentitySpec{
@@ -443,7 +405,6 @@ func (b *workerHostBackend) createEphemeral(spec coreworker.WorkerSpec) (corewor
 		Subscriptions: spec.SubscribeAllow,
 		AcceptFrom:    spec.AcceptFrom,
 	})
-	idt.Credential = tok
 	if err := process.RegisterTempIdentity(b.registry, idt); err != nil {
 		return coreworker.WorkerInfo{}, err
 	}
@@ -517,11 +478,41 @@ func (b *workerHostBackend) Update(_ context.Context, id string, patch coreworke
 	if err := b.checkParamRefs(next.Params); err != nil {
 		return coreworker.WorkerInfo{}, err
 	}
+	if patch.Subscribe != nil {
+		if err := b.validateSubscribe(id, patch.Subscribe); err != nil {
+			return coreworker.WorkerInfo{}, err
+		}
+	}
 	if err := b.manifests.Update(&next); err != nil {
 		return coreworker.WorkerInfo{}, err
 	}
 	b.logf("[worker %s] updated %s", b.projectID, id)
 	return b.infoFor(&next), nil
+}
+
+// validateSubscribe checks every runtime subscription is covered by the
+// identity's durable SubscribeAllow.
+func (b *workerHostBackend) validateSubscribe(id string, patterns []event.EventPattern) error {
+	if b.bus == nil {
+		return nil
+	}
+	idt, ok := b.bus.Lookup(id)
+	if !ok {
+		return fmt.Errorf("worker %s has no bus identity", id)
+	}
+	for _, want := range patterns {
+		covered := false
+		for _, allow := range idt.SubscribeAllow {
+			if helper.EventPatternCovers(allow, want) {
+				covered = true
+				break
+			}
+		}
+		if !covered {
+			return fmt.Errorf("subscribe %+v is not covered by SubscribeAllow", want)
+		}
+	}
+	return nil
 }
 
 // manifestFromSpec lowers a spec into a manifest for THIS project, resolving
@@ -589,30 +580,22 @@ func (b *workerHostBackend) checkParamRefs(params map[string]any) error {
 	return errors.Join(errs...)
 }
 
-// Archive moves a worker in or out of the archived set. Archiving suspends a
-// live worker first (so nothing runs behind a hidden manifest) and then drops
-// its runtime identity; the durable identity is kept, so a restore resumes with
-// the same grants. Unarchiving restores the manifest and resumes it.
-func (b *workerHostBackend) Archive(ctx context.Context, id string, archived bool) error {
+// Archive moves a declaration in or out of the archived set. It does not stop
+// or start the runtime instance; callers compose LifecycleController.Deactivate
+// before archiving and EnsureActive after restoring.
+func (b *workerHostBackend) Archive(_ context.Context, id string, archived bool) error {
 	l := b.idLock(id)
 	l.Lock()
 	defer l.Unlock()
 	if b.isProtected(id) {
 		return fmt.Errorf("worker %s is protected and cannot be archived", id)
 	}
-
 	if archived {
 		if b.isArchived(id) {
-			return nil // already archived: an idempotent no-op
+			return nil
 		}
-		m, err := b.manifest(id)
-		if err != nil {
+		if _, err := b.manifest(id); err != nil {
 			return err
-		}
-		if PlacementOf(*m) != coreworker.PlacementUnmanagedProcess {
-			if err := b.suspend(id); err != nil {
-				return fmt.Errorf("suspend before archive: %w", err)
-			}
 		}
 		if err := b.manifests.Archive(id, true); err != nil {
 			return err
@@ -621,10 +604,7 @@ func (b *workerHostBackend) Archive(ctx context.Context, id string, archived boo
 		b.logf("[worker %s] archived %s", b.projectID, id)
 		return nil
 	}
-
 	if !b.isArchived(id) {
-		// Already active (or unknown). Distinguish the two: restoring an active
-		// worker is a no-op, restoring an unknown one is a mistake.
 		if _, err := b.manifest(id); err != nil {
 			return err
 		}
@@ -632,12 +612,6 @@ func (b *workerHostBackend) Archive(ctx context.Context, id string, archived boo
 	}
 	if err := b.manifests.Archive(id, false); err != nil {
 		return err
-	}
-	// Resume covers every placement: an in-process worker is rebuilt, a
-	// managed-process worker is relaunched, a dial-in worker gets its identity
-	// and credential re-ensured.
-	if err := b.resume(ctx, id); err != nil {
-		return fmt.Errorf("restored manifest for %s but resume failed: %w", id, err)
 	}
 	b.logf("[worker %s] unarchived %s", b.projectID, id)
 	return nil
@@ -685,7 +659,7 @@ func (b *workerHostBackend) resume(ctx context.Context, id string) error {
 		}
 		return b.supervisor.Start(b.launchSpec(*m, credential))
 	case coreworker.PlacementUnmanagedProcess:
-		_, err := process.ProvisionUnmanagedProcess(b.bus, b.signer, identityFromManifest(*m))
+		_, err := process.ProvisionUnmanagedProcess(b.bus, identityFromManifest(*m))
 		return err
 	default:
 		if b.manager == nil {
@@ -699,18 +673,18 @@ func (b *workerHostBackend) resume(ctx context.Context, id string) error {
 	}
 }
 
-// dropRuntimeIdentity removes a worker's live bus channel and runtime identity,
-// keeping the durable identity (grants and credential) intact.
+// dropRuntimeIdentity removes a worker's live bus channel and runtime registry
+// projection, keeping the durable identity and its grants intact. Used when an
+// archived worker leaves the running swarm; EnsureActive re-projects it.
 func (b *workerHostBackend) dropRuntimeIdentity(id string) {
 	if b.engine != nil && b.engine.Channel(id) != nil {
-		b.engine.Disconnect(id) // also broadcasts worker.gone
+		b.engine.Disconnect(id)
 	}
-	if b.registry == nil {
-		return
-	}
-	if _, ok := b.registry.Lookup(id); ok {
-		if err := b.registry.Revoke(id); err != nil {
-			b.logf("[worker %s] revoke runtime identity %s: %v", b.projectID, id, err)
+	if b.registry != nil {
+		if _, ok := b.registry.Lookup(id); ok {
+			if err := b.registry.Revoke(id); err != nil {
+				b.logf("[worker %s] revoke runtime identity %s: %v", b.projectID, id, err)
+			}
 		}
 	}
 }
@@ -726,7 +700,95 @@ func (b *workerHostBackend) manifest(id string) (*Manifest, error) {
 	return nil, fmt.Errorf("worker %s is not declared", id)
 }
 
-func (b *workerHostBackend) Suspend(ctx context.Context, id string) error {
+func (b *workerHostBackend) EnsureActive(ctx context.Context, id string, _ coreworker.WakeReason) (coreworker.Activation, error) {
+	l := b.idLock(id)
+	l.Lock()
+	defer l.Unlock()
+	b.ephemeralMu.Lock()
+	eph := b.ephemeral[id]
+	b.ephemeralMu.Unlock()
+	if eph {
+		return coreworker.Activation{WorkerID: id}, nil
+	}
+	if b.isBuiltin(id) && b.managerRunning(id) {
+		return coreworker.Activation{WorkerID: id}, nil
+	}
+	m, err := b.manifest(id)
+	if err != nil {
+		return coreworker.Activation{}, err
+	}
+	switch PlacementOf(*m) {
+	case coreworker.PlacementManagedProcess:
+		if b.supervisor != nil {
+			if st, ok := b.supervisor.Get(id); ok && st.State == "running" {
+				return coreworker.Activation{WorkerID: id}, nil
+			}
+		}
+	case coreworker.PlacementInProcess:
+		if b.managerRunning(id) {
+			return coreworker.Activation{WorkerID: id}, nil
+		}
+	case coreworker.PlacementUnmanagedProcess:
+		// Provisioning below re-ensures/reuses the durable remote identity.
+	}
+	if err := b.resume(ctx, id); err != nil {
+		return coreworker.Activation{}, err
+	}
+	return coreworker.Activation{WorkerID: id}, nil
+}
+
+func (b *workerHostBackend) managerRunning(id string) bool {
+	if b.manager == nil {
+		return false
+	}
+	for _, wi := range b.manager.List("") {
+		if wi.ID == id {
+			return wi.State == string(coreworker.StateRunning)
+		}
+	}
+	return false
+}
+
+func (b *workerHostBackend) Deactivate(_ context.Context, id string) error {
+	l := b.idLock(id)
+	l.Lock()
+	defer l.Unlock()
+	b.ephemeralMu.Lock()
+	eph := b.ephemeral[id]
+	b.ephemeralMu.Unlock()
+	if eph {
+		return nil
+	}
+	m, err := b.manifest(id)
+	if err != nil {
+		if b.manager != nil && b.manager.Has(id) {
+			return b.manager.Suspend(id)
+		}
+		return nil
+	}
+	switch PlacementOf(*m) {
+	case coreworker.PlacementManagedProcess:
+		if b.supervisor != nil {
+			return b.supervisor.Stop(id)
+		}
+	case coreworker.PlacementUnmanagedProcess:
+		return nil
+	default:
+		if b.manager != nil && b.manager.Has(id) {
+			return b.manager.Suspend(id)
+		}
+	}
+	return nil
+}
+
+func (b *workerHostBackend) Checkpoint(_ context.Context, id string) error {
+	if b.manager == nil {
+		return fmt.Errorf("worker %s: no instance manager", id)
+	}
+	return b.manager.Checkpoint(id)
+}
+
+func (b *workerHostBackend) Suspend(_ context.Context, id string) error {
 	l := b.idLock(id)
 	l.Lock()
 	defer l.Unlock()
@@ -796,43 +858,59 @@ func (b *workerHostBackend) Restart(ctx context.Context, id string) error {
 	}
 }
 
-func (b *workerHostBackend) Destroy(ctx context.Context, id string) error {
+func (b *workerHostBackend) Destroy(_ context.Context, id string) error {
 	l := b.idLock(id)
 	l.Lock()
 	defer l.Unlock()
 	if b.isProtected(id) {
 		return fmt.Errorf("worker %s is protected and cannot be destroyed", id)
 	}
-
-	// Stop the live side first and let it delete the worker's runtime state, so
-	// nothing is still writing into a directory being removed. The live side
-	// owns that state (the manager owns state.json, the supervisor owns the
-	// process log and the child's state dir); the manifest store does not.
+	b.ephemeralMu.Lock()
+	eph := b.ephemeral[id]
+	delete(b.ephemeral, id)
+	b.ephemeralMu.Unlock()
 	if b.manager != nil && b.manager.Has(id) {
 		if err := b.manager.Destroy(id); err != nil {
 			return err
 		}
 	} else if b.supervisor != nil {
-		// Also covers an in-process worker that is not live in this run: its
-		// state directory is under the same <workers>/<id> layout.
 		if err := b.supervisor.Destroy(id); err != nil {
 			return err
 		}
 	}
+	if b.engine != nil && b.engine.Channel(id) != nil {
+		b.engine.Disconnect(id)
+	}
+	if !eph {
+		b.logf("[worker %s] destroyed runtime %s", b.projectID, id)
+	}
+	return nil
+}
 
-	// Drop the manifest, then the identity (durable and runtime).
+// Delete removes a declaration and unregisters its durable bus identity. The
+// runtime instance must already be torn down by LifecycleController.Destroy.
+func (b *workerHostBackend) Delete(_ context.Context, id string) error {
+	l := b.idLock(id)
+	l.Lock()
+	defer l.Unlock()
+	if b.isProtected(id) {
+		return fmt.Errorf("worker %s is protected and cannot be destroyed", id)
+	}
+	if b.isBuiltin(id) {
+		return fmt.Errorf("worker %s is a built-in worker and cannot be deleted", id)
+	}
 	if err := b.manifests.Delete(id); err != nil {
 		return err
 	}
 	if b.engine != nil && b.engine.Channel(id) != nil {
-		b.engine.Disconnect(id) // also broadcasts worker.gone
+		b.engine.Disconnect(id)
 	}
 	if b.bus != nil {
-		if err := b.bus.Revoke(id); err != nil {
+		if err := b.bus.Unregister(id); err != nil {
 			return err
 		}
 	}
-	b.logf("[worker %s] destroyed %s", b.projectID, id)
+	b.logf("[worker %s] deleted %s", b.projectID, id)
 	return nil
 }
 
@@ -1021,4 +1099,52 @@ func (b *workerHostBackend) launchSpec(m Manifest, credential string) process.Sp
 	}
 }
 
-var _ coreworker.Backend = (*workerHostBackend)(nil)
+// ── Controller facades ──
+
+// manifestController exposes only the declaration surface of the shared host
+// state. The deployment wiring hands it to the host worker as
+// worker.ManifestController.
+type manifestController struct{ b *workerHostBackend }
+
+func (m *manifestController) Get(id string) (coreworker.WorkerInfo, bool, error) { return m.b.Get(id) }
+func (m *manifestController) List(archived bool) []coreworker.WorkerInfo         { return m.b.List(archived) }
+func (m *manifestController) Create(ctx context.Context, spec coreworker.WorkerSpec) (coreworker.WorkerInfo, error) {
+	return m.b.Create(ctx, spec)
+}
+func (m *manifestController) Update(ctx context.Context, id string, patch coreworker.WorkerPatch) (coreworker.WorkerInfo, error) {
+	return m.b.Update(ctx, id, patch)
+}
+func (m *manifestController) Archive(ctx context.Context, id string, archived bool) error {
+	return m.b.Archive(ctx, id, archived)
+}
+func (m *manifestController) Delete(ctx context.Context, id string) error { return m.b.Delete(ctx, id) }
+func (m *manifestController) Protected(id string) bool                    { return m.b.Protected(id) }
+
+var _ coreworker.ManifestController = (*manifestController)(nil)
+
+// lifecycleController exposes only the runtime lifecycle surface.
+type lifecycleController struct{ b *workerHostBackend }
+
+func (l *lifecycleController) EnsureActive(ctx context.Context, workerID string, reason coreworker.WakeReason) (coreworker.Activation, error) {
+	return l.b.EnsureActive(ctx, workerID, reason)
+}
+func (l *lifecycleController) Deactivate(ctx context.Context, workerID string) error {
+	return l.b.Deactivate(ctx, workerID)
+}
+func (l *lifecycleController) Suspend(ctx context.Context, workerID string) error {
+	return l.b.Suspend(ctx, workerID)
+}
+func (l *lifecycleController) Resume(ctx context.Context, workerID string) error {
+	return l.b.Resume(ctx, workerID)
+}
+func (l *lifecycleController) Restart(ctx context.Context, workerID string) error {
+	return l.b.Restart(ctx, workerID)
+}
+func (l *lifecycleController) Checkpoint(ctx context.Context, workerID string) error {
+	return l.b.Checkpoint(ctx, workerID)
+}
+func (l *lifecycleController) Destroy(ctx context.Context, workerID string) error {
+	return l.b.Destroy(ctx, workerID)
+}
+
+var _ coreworker.LifecycleController = (*lifecycleController)(nil)

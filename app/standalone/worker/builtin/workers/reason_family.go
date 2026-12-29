@@ -116,7 +116,7 @@ func resolveReasonFamily(ctx builtin.BuildContext, cfg coreworker.WorkerConfig, 
 	// worker sends {"label": "..."}; validation, locking and persistence stay
 	// with the control plane.
 	var patchConfig func(map[string]any) error
-	if ctx.WorkerBackend != nil {
+	if ctx.Manifest != nil {
 		patchConfig = func(patch map[string]any) error {
 			var wp coreworker.WorkerPatch
 			// Display metadata and construction params are separate fields on a
@@ -134,7 +134,7 @@ func resolveReasonFamily(ctx builtin.BuildContext, cfg coreworker.WorkerConfig, 
 			if len(params) > 0 {
 				wp.Params = params
 			}
-			_, err := ctx.WorkerBackend.Update(context.Background(), id, wp)
+			_, err := ctx.Manifest.Update(context.Background(), id, wp)
 			return err
 		}
 	}

@@ -32,15 +32,16 @@ func TestDirectBuiltinsStartWithoutDeclarations(t *testing.T) {
 	}
 
 	bc := builtin.BuildContext{
-		ProjectID:     "test",
-		Bus:           rig.bus,
-		Listener:      rig.listener,
-		Manager:       rig.manager,
-		WorkerBackend: rig.backend,
-		EventStore:    eventbus.NewMemoryEventStore(),
-		ProgramsRoot:  t.TempDir(),
-		TypeNames:     rig.cp.TypeNames,
-		TypeSpecs:     rig.cp.TypeSpecs,
+		ProjectID:    "test",
+		Bus:          rig.bus,
+		Listener:     rig.listener,
+		Manager:      rig.manager,
+		Manifest:     rig.cp.Manifest(),
+		Lifecycle:    rig.cp.LifecycleController(),
+		EventStore:   eventbus.NewMemoryEventStore(),
+		ProgramsRoot: t.TempDir(),
+		TypeNames:    rig.cp.TypeNames,
+		TypeSpecs:    rig.cp.TypeSpecs,
 	}
 	direct, err := projworkers.Direct(bc)
 	if err != nil {

@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/niq-run/niq/app/standalone/busidentity"
 	credspkg "github.com/niq-run/niq/app/standalone/credentials"
 	"github.com/niq-run/niq/app/standalone/helper"
 	"github.com/niq-run/niq/app/standalone/project/api"
@@ -28,7 +29,6 @@ import (
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
 	"github.com/niq-run/niq/core/itfs/worker"
-	"github.com/niq-run/niq/core/runtime/busctl"
 	"github.com/niq-run/niq/core/runtime/eventbus"
 	eventbusapi "github.com/niq-run/niq/core/runtime/eventbus/api"
 	"github.com/niq-run/niq/core/runtime/transport/httptrans"
@@ -218,7 +218,7 @@ func runAssembly(opts assemblyOptions) error {
 	if err != nil {
 		return fmt.Errorf("project: open identity store: %w", err)
 	}
-	busControl := busctl.New(identityStore, registry)
+	busControl := busidentity.New(identityStore, registry, signer)
 	// Archived workers keep their durable grants but are not part of the running
 	// swarm, so they are not projected at startup.
 	manifests := store.NewManifest(opts.ProjDir)
@@ -349,7 +349,8 @@ func runAssembly(opts assemblyOptions) error {
 		Bus:                busControl,
 		Listener:           listener,
 		Manager:            cp.Manager(),
-		WorkerBackend:      cp.HostBackend(),
+		Manifest:           cp.Manifest(),
+		Lifecycle:          cp.LifecycleController(),
 		EventStore:         evtStore,
 		NewProviderBinding: providers.NewBinding,
 		ProgramsRoot:       opts.ProgramsRoot,
@@ -566,7 +567,7 @@ func loadOrCreateRootSecret(dir string) ([]byte, error) {
 // builder, grants declared in code. It needs the shared secret store's write
 // capability; consumers reach it over the bus and read secret entries through
 // their own read-only views.
-func joinCredentialWorker(ctx context.Context, creds *credspkg.Store, listener *inprocess.InProcListener, bus corebus.Control) (*credential.Worker, error) {
+func joinCredentialWorker(ctx context.Context, creds *credspkg.Store, listener *inprocess.InProcListener, bus corebus.IdentityController) (*credential.Worker, error) {
 	id := projbuiltin.DefaultCredentialWorkerID
 	identity := corebus.Identity{
 		WorkerID: id,
@@ -609,7 +610,7 @@ func joinCredentialWorker(ctx context.Context, creds *credspkg.Store, listener *
 func joinWebUIWorker(
 	ctx context.Context,
 	app *api.Server,
-	bus corebus.Control,
+	bus corebus.IdentityController,
 	listener *inprocess.InProcListener,
 	cp *projworker.ControlPlane,
 ) (*user.Worker, error) {
@@ -639,7 +640,7 @@ func joinWebUIWorker(
 	// WebUI-only). Its grants are re-declared above under the new id, so leaving
 	// it behind would only put a phantom, never-startable identity on the roster.
 	if _, ok := bus.Lookup(retiredUserWorkerID); ok {
-		if err := bus.Revoke(retiredUserWorkerID); err != nil {
+		if err := bus.Unregister(retiredUserWorkerID); err != nil {
 			log.Printf("[project] retire identity %s: %v", retiredUserWorkerID, err)
 		} else {
 			log.Printf("[project] retired identity %s (the user worker is %s now)", retiredUserWorkerID, id)

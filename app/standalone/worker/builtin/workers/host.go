@@ -43,7 +43,7 @@ func directHost(ctx builtin.BuildContext) builtin.Direct {
 		}
 	}
 	build := func(ch corebus.WorkerSideChannel) coreworker.ManagedWorker {
-		return host.New(host.Config{ID: id, Bus: ch, Engine: ctx.WorkerBackend, Params: nil, SpawnContracts: contracts})
+		return host.New(host.Config{ID: id, Bus: ch, Manifest: ctx.Manifest, Lifecycle: ctx.Lifecycle, Params: nil, SpawnContracts: contracts})
 	}
 	return builtin.Direct{
 		ID:             id,

@@ -107,6 +107,12 @@ type WorkerCreated struct {
 	Credential string `json:"credential,omitempty"`
 }
 
+// workerCatalog is the read-only declaration view the API renders.
+type workerCatalog interface {
+	Get(id string) (worker.WorkerInfo, bool, error)
+	List(archived bool) []worker.WorkerInfo
+}
+
 // Server is the WebUI HTTP server.
 type Server struct {
 	// bus is the user worker's handle, installed through SetWorker before that
@@ -120,12 +126,12 @@ type Server struct {
 	devMode  bool   // when true, static assets are proxied to Vite dev server
 	eventLog *eventbusapi.EventLog
 	engine   *eventbus.Engine
-	registry corebus.IdentityRegistry
-	catalog  worker.Manifest
+	registry eventbus.IdentityTable
+	catalog  workerCatalog
 	// busControl is the durable identity control plane. ACL edits are a direct
 	// control-plane write (identity is not lifecycle, and it does not belong in
 	// the bus event world), so the WebUI calls it instead of the host worker.
-	busControl corebus.Control
+	busControl corebus.IdentityController
 	// activity reads when each worker last received an event, so the list can
 	// put recently used workers first. Optional (see SetActivity).
 	activity WorkerActivity
@@ -159,7 +165,7 @@ type Server struct {
 
 // New creates a WebUI Server.
 // devMode enables Vite-proxy mode (frontend runs on :5173, APIs stay on addr).
-func New(el *eventbusapi.EventLog, engine *eventbus.Engine, catalog worker.Manifest, registry corebus.IdentityRegistry, addr string, devMode bool) *Server {
+func New(el *eventbusapi.EventLog, engine *eventbus.Engine, catalog workerCatalog, registry eventbus.IdentityTable, addr string, devMode bool) *Server {
 	s := &Server{eventLog: el, engine: engine, catalog: catalog, registry: registry, devMode: devMode,
 		workerActivity: map[string]reason.ActivityFacts{}}
 	if engine != nil {
@@ -340,8 +346,22 @@ func (s *Server) Start(ctx context.Context) error {
 
 // SetBusControl attaches the durable identity control plane, which ACL edits go
 // through. Nil disables PUT /api/workers/{id}/allow.
-func (s *Server) SetBusControl(c corebus.Control) {
+func (s *Server) SetBusControl(c corebus.IdentityController) {
 	s.busControl = c
+}
+
+// credentialOf reads a standalone local controller's private credential for UI
+// display. The shared IdentityController contract deliberately has no
+// credential getter; deployments that can show it expose this optional method.
+func (s *Server) credentialOf(id string) string {
+	r, ok := s.busControl.(interface {
+		Credential(workerID string) (string, bool)
+	})
+	if !ok {
+		return ""
+	}
+	v, _ := r.Credential(id)
+	return v
 }
 
 // SetContext records the mode context the single SPA should render in. Safe to
@@ -1224,7 +1244,7 @@ func (s *Server) handleWorkers(w http.ResponseWriter, r *http.Request) {
 	var views []WorkerView
 	seen := map[string]bool{}
 	for _, id := range s.registry.List() {
-		v := WorkerView{ID: id.WorkerID, Type: id.Type, Credential: id.Credential,
+		v := WorkerView{ID: id.WorkerID, Type: id.Type, Credential: s.credentialOf(id.WorkerID),
 			PublishAllow: id.PublishAllow, SubscribeAllow: id.SubscribeAllow,
 			Online: online[id.WorkerID]}
 		applyCatalog(&v)
@@ -1286,7 +1306,7 @@ func (s *Server) handleWorkers(w http.ResponseWriter, r *http.Request) {
 // declaredIn reports whether the catalog knows the worker, so an offline but
 // declared worker can still have its grants edited (the next start registers the
 // identity and picks the persisted grant up).
-func declaredIn(c worker.Manifest, id string) bool {
+func declaredIn(c workerCatalog, id string) bool {
 	_, ok, err := c.Get(id)
 	return err == nil && ok
 }
@@ -1950,10 +1970,8 @@ func (s *Server) handleWorkerCreate(w http.ResponseWriter, r *http.Request) {
 	// A dial-in worker's credential is minted by the spawn; read it from the bus
 	// identity (never from the host's reply, which deliberately carries no
 	// secrets) so the UI can hand out the connect configuration.
-	if created.Remote && s.registry != nil {
-		if idt, ok := s.registry.Lookup(created.ID); ok {
-			created.Credential = idt.Credential
-		}
+	if created.Remote {
+		created.Credential = s.credentialOf(created.ID)
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(created)

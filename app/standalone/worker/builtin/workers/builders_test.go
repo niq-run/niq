@@ -2,21 +2,19 @@ package workers
 
 import (
 	"context"
+	"github.com/niq-run/niq/app/standalone/busidentity"
+	"github.com/niq-run/niq/app/standalone/store/identity"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
-	"sync"
 	"testing"
 
 	providerpkg "github.com/niq-run/niq/app/standalone/provider"
 	"github.com/niq-run/niq/app/standalone/worker/builtin"
-	corebus "github.com/niq-run/niq/core/itfs/bus"
 	coreworker "github.com/niq-run/niq/core/itfs/worker"
-	"github.com/niq-run/niq/core/runtime/busctl"
 	"github.com/niq-run/niq/core/runtime/eventbus"
+	"github.com/niq-run/niq/core/runtime/lifecycle"
 	"github.com/niq-run/niq/core/runtime/transport/inprocess"
-	"github.com/niq-run/niq/core/runtime/workerctl"
 	"github.com/niq-run/niq/core/workers/niq"
 )
 
@@ -191,7 +189,7 @@ func TestSpawnRejectsUnknownParams(t *testing.T) {
 type testEngine struct {
 	types *builtin.Registry
 	bc    builtin.BuildContext
-	mgr   *workerctl.Manager
+	mgr   *lifecycle.Controller
 }
 
 // newTestEngine wires up a registry, engine and in-process listener exactly as
@@ -205,7 +203,7 @@ func newTestEngine(t *testing.T) *testEngine {
 
 // newTestEngineWith is newTestEngine over a caller-supplied registry, so a test
 // can pre-seed persisted identities (an upgrade from an older contract).
-func newTestEngineWith(t *testing.T, dir string, registry corebus.IdentityRegistry) *testEngine {
+func newTestEngineWith(t *testing.T, dir string, registry eventbus.IdentityTable) *testEngine {
 	t.Helper()
 
 	engine := eventbus.NewEngine(registry, eventbus.NewMemoryEventStore())
@@ -223,9 +221,13 @@ func newTestEngineWith(t *testing.T, dir string, registry corebus.IdentityRegist
 		}
 	}()
 
-	bus := busctl.New(newMemIdentityStore(), registry)
+	idst, err := identity.New(filepath.Join(dir, "identities.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bus := busidentity.New(idst, registry, eventbus.NewTokenSigner([]byte("test-secret")))
 	types := builtin.NewRegistry()
-	mgr := workerctl.New(workerctl.Config{Build: types.Build})
+	mgr := lifecycle.New(lifecycle.Config{Build: types.Build})
 	bc := builtin.BuildContext{
 		Bus:                bus,
 		Listener:           listener,
@@ -279,7 +281,7 @@ func TestWorkspaceSuspendResume(t *testing.T) {
 	}
 }
 
-func firstWorkerOfType(mgr *workerctl.Manager, typ string) string {
+func firstWorkerOfType(mgr *lifecycle.Controller, typ string) string {
 	for _, wi := range mgr.List("") {
 		if wi.Type == typ {
 			return wi.ID
@@ -288,7 +290,7 @@ func firstWorkerOfType(mgr *workerctl.Manager, typ string) string {
 	return ""
 }
 
-func workerStatus(mgr *workerctl.Manager, id string) coreworker.WorkerInfo {
+func workerStatus(mgr *lifecycle.Controller, id string) coreworker.WorkerInfo {
 	for _, wi := range mgr.List("") {
 		if wi.ID == id {
 			return wi
@@ -329,7 +331,8 @@ func TestReasonFamilyRejectsUnknownProvider(t *testing.T) {
 // captureBackend overrides only Update; the remaining Backend methods are
 // supplied by the embedded nil interface and are never called in this test.
 type captureBackend struct {
-	coreworker.Backend
+	coreworker.ManifestController
+	coreworker.LifecycleController
 	last coreworker.WorkerPatch
 }
 
@@ -348,7 +351,8 @@ func TestResolveReasonFamilyContextWindow(t *testing.T) {
 	backend := &captureBackend{}
 	bc := builtin.BuildContext{
 		NewProviderBinding: testProviderManager(providers.Providers...).NewBinding,
-		WorkerBackend:      backend,
+		Manifest:           backend,
+		Lifecycle:          backend,
 	}
 
 	in, err := resolveReasonFamily(bc, coreworker.WorkerConfig{
@@ -364,7 +368,7 @@ func TestResolveReasonFamilyContextWindow(t *testing.T) {
 		t.Fatalf("contextWindow = %d, want 65536", in.contextWindow)
 	}
 	if in.patchConfig == nil {
-		t.Fatal("patchConfig not wired despite WorkerBackend")
+		t.Fatal("patchConfig not wired despite ManifestController")
 	}
 	if err := in.patchConfig(map[string]any{
 		"provider": "known", "model": "m1", "context_window": 65536, "instruction": "drop",
@@ -407,59 +411,6 @@ func TestResolveReasonFamilyContextWindow(t *testing.T) {
 	}
 }
 
-// memIdentityStore is a test-only bus.Store: identity persistence is exercised
-// by the project's file store, so these tests only need a map.
-type memIdentityStore struct {
-	mu  sync.RWMutex
-	ids map[string]corebus.Identity
-}
-
-func newMemIdentityStore() *memIdentityStore {
-	return &memIdentityStore{ids: map[string]corebus.Identity{}}
-}
-
-func (s *memIdentityStore) Load(id string) (corebus.Identity, bool, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	identity, ok := s.ids[id]
-	return identity, ok, nil
-}
-
-func (s *memIdentityStore) Save(id string, identity corebus.Identity) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.ids[id] = identity
-	return nil
-}
-
-func (s *memIdentityStore) Delete(id string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	delete(s.ids, id)
-	return nil
-}
-
-func (s *memIdentityStore) All() ([]corebus.Identity, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	out := make([]corebus.Identity, 0, len(s.ids))
-	for _, identity := range s.ids {
-		out = append(out, identity)
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].WorkerID < out[j].WorkerID })
-	return out, nil
-}
-
-// testProviderManager builds a manager over the given entries, for builders
-// that need a provider catalog.
-func testProviderManager(entries ...providerpkg.Entry) *providerpkg.Manager {
-	cfg := &providerpkg.Config{Providers: entries}
-	return providerpkg.NewManager(func() (*providerpkg.Config, error) { return cfg, nil }, nil)
-}
-
-// TestApproverParam: the approval role is configuration. Absent means the
-// human's user worker; present-and-empty is the explicit "flow off" decision
-// approver.set writes, and a restart must preserve it.
 func TestApproverParam(t *testing.T) {
 	if got := approverParam(map[string]any{}); got != builtin.DefaultUserWorkerID {
 		t.Fatalf("absent approver = %q, want the user worker", got)
@@ -512,4 +463,11 @@ func TestReasonWorkspaceParams(t *testing.T) {
 			t.Fatalf("ids = %v, want %v", ids, want)
 		}
 	}
+}
+
+// testProviderManager builds a manager over the given entries, for builders
+// that need a provider catalog.
+func testProviderManager(entries ...providerpkg.Entry) *providerpkg.Manager {
+	cfg := &providerpkg.Config{Providers: entries}
+	return providerpkg.NewManager(func() (*providerpkg.Config, error) { return cfg, nil }, nil)
 }

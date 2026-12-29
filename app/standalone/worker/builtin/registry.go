@@ -20,7 +20,7 @@ import (
 	"sync"
 
 	coreworker "github.com/niq-run/niq/core/itfs/worker"
-	"github.com/niq-run/niq/core/runtime/workerctl"
+	"github.com/niq-run/niq/core/runtime/lifecycle"
 )
 
 // SpecFunc builds one worker type. The assembly's context is the first
@@ -30,11 +30,11 @@ type SpecFunc func(BuildContext, coreworker.WorkerConfig) (coreworker.SpawnSpec,
 // Registry is the type table: which types exist, how each is built, and which
 // spawn parameters each accepts.
 //
-// workerctl.Manager receives exactly one Build function and never learns that
+// lifecycle.Controller receives exactly one Build function and never learns that
 // types exist; this table is the layer that decides what a project may spawn.
 type Registry struct {
 	mu       sync.RWMutex
-	builders map[string]workerctl.Builder
+	builders map[string]lifecycle.Builder
 	checks   map[string]func(params map[string]any) error
 	accepted map[string][]string
 	// specs is the full contract a type registered. accepted is its derived view,
@@ -45,7 +45,7 @@ type Registry struct {
 // NewRegistry returns an empty table.
 func NewRegistry() *Registry {
 	return &Registry{
-		builders: map[string]workerctl.Builder{},
+		builders: map[string]lifecycle.Builder{},
 		checks:   map[string]func(map[string]any) error{},
 		accepted: map[string][]string{},
 		specs:    map[string][]ParamSpec{},
@@ -93,7 +93,7 @@ func (r *Registry) Specs(typ string) ([]ParamSpec, bool) {
 
 // RegisterBuilder is the seam for types this package does not ship: tests and
 // out-of-tree worker types. A nil check accepts any parameters.
-func (r *Registry) RegisterBuilder(typ string, b workerctl.Builder, check func(map[string]any) error) {
+func (r *Registry) RegisterBuilder(typ string, b lifecycle.Builder, check func(map[string]any) error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.builders[typ] = b
@@ -102,7 +102,7 @@ func (r *Registry) RegisterBuilder(typ string, b workerctl.Builder, check func(m
 	}
 }
 
-// Build implements workerctl.Builder.
+// Build implements lifecycle.Builder.
 func (r *Registry) Build(cfg coreworker.WorkerConfig) (coreworker.SpawnSpec, error) {
 	r.mu.RLock()
 	b, ok := r.builders[cfg.Type]

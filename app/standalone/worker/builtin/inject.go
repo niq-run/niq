@@ -40,11 +40,11 @@ func (ctx BuildContext) DurableSink(id string) func() {
 // locking and persistence. The reason family does not use this one: it splits
 // display metadata from a restricted param set before calling Update.
 func (ctx BuildContext) ParamsPatch(id string) func(map[string]any) error {
-	if ctx.WorkerBackend == nil {
+	if ctx.Manifest == nil {
 		return nil
 	}
 	return func(patch map[string]any) error {
-		_, err := ctx.WorkerBackend.Update(context.Background(), id, coreworker.WorkerPatch{Params: patch})
+		_, err := ctx.Manifest.Update(context.Background(), id, coreworker.WorkerPatch{Params: patch})
 		return err
 	}
 }

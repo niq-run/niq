@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/niq-run/niq/app/standalone/busidentity"
+	"github.com/niq-run/niq/app/standalone/store/identity"
 	"io"
 	"mime/multipart"
 	"net"
@@ -13,7 +15,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -21,7 +22,6 @@ import (
 	"github.com/niq-run/niq/core/itfs/event"
 	"github.com/niq-run/niq/core/itfs/worker"
 	"github.com/niq-run/niq/core/kit/baseworker"
-	"github.com/niq-run/niq/core/runtime/busctl"
 	"github.com/niq-run/niq/core/runtime/eventbus"
 	eventbusapi "github.com/niq-run/niq/core/runtime/eventbus/api"
 	"github.com/niq-run/niq/core/runtime/transport/inprocess"
@@ -583,44 +583,13 @@ func TestHandleInputLegacySingleTarget(t *testing.T) {
 	}
 }
 
-// memStore is a test-only bus.Store; durable storage lives with the standalone
-// form and is tested there.
-type memStore struct {
-	mu  sync.RWMutex
-	ids map[string]corebus.Identity
-}
-
-func newMemStore() *memStore { return &memStore{ids: map[string]corebus.Identity{}} }
-
-func (s *memStore) Load(id string) (corebus.Identity, bool, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	idt, ok := s.ids[id]
-	return idt, ok, nil
-}
-
-func (s *memStore) Save(id string, idt corebus.Identity) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.ids[id] = idt
-	return nil
-}
-
-func (s *memStore) Delete(id string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	delete(s.ids, id)
-	return nil
-}
-
-func (s *memStore) All() ([]corebus.Identity, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	out := make([]corebus.Identity, 0, len(s.ids))
-	for _, idt := range s.ids {
-		out = append(out, idt)
+func newLocalIdentity(t *testing.T, registry eventbus.IdentityTable) *busidentity.Controller {
+	t.Helper()
+	st, err := identity.New(filepath.Join(t.TempDir(), "identities.json"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	return out, nil
+	return busidentity.New(st, registry, eventbus.NewTokenSigner([]byte("test-secret")))
 }
 
 // lifecycleRig stands up the real thing the lifecycle endpoints talk to: the
@@ -630,7 +599,7 @@ type lifecycleRig struct {
 	server   *Server
 	addr     string
 	hostReqs chan map[string]any
-	bus      corebus.Control
+	bus      corebus.IdentityController
 	store    *eventbus.MemoryEventStore
 }
 
@@ -648,7 +617,7 @@ func newLifecycleRig(t *testing.T) *lifecycleRig {
 	if err != nil {
 		t.Fatalf("registry: %v", err)
 	}
-	bus := busctl.New(newMemStore(), registry)
+	bus := newLocalIdentity(t, registry)
 	for _, id := range []corebus.Identity{
 		{WorkerID: "user", Type: "user", PublishAllow: []event.PublishPattern{event.NewPublishPattern("*")}},
 		{WorkerID: "host", Type: "host", PublishAllow: []event.PublishPattern{event.NewPublishPattern("request.*")}},
@@ -1148,7 +1117,7 @@ func newProviderRig(t *testing.T) (addr string, store *eventbus.MemoryEventStore
 	if err != nil {
 		t.Fatalf("registry: %v", err)
 	}
-	bus := busctl.New(newMemStore(), registry)
+	bus := newLocalIdentity(t, registry)
 	for _, id := range []corebus.Identity{
 		{WorkerID: "user", Type: "user", PublishAllow: []event.PublishPattern{event.NewPublishPattern("*")}},
 		{WorkerID: "w1", Type: "reason", PublishAllow: []event.PublishPattern{event.NewPublishPattern("request.*")}},

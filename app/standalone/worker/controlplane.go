@@ -21,7 +21,7 @@ import (
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	coreworker "github.com/niq-run/niq/core/itfs/worker"
 	"github.com/niq-run/niq/core/runtime/eventbus"
-	"github.com/niq-run/niq/core/runtime/workerctl"
+	"github.com/niq-run/niq/core/runtime/lifecycle"
 )
 
 // Config is everything the control plane needs from the deployment form. Every
@@ -30,9 +30,9 @@ import (
 type Config struct {
 	ProjectID  string
 	Manifests  ManifestStore
-	StateStore workerctl.WorkerStore
-	Registry   corebus.IdentityRegistry
-	Bus        corebus.Control
+	StateStore lifecycle.WorkerStore
+	Registry   eventbus.IdentityTable
+	Bus        corebus.IdentityController
 	Signer     *eventbus.TokenSigner
 	Engine     *eventbus.Engine
 	Supervisor *process.Supervisor
@@ -47,14 +47,16 @@ type Config struct {
 
 // ControlPlane owns the worker subsystem for one project.
 type ControlPlane struct {
-	backend    *workerHostBackend
-	manager    *workerctl.Manager
-	types      *builtin.Registry
-	manifests  ManifestStore
-	state      workerctl.WorkerStore
-	supervisor *process.Supervisor
-	protect    []string
-	logf       func(string, ...any)
+	backend      *workerHostBackend
+	manifestCtl  *manifestController
+	lifecycleCtl *lifecycleController
+	manager      *lifecycle.Controller
+	types        *builtin.Registry
+	manifests    ManifestStore
+	state        lifecycle.WorkerStore
+	supervisor   *process.Supervisor
+	protect      []string
+	logf         func(string, ...any)
 
 	// Direct builtins are injected by the assembly rather than declared in a
 	// manifest. The manager's builder resolves them by id before asking the
@@ -83,7 +85,7 @@ func New(cfg Config) *ControlPlane {
 		types:       types,
 		builtinByID: map[string]builtin.Direct{},
 	}
-	manager := workerctl.New(workerctl.Config{Store: cfg.StateStore, Build: cp.build})
+	manager := lifecycle.New(lifecycle.Config{Store: cfg.StateStore, Build: cp.build})
 	cp.manager = manager
 	cp.backend = newBackend(backendConfig{
 		ProjectID:  cfg.ProjectID,
@@ -98,6 +100,8 @@ func New(cfg Config) *ControlPlane {
 		Logf:       logf,
 		Secrets:    cfg.Secrets,
 	})
+	cp.manifestCtl = &manifestController{b: cp.backend}
+	cp.lifecycleCtl = &lifecycleController{b: cp.backend}
 	manager.SetSpawnHook(func(conf coreworker.WorkerConfig) error {
 		m := cp.backend.manifestFromSpec(coreworker.WorkerSpec{WorkerConfig: conf})
 		if _, ok, err := cp.manifests.Get(m.ID); err != nil || ok {
@@ -247,7 +251,7 @@ func (c *ControlPlane) RegisterBuilders(ctx builtin.BuildContext) { workers.Regi
 
 // RegisterBuilder registers a single type. It is the seam tests and
 // out-of-tree worker types use; the built-in set goes through RegisterBuilders.
-func (c *ControlPlane) RegisterBuilder(typ string, b workerctl.Builder, check func(map[string]any) error) {
+func (c *ControlPlane) RegisterBuilder(typ string, b lifecycle.Builder, check func(map[string]any) error) {
 	c.types.RegisterBuilder(typ, b, check)
 }
 
@@ -256,16 +260,17 @@ func (c *ControlPlane) Types() []string { return c.types.Types() }
 
 // Manager exposes the instance manager to the assembly: builders use it to
 // checkpoint a worker whose durable state changed at runtime.
-func (c *ControlPlane) Manager() *workerctl.Manager { return c.manager }
+func (c *ControlPlane) Manager() *lifecycle.Controller { return c.manager }
 
-// HostBackend is the exit the host worker drives: the full lifecycle plus
-// manifest surface, with no ACL editing (identity writes belong to the bus
-// control plane).
-func (c *ControlPlane) HostBackend() coreworker.Backend { return c.backend }
+// ManifestController is the declaration exit the host worker and display layer
+// consume.
+func (c *ControlPlane) ManifestController() coreworker.ManifestController { return c.manifestCtl }
 
-// Manifest is the exit a display layer consumes: Get / List / Update over the
-// unified WorkerInfo view.
-func (c *ControlPlane) Manifest() coreworker.Manifest { return c.backend }
+// Manifest is kept as the concise display-layer spelling.
+func (c *ControlPlane) Manifest() coreworker.ManifestController { return c.manifestCtl }
+
+// LifecycleController is the runtime lifecycle exit the host worker drives.
+func (c *ControlPlane) LifecycleController() coreworker.LifecycleController { return c.lifecycleCtl }
 
 // Recover restores the whole active manifest set. In-process workers are
 // recovered first (through the instance manager and their persisted snapshots),
@@ -362,11 +367,11 @@ func (c *ControlPlane) SaveState(id string, snapshot []byte) error {
 	return c.state.SaveState(id, coreworker.StateRunning, snapshot)
 }
 
-// stateLoader is the point-read extension to workerctl.WorkerStore: a store
+// stateLoader is the point-read extension to lifecycle.WorkerStore: a store
 // can serve one worker's persisted record without scanning every worker's
 // file. It is optional so any store implementing only WorkerStore still works.
 type stateLoader interface {
-	LoadState(id string) (workerctl.StateRecord, bool, error)
+	LoadState(id string) (lifecycle.StateRecord, bool, error)
 }
 
 // State returns the persisted snapshot for an app-hosted worker. A store that

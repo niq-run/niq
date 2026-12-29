@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/niq-run/niq/app/standalone/busidentity"
 	"github.com/niq-run/niq/app/standalone/store"
 	"github.com/niq-run/niq/app/standalone/store/identity"
 	projworker "github.com/niq-run/niq/app/standalone/worker"
@@ -12,7 +13,6 @@ import (
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/worker"
 	"github.com/niq-run/niq/core/kit/baseworker"
-	"github.com/niq-run/niq/core/runtime/busctl"
 	"github.com/niq-run/niq/core/runtime/eventbus"
 	"github.com/niq-run/niq/core/runtime/transport/inprocess"
 )
@@ -29,7 +29,7 @@ func (w *idWorker) Restore([]byte) error      { return nil }
 // fakeType builds a trivial in-process worker: enough to exercise the state
 // store through the real control plane.
 type fakeType struct {
-	registry corebus.IdentityRegistry
+	registry eventbus.IdentityTable
 	listener *inprocess.InProcListener
 }
 
@@ -92,7 +92,7 @@ func TestStateStorePersistsAndRecovers(t *testing.T) {
 			Manifests:  store.NewManifest(store.ProjectDir("p")),
 			StateStore: stateStore,
 			Registry:   registry,
-			Bus:        busctl.New(ids, registry),
+			Bus:        busidentity.New(ids, registry, eventbus.NewTokenSigner([]byte("test-secret"))),
 		})
 		ft := fakeType{registry: registry, listener: listener}
 		cp.RegisterBuilder("probe", ft.build, nil)
@@ -133,7 +133,7 @@ func TestStateStorePersistsAndRecovers(t *testing.T) {
 	}
 
 	// Destroying through the control plane removes the state directory.
-	if err := cp2.HostBackend().Destroy(ctx, "w1"); err != nil {
+	if err := cp2.LifecycleController().Destroy(ctx, "w1"); err != nil {
 		t.Fatalf("Destroy: %v", err)
 	}
 	if recs, _ := stateStore.LoadAll(); len(recs) != 0 {

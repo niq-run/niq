@@ -1,7 +1,7 @@
 // Package identity is the standalone form's durable bus identity file:
-// identities.json, one per project. It implements corebus.Store for the bus
-// control plane (core/runtime/busctl) and is the one place that knows the file
-// format — the runtime store and the one-time migration share it.
+// identities.json, one per project. It owns the file format and keeps each
+// identity's public view and its private credential together in one durable
+// record; the local IdentityController uses it as its durable side.
 package identity
 
 import (
@@ -15,18 +15,32 @@ import (
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 )
 
-// Store is a JSON-file corebus.Store: read once on construction,
+// Record is one durable identity: the public identity view plus the
+// controller-private credential. Credentials are never returned as part of the
+// public Identity view; they live here only so the local controller can persist
+// and revoke them.
+type Record struct {
+	corebus.Identity
+	Credential string `json:"credential,omitempty"`
+}
+
+// Store is a JSON-file durable identity store: read once on construction,
 // rewritten atomically on every mutation, reads served from memory. The file is
 // the durable source; there is no second copy.
 type Store struct {
-	mu   sync.RWMutex
-	path string
-	ids  map[string]corebus.Identity
+	mu    sync.RWMutex
+	path  string
+	ids   map[string]corebus.Identity
+	creds map[string]string
 }
 
 // New opens (or creates) the identity file at path.
 func New(path string) (*Store, error) {
-	s := &Store{path: path, ids: map[string]corebus.Identity{}}
+	s := &Store{
+		path:  path,
+		ids:   map[string]corebus.Identity{},
+		creds: map[string]string{},
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return nil, fmt.Errorf("identity store: create dir: %w", err)
 	}
@@ -41,15 +55,16 @@ func New(path string) (*Store, error) {
 	if err := json.Unmarshal(raw, &file); err != nil {
 		return nil, fmt.Errorf("identity store: parse %s: %w", path, err)
 	}
-	for _, id := range file.Identities {
-		s.ids[id.WorkerID] = id
+	for _, rec := range file.Identities {
+		s.ids[rec.WorkerID] = rec.Identity
+		if rec.Credential != "" {
+			s.creds[rec.WorkerID] = rec.Credential
+		}
 	}
 	return s, nil
 }
 
-var _ corebus.Store = (*Store)(nil)
-
-// Load implements corebus.Store.
+// Load returns the public identity view.
 func (s *Store) Load(id string) (corebus.Identity, bool, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -57,7 +72,18 @@ func (s *Store) Load(id string) (corebus.Identity, bool, error) {
 	return idt, ok, nil
 }
 
-// Save implements corebus.Store.
+// LoadRecord returns the identity and its private credential.
+func (s *Store) LoadRecord(id string) (Record, bool, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	idt, ok := s.ids[id]
+	if !ok {
+		return Record{}, false, nil
+	}
+	return Record{Identity: idt, Credential: s.creds[id]}, true, nil
+}
+
+// Save records the public identity view, preserving any existing credential.
 func (s *Store) Save(id string, idt corebus.Identity) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -65,15 +91,54 @@ func (s *Store) Save(id string, idt corebus.Identity) error {
 	return s.persistLocked()
 }
 
-// Delete implements corebus.Store.
+// SaveRecord records both the public identity and its private credential.
+// An empty Credential clears any stored credential.
+func (s *Store) SaveRecord(rec Record) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ids[rec.WorkerID] = rec.Identity
+	if rec.Credential == "" {
+		delete(s.creds, rec.WorkerID)
+	} else {
+		s.creds[rec.WorkerID] = rec.Credential
+	}
+	return s.persistLocked()
+}
+
+// SetCredential stores the controller-private credential for an existing
+// identity.
+func (s *Store) SetCredential(id, credential string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.ids[id]; !ok {
+		return fmt.Errorf("identity store: identity %s not found", id)
+	}
+	if credential == "" {
+		delete(s.creds, id)
+	} else {
+		s.creds[id] = credential
+	}
+	return s.persistLocked()
+}
+
+// Credential returns the controller-private credential for id.
+func (s *Store) Credential(id string) (string, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	cred, ok := s.creds[id]
+	return cred, ok && cred != ""
+}
+
+// Delete removes an identity and its credential.
 func (s *Store) Delete(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.ids, id)
+	delete(s.creds, id)
 	return s.persistLocked()
 }
 
-// All implements corebus.Store.
+// All returns the public identity views, sorted by worker id.
 func (s *Store) All() ([]corebus.Identity, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -85,10 +150,22 @@ func (s *Store) All() ([]corebus.Identity, error) {
 	return out, nil
 }
 
-// Merge merges ids into the identity file at path and writes it even
-// when the merge is empty. It exists for the one-time migration of legacy
-// inline ACLs (and to mark that migration done), so the file format stays owned
-// by this package.
+// AllRecords returns every identity with its private credential, sorted by
+// worker id.
+func (s *Store) AllRecords() ([]Record, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]Record, 0, len(s.ids))
+	for key, id := range s.ids {
+		out = append(out, Record{Identity: id, Credential: s.creds[key]})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].WorkerID < out[j].WorkerID })
+	return out, nil
+}
+
+// Merge merges public identities into the identity file at path, preserving
+// existing credentials for those ids where present. It writes the file even
+// when the merge is empty (its presence marks the migration done).
 func Merge(path string, ids []corebus.Identity) error {
 	store, err := New(path)
 	if err != nil {
@@ -102,20 +179,40 @@ func Merge(path string, ids []corebus.Identity) error {
 	return store.persistLocked()
 }
 
+// MergeRecords merges records (identity + explicit credential) into the file at
+// path. Used by migrations that carry a legacy credential.
+func MergeRecords(path string, recs []Record) error {
+	store, err := New(path)
+	if err != nil {
+		return err
+	}
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	for _, rec := range recs {
+		store.ids[rec.WorkerID] = rec.Identity
+		if rec.Credential == "" {
+			delete(store.creds, rec.WorkerID)
+		} else {
+			store.creds[rec.WorkerID] = rec.Credential
+		}
+	}
+	return store.persistLocked()
+}
+
 type identityFile struct {
-	SchemaVersion int                `json:"schema_version"`
-	Identities    []corebus.Identity `json:"identities"`
+	SchemaVersion int      `json:"schema_version"`
+	Identities    []Record `json:"identities"`
 }
 
 // persistLocked writes the file through a temp file + rename, so a crash never
 // leaves half an identity file. The caller holds s.mu.
 func (s *Store) persistLocked() error {
-	ids := make([]corebus.Identity, 0, len(s.ids))
-	for _, id := range s.ids {
-		ids = append(ids, id)
+	recs := make([]Record, 0, len(s.ids))
+	for key, id := range s.ids {
+		recs = append(recs, Record{Identity: id, Credential: s.creds[key]})
 	}
-	sort.Slice(ids, func(i, j int) bool { return ids[i].WorkerID < ids[j].WorkerID })
-	raw, err := json.MarshalIndent(identityFile{SchemaVersion: 1, Identities: ids}, "", "  ")
+	sort.Slice(recs, func(i, j int) bool { return recs[i].WorkerID < recs[j].WorkerID })
+	raw, err := json.MarshalIndent(identityFile{SchemaVersion: 1, Identities: recs}, "", "  ")
 	if err != nil {
 		return fmt.Errorf("identity store: marshal: %w", err)
 	}

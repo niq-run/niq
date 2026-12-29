@@ -38,7 +38,7 @@ func (d Direct) Identity() corebus.Identity {
 // grants. It is for assembly-owned builtins whose ACL is declared in code;
 // declarative workers keep using EnsureIdentity so an operator-edited grant is
 // authoritative. Changing identity-defining fields replaces the record.
-func RefreshIdentity(control corebus.Control, id corebus.Identity) error {
+func RefreshIdentity(control corebus.IdentityController, id corebus.Identity) error {
 	if control == nil {
 		return fmt.Errorf("worker %s: no bus control plane", id.WorkerID)
 	}
@@ -46,8 +46,8 @@ func RefreshIdentity(control corebus.Control, id corebus.Identity) error {
 	if !ok {
 		return control.Register(id)
 	}
-	if cur.Type != id.Type || cur.Credential != id.Credential || cur.Remote != id.Remote {
-		if err := control.Revoke(id.WorkerID); err != nil {
+	if cur.Type != id.Type || cur.Remote != id.Remote {
+		if err := control.Unregister(id.WorkerID); err != nil {
 			return err
 		}
 		return control.Register(id)
