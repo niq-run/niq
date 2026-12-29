@@ -79,89 +79,114 @@ export default function WorkspaceDirectories({
             key={mount}
             data-workspace-mount={mount}
             style={{
-              display: 'flex', alignItems: 'flex-start', gap: 12, padding: '9px 14px',
+              padding: '9px 14px',
               borderTop: i > 0 ? '1px solid ' + colors.borderLight : undefined, minWidth: 0,
             }}
           >
-            <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 5 }}>
-              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8, minWidth: 0 }}>
-                <span style={{
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+              <span
+                title={mount}
+                style={{
                   flex: 1, minWidth: 0, fontFamily: MONO, fontSize: fontSizes.sm, lineHeight: 1.5,
-                  color: colors.text, overflowWrap: 'anywhere', wordBreak: 'break-word',
-                }}>
-                  {mount}
-                </span>
+                  color: colors.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                }}
+              >
+                {mount}
+              </span>
+              <span style={{ flexShrink: 0, display: 'inline-flex', alignItems: 'center', gap: 8 }}>
                 {mount === primary && (
                   <span style={{
-                    flexShrink: 0, padding: '1px 6px', borderRadius: 4,
+                    padding: '1px 6px', borderRadius: 4,
                     border: '1px solid ' + colors.accentBorder, background: colors.accentBg,
                     color: colors.accent, fontSize: fontSizes.xs, lineHeight: '16px', whiteSpace: 'nowrap',
                   }}>
                     {t('workspaceView.mounts.primary')}
                   </span>
                 )}
-              </div>
-              {mountRepos.length === 0 ? (
-                <div style={{ fontSize: fontSizes.xs, color: colors.textDimmed }}>
+                <span
+                  role="button"
+                  aria-label={t('workspaceView.mounts.remove')}
+                  data-workspace-remove={mount}
+                  className={(busy === '' ? 'btn-hover' : '')}
+                  onClick={() => { if (busy === '') void removeMount(mount) }}
+                  title={t('workspaceView.mounts.remove')}
+                  style={{
+                    padding: '1px 6px', borderRadius: 4, fontSize: fontSizes.xs,
+                    lineHeight: '18px', whiteSpace: 'nowrap',
+                    color: removing ? colors.toolFailed : colors.textDimmed,
+                    cursor: busy === '' ? 'pointer' : 'default',
+                    opacity: busy !== '' && !removing ? 0.5 : 1,
+                  }}
+                >
+                  {removing ? t('workspaceView.mounts.removing') : t('workspaceView.mounts.remove')}
+                </span>
+              </span>
+            </div>
+
+            {mountRepos.length === 0 ? (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 5, minWidth: 0 }}>
+                <span
+                  title={t('workspaceView.mounts.nonGit')}
+                  style={{
+                    flex: 1, minWidth: 0, fontSize: fontSizes.xs, color: colors.textDimmed,
+                    overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                  }}
+                >
                   {t('workspaceView.mounts.nonGit')}
-                </div>
-              ) : mountRepos.map((repo) => (
+                </span>
+              </div>
+            ) : mountRepos.map((repo) => {
+              const showPath = repo.path !== mount
+              return (
                 <div
                   key={repo.path}
                   data-workspace-repo={repo.path}
                   data-workspace-branch={repo.branch}
                   style={{
-                    display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap',
+                    display: 'flex', alignItems: 'center', gap: 10, marginTop: 5,
                     minWidth: 0, fontSize: fontSizes.xs,
                   }}
                 >
-                  {repo.path !== mount && (
-                    <span title={repo.path} style={{
-                      fontFamily: MONO, fontSize: fontSizes.xs, lineHeight: 1.6,
-                      color: colors.textDimmed, minWidth: 0, overflowWrap: 'anywhere',
-                    }}>
-                      {repo.path}
-                    </span>
-                  )}
-                  <span style={{
-                    flexShrink: 0, padding: '1px 7px', borderRadius: 4,
-                    border: '1px solid ' + colors.accentBorder, background: colors.accentBg,
-                    color: colors.accent, fontFamily: MONO, fontSize: fontSizes.xs,
-                    lineHeight: '16px', whiteSpace: 'nowrap',
-                  }}>
-                    {repo.branch || '—'}
+                  <span
+                    title={showPath ? repo.path : undefined}
+                    style={{
+                      flex: 1, minWidth: 0, fontFamily: MONO, fontSize: fontSizes.xs, lineHeight: 1.65,
+                      color: colors.textDimmed,
+                      overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {showPath ? repo.path : ''}
                   </span>
                   <span style={{
-                    flexShrink: 0, display: 'inline-flex', alignItems: 'center', gap: 6,
-                    fontFamily: MONO, fontSize: fontSizes.xs, lineHeight: '16px',
+                    flexShrink: 0, display: 'inline-flex', alignItems: 'center', gap: 8,
+                    justifyContent: 'flex-end', minWidth: 0, maxWidth: '60%',
                   }}>
-                    <span style={{ color: repo.additions > 0 ? colors.toolCompleted : colors.textDimmed }}>
-                      +{repo.additions}
+                    <span
+                      title={repo.branch}
+                      style={{
+                        minWidth: 0, maxWidth: 130, padding: '1px 7px', borderRadius: 4,
+                        border: '1px solid ' + colors.accentBorder, background: colors.accentBg,
+                        color: colors.accent, fontFamily: MONO, fontSize: fontSizes.xs,
+                        lineHeight: '16px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
+                      }}
+                    >
+                      {repo.branch || '—'}
                     </span>
-                    <span style={{ color: repo.deletions > 0 ? colors.toolFailed : colors.textDimmed }}>
-                      -{repo.deletions}
+                    <span style={{
+                      flexShrink: 0, display: 'inline-flex', alignItems: 'center', gap: 6,
+                      fontFamily: MONO, fontSize: fontSizes.xs, lineHeight: '16px',
+                    }}>
+                      <span style={{ color: repo.additions > 0 ? colors.toolCompleted : colors.textDimmed }}>
+                        +{repo.additions}
+                      </span>
+                      <span style={{ color: repo.deletions > 0 ? colors.toolFailed : colors.textDimmed }}>
+                        -{repo.deletions}
+                      </span>
                     </span>
                   </span>
                 </div>
-              ))}
-            </div>
-            <span
-              role="button"
-              aria-label={t('workspaceView.mounts.remove')}
-              data-workspace-remove={mount}
-              className={(busy === '' ? 'btn-hover' : '')}
-              onClick={() => { if (busy === '') void removeMount(mount) }}
-              title={t('workspaceView.mounts.remove')}
-              style={{
-                flexShrink: 0, padding: '1px 6px', borderRadius: 4, fontSize: fontSizes.xs,
-                lineHeight: '18px', whiteSpace: 'nowrap',
-                color: removing ? colors.toolFailed : colors.textDimmed,
-                cursor: busy === '' ? 'pointer' : 'default',
-                opacity: busy !== '' && !removing ? 0.5 : 1,
-              }}
-            >
-              {removing ? t('workspaceView.mounts.removing') : t('workspaceView.mounts.remove')}
-            </span>
+              )
+            })}
           </div>
         )
       })}
