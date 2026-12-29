@@ -1,9 +1,13 @@
 import { Children, isValidElement, useMemo } from 'react'
+import { defaultUrlTransform } from 'react-markdown'
 import SyntaxHighlighter from '../ui/LazySyntaxHighlighter'
 import MermaidBlock from './MermaidBlock'
 import MarkdownTable from './MarkdownTable'
 import { syntaxTheme } from '../theme/syntaxTheme'
 import { useTheme } from '../../theme'
+import { filePreviewUrlFromText } from '../../services/filePreview'
+import { useOpenFilePreview } from './filePreviewContext'
+import { usePaneIndex } from './fullscreen'
 
 // The markdown component overrides are module-level constants that read the
 // active palette from Theme context. Their identities therefore never change
@@ -14,12 +18,37 @@ import { useTheme } from '../../theme'
 // made theme previewing on a page with diagrams extremely sluggish.
 function MdCode({ className, children, ...props }: any) {
   const { dark, colors } = useTheme()
+  const openFilePreview = useOpenFilePreview()
+  const pane = usePaneIndex()
   const hlStyle = useMemo(() => syntaxTheme(colors), [colors])
   const match = /language-(\w+)/.exec(className || '')
   if (match && match[1] === 'mermaid') {
     return <MermaidBlock code={String(children).replace(/\n$/, '')} dark={dark} colors={colors} />
   }
   if (!match) {
+    const text = String(children)
+    const previewUrl = text.includes('\n') ? null : filePreviewUrlFromText(text)
+    if (previewUrl && openFilePreview) {
+      const sourcePane = pane === 0 || pane === 1 ? pane : undefined
+      return (
+        <code
+          className={className}
+          {...props}
+          role="button"
+          title={previewUrl}
+          onClick={(e: any) => {
+            e.stopPropagation()
+            openFilePreview(previewUrl, { sourcePane })
+          }}
+          style={{
+            cursor: 'pointer', color: colors.accent,
+            textDecoration: 'underline', textDecorationStyle: 'dotted', textUnderlineOffset: 3,
+          }}
+        >
+          {children}
+        </code>
+      )
+    }
     return <code className={className} {...props}>{children}</code>
   }
   return (
@@ -58,17 +87,31 @@ function MdHr() {
 
 // Links use the theme accent instead of the browser-default blue, which is
 // hard to read on the dark theme.
-function MdA({ href, children, ...props }: any) {
+function MdA({ href, children, onClick, ...props }: any) {
   const { colors } = useTheme()
+  const openFilePreview = useOpenFilePreview()
+  const pane = usePaneIndex()
+  const previewUrl = typeof href === 'string' ? filePreviewUrlFromText(href) : null
+  const sourcePane = pane === 0 || pane === 1 ? pane : undefined
   return (
     <a
       href={href}
       {...props}
+      onClick={(e: any) => {
+        if (previewUrl && openFilePreview) {
+          e.preventDefault()
+          e.stopPropagation()
+          openFilePreview(previewUrl, { sourcePane })
+          return
+        }
+        onClick?.(e)
+      }}
       style={{
         color: colors.accent,
         textDecoration: 'underline',
         textDecorationStyle: 'dotted',
         textUnderlineOffset: 3,
+        ...(previewUrl && openFilePreview ? { cursor: 'pointer' } : null),
       }}
     >
       {children}
@@ -85,6 +128,14 @@ const MD_COMPONENTS = {
 }
 
 type MdComponents = typeof MD_COMPONENTS
+
+// ReactMarkdown strips unknown URL schemes (including file:// and
+// workspace://) before rendering; keep those previewable targets intact so
+// MdA/MdCode can intercept them, while every other link still goes through the
+// default sanitizer.
+export function filePreviewUrlTransform(url: string): string | null | undefined {
+  return filePreviewUrlFromText(url) ? url : defaultUrlTransform(url)
+}
 
 // Kept as a function for the existing call sites; the returned object is a
 // stable singleton, so theme changes never remount markdown children.

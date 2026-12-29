@@ -5,6 +5,8 @@ import EventDetail from './views/EventDetail'
 import TalkView from './views/TalkView'
 import WorkersView from './views/WorkersView'
 import WorkerDetail from './views/WorkerDetail'
+import FilePreviewView from './views/FilePreviewView'
+import EmptyPaneView from './views/EmptyPaneView'
 import Modal from './components/ui/Modal'
 import ProjectsView from './views/ProjectsView'
 import TemplatesView from './views/TemplatesView'
@@ -27,6 +29,7 @@ import { mentionsIn, mentionPlaceholders, mergeTargets, latestRoundUsages, TURN_
 import ApprovalsView from './views/ApprovalsView'
 import TalkInput from './components/talk/TalkInput'
 import { PaneIndexContext } from './components/talk/fullscreen'
+import { FilePreviewOpenContext, type OpenFilePreviewOptions } from './components/talk/filePreviewContext'
 import { QuickSendDraftContext } from './components/talk/QuickSend'
 import ResizablePanel from './components/ui/ResizablePanel'
 import { useTheme, fontSizes, viewHeaderHeight, withAlphaColor, POPUP_RADIUS, SIDEBAR_SLIDE_MS, SIDEBAR_SLIDE_EASE } from './theme'
@@ -47,6 +50,7 @@ import { nearTopPx } from './views/talk/useChatScroll'
 import { talkColumnMax, normalizeTalkWidth, TALK_WIDTH_FULL, TALK_WIDTH_STANDARD } from './views/talk/column'
 import { loadWorkerSelectMode, saveWorkerSelectMode, type WorkerSelectMode } from './workerSelectorPrefs'
 import { isDesktopShell, isMacDesktopApp, readDesktopClipboardText } from './services/desktop'
+import { openFilePreviewTab } from './filePreviewStore'
 import { useTimelineStream } from './views/talk/useTimelineStream'
 import { getProjectStorage, notifyProjectScopeChanged, setProjectStorage } from './services/projectStorage'
 import { sendInput, abortWorker, loadEventsBefore, fetchEventsByRequest, fetchContext, getApiBase, fetchArchived, setArchived as apiSetArchived, fetchElicitations, respondElicitation, submitCredentialPrompt, cancelCredentialPrompt, putVault, startProject, sendWorkerEvent, fetchProviders, fetchOnboarding, updateOnboarding, providersUsable, projectPath } from './services/api'
@@ -282,18 +286,22 @@ function loadUnreadWorkers(): Set<string> {
 const SPLIT_KEY = 'niq-talk-split'
 // The width the single talk view had before the split took the full row.
 const SINGLE_WIDTH_KEY = 'niq-talk-single-width'
-// A pane is one of two peer views: a talk conversation or a worker detail.
-// Opening a detail in a pane replaces whatever talk view was there; talk state
-// (selected workers, composer, view settings) lives in the existing per-pane
-// slices and is dropped when the pane switches to detail.
+// A pane is one of peer views: a talk conversation, a worker detail, the file
+// preview view, or an empty placeholder that lets the reader choose one of the
+// others. Switching a pane replaces its view; talk selection/composer/draft
+// live in per-pane slices and are dropped when the pane leaves talk.
 interface PaneDetail { workerId: string; tab?: WorkerDetailTab }
 type PaneContent =
   | { kind: 'talk' }
+  | { kind: 'files' }
+  | { kind: 'empty' }
   | ({ kind: 'detail' } & PaneDetail)
 // Persisted per-pane content is the same union, with the talk selection carried
 // inside the talk branch. Older payloads stored bare worker id arrays.
 type SavedPane =
   | { kind: 'talk'; workers: string[] }
+  | { kind: 'files' }
+  | { kind: 'empty' }
   | ({ kind: 'detail' } & PaneDetail)
 interface SavedSplit {
   split: boolean
@@ -317,6 +325,8 @@ function normalizeSavedPane(v: unknown): SavedPane {
   }
   if (v && typeof v === 'object') {
     const raw = v as { kind?: unknown; workers?: unknown }
+    if (raw.kind === 'files') return { kind: 'files' }
+    if (raw.kind === 'empty') return { kind: 'empty' }
     if (raw.kind === 'detail') {
       const detail = normalizePaneDetail(raw)
       if (detail) return { kind: 'detail', ...detail }
@@ -328,17 +338,17 @@ function normalizeSavedPane(v: unknown): SavedPane {
   return { kind: 'talk', workers: [] }
 }
 function paneContentFromSaved(p: SavedPane): PaneContent {
-  return p.kind === 'detail'
-    ? { kind: 'detail', workerId: p.workerId, ...(p.tab ? { tab: p.tab } : {}) }
-    : { kind: 'talk' }
+  if (p.kind === 'detail') return { kind: 'detail', workerId: p.workerId, ...(p.tab ? { tab: p.tab } : {}) }
+  if (p.kind === 'files' || p.kind === 'empty') return { kind: p.kind }
+  return { kind: 'talk' }
 }
 function talkWorkersFromSaved(p: SavedPane): string[] {
   return p.kind === 'talk' ? p.workers : []
 }
 function savedPaneFor(content: PaneContent, workers: Set<string>): SavedPane {
-  return content.kind === 'detail'
-    ? { kind: 'detail', workerId: content.workerId, ...(content.tab ? { tab: content.tab } : {}) }
-    : { kind: 'talk', workers: [...workers] }
+  if (content.kind === 'detail') return { kind: 'detail', workerId: content.workerId, ...(content.tab ? { tab: content.tab } : {}) }
+  if (content.kind === 'files' || content.kind === 'empty') return { kind: content.kind }
+  return { kind: 'talk', workers: [...workers] }
 }
 // The share of the row the left pane takes. Clamped the same way the divider
 // drag clamps it, so a stored or picked ratio can never starve a pane.
@@ -749,7 +759,7 @@ export default function App() {
     // A remembered split restores both panes exactly. The URL only mirrors the
     // ACTIVE pane (?talk=), so using it here would overwrite the left pane with
     // the right pane's filter after a reload. A detail pane has no talk scope.
-    if (saved.left.kind === 'detail') return new Set()
+    if (saved.left.kind !== 'talk') return new Set()
     if (saved.split) return new Set(talkWorkersFromSaved(saved.left))
     const fromUrl = readTalkWorkersFromUrl()
     return fromUrl.size > 0 ? fromUrl : new Set(talkWorkersFromSaved(saved.left))
@@ -919,8 +929,17 @@ export default function App() {
   // Stable on purpose: callbacks capture it once (useCallback deps hold their
   // own lists) and it still writes to whichever pane is active when called.
   const setTalkWorkers = useCallback((next: Set<string>) => {
-    if (paneRef.current.split && paneRef.current.activePane === 1) setRightWorkers(next)
+    const pi: 0 | 1 = paneRef.current.split && paneRef.current.activePane === 1 ? 1 : 0
+    if (pi === 1) setRightWorkers(next)
     else setLeftWorkers(next)
+    // Selecting a talk worker while the active pane is the empty placeholder
+    // (or file preview) turns that pane into the conversation view, so the
+    // sidebar selector keeps working the same way it did before empty panes.
+    setPaneContents(prev => {
+      const cur = prev[pi]
+      if (cur.kind === 'talk' || cur.kind === 'detail') return prev
+      return pi === 0 ? [{ kind: 'talk' }, prev[1]] : [prev[0], { kind: 'talk' }]
+    })
   }, [])
   const setPaneContent = useCallback((pi: 0 | 1, next: PaneContent) => {
     setPaneContents(prev => {
@@ -929,12 +948,14 @@ export default function App() {
         if (cur.kind === 'talk') return prev
         return pi === 0 ? [{ kind: 'talk' }, prev[1]] : [prev[0], { kind: 'talk' }]
       }
-      if (cur.kind === 'detail' && cur.workerId === next.workerId && cur.tab === next.tab) return prev
+      if (next.kind === 'detail' && cur.kind === 'detail' && cur.workerId === next.workerId && cur.tab === next.tab) return prev
+      if (next.kind === 'files' && cur.kind === 'files') return prev
+      if (next.kind === 'empty' && cur.kind === 'empty') return prev
       return pi === 0 ? [next, prev[1]] : [prev[0], next]
     })
-    if (next.kind === 'detail') {
-      // A detail replaces the pane's talk view: drop its selection and draft
-      // instead of keeping them hidden underneath.
+    if (next.kind !== 'talk') {
+      // A non-talk view replaces the pane's conversation: drop its selection
+      // and draft instead of keeping them hidden underneath.
       if (pi === 0) setLeftWorkers(new Set())
       else setRightWorkers(new Set())
       setComposers(prev => {
@@ -2102,14 +2123,14 @@ export default function App() {
     // opening the modal overlay. Reason workers stay on the modal: the pane
     // detail surface is for the worker-specific UIs that follow (e.g. a
     // workspace file viewer / diff).
-    if (view === 'talk' && worker && !isReasonFamilyType(worker.type) && (splitShown || activeDetail)) {
+    if (view === 'talk' && worker && !isReasonFamilyType(worker.type) && (splitShown || activeContent.kind !== 'talk')) {
       setDetailOverlayId(null)
       setPaneDetail(activePaneIndex, { workerId: id, tab })
       return
     }
     setDetailOverlayTab(tab ?? null)
     setDetailOverlayId(id)
-  }, [clearWorkerUnread, workers, view, splitShown, activeDetail, activePaneIndex, setPaneDetail])
+  }, [clearWorkerUnread, workers, view, splitShown, activeContent, activePaneIndex, setPaneDetail])
 
   // Watch the clipboard when the window regains focus: a copied worker
   // declaration (workers.json or a third-party README JSON) is offered as a
@@ -2618,7 +2639,11 @@ export default function App() {
     setProjectStorage(SINGLE_WIDTH_KEY, String(single))
     setTalkWidthFor(0, TALK_WIDTH_FULL)
     setSplit(true)
-  }, [paneViewSettings])
+    // The new right pane starts as the empty chooser; callers that open a
+    // specific view (a worker, a file preview, the other conversation) replace
+    // it in the same batch after this call.
+    setPaneContent(1, { kind: 'empty' })
+  }, [paneViewSettings, setPaneContent])
   const leaveSplit = useCallback(() => {
     let single: number | null = null
     const raw = getProjectStorage(SINGLE_WIDTH_KEY)
@@ -2714,6 +2739,63 @@ export default function App() {
     focusPane(pi)
     selectView('talk')
   }, [split, openWorkerDetailInSplit, clearWorkerUnread, focusPane, selectView, setPaneDetail])
+  // Open a file in the global preview tab set and show the file preview view in
+  // a split pane. Clicking a path in a talk pane opens the opposite pane (so
+  // the conversation stays visible), replacing it if it was a talk/detail view
+  // or reusing the preview pane when it already exists.
+  const openFilePreview = useCallback((rawUrl: string, opts?: OpenFilePreviewOptions) => {
+    const tab = openFilePreviewTab(rawUrl, opts?.renderType)
+    if (!tab) return
+    if (viewRef.current !== 'talk') selectView('talk')
+    if (isMobile) { setPaneContent(0, { kind: 'files' }); return }
+    if (!split) {
+      enterSplit()
+      setPaneContent(1, { kind: 'files' })
+      return
+    }
+    const source = opts?.sourcePane ?? activePaneIndex
+    let target = opts?.targetPane
+    if (target == null) {
+      // A click in the preview pane itself just adds/focuses a tab there.
+      target = paneContents[source]?.kind === 'files' ? source : (source === 0 ? 1 : 0)
+    }
+    if (paneContents[target]?.kind !== 'files') setPaneContent(target, { kind: 'files' })
+  }, [isMobile, split, activePaneIndex, enterSplit, selectView, setPaneContent, paneContents])
+  // Open the file preview view with no address (from a menu); the preview's
+  // own add bar takes the file address.
+  const showFilePreviewInSplit = useCallback(() => {
+    if (viewRef.current !== 'talk') selectView('talk')
+    if (isMobile) { setPaneContent(0, { kind: 'files' }); return }
+    if (!split) {
+      enterSplit()
+      setPaneContent(1, { kind: 'files' })
+      focusPane(1)
+      return
+    }
+    const target = paneContents[activePaneIndex]?.kind === 'files'
+      ? activePaneIndex
+      : (activePaneIndex === 0 ? 1 : 0)
+    if (paneContents[target]?.kind !== 'files') setPaneContent(target, { kind: 'files' })
+    focusPane(target)
+  }, [isMobile, split, activePaneIndex, paneContents, enterSplit, focusPane, selectView, setPaneContent])
+  const chooseEmptyTalk = useCallback((pi: 0 | 1) => {
+    // Choosing talk in the placeholder carries the other pane's conversation
+    // when it is a talk view (the old split-button result); otherwise it opens
+    // the all-conversations talk view.
+    const other: 0 | 1 = pi === 0 ? 1 : 0
+    if (paneContents[other]?.kind === 'talk') {
+      if (pi === 0) setLeftWorkers(new Set(rightWorkers))
+      else setRightWorkers(new Set(leftWorkers))
+    }
+    setPaneContent(pi, { kind: 'talk' })
+  }, [paneContents, leftWorkers, rightWorkers, setPaneContent])
+  const chooseEmptyFiles = useCallback((pi: 0 | 1) => {
+    setPaneContent(pi, { kind: 'files' })
+  }, [setPaneContent])
+  const chooseEmptyDetail = useCallback((pi: 0 | 1, id: string) => {
+    clearWorkerUnread(id)
+    setPaneDetail(pi, { workerId: id })
+  }, [clearWorkerUnread, setPaneDetail])
   // While the active pane shows a detail, clicking a sidebar worker swaps that
   // detail to the clicked worker instead of mutating a hidden talk selection.
   const selectActiveDetailWorker = useCallback((id: string) => {
@@ -3122,33 +3204,65 @@ export default function App() {
   const detailPane = (pi: 0 | 1, detail: PaneDetail) => {
     const worker = workers.find((w) => w.id === detail.workerId)
     return (
-      <div
-        data-pane={pi}
-        style={{
-          position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column',
-          overflow: 'hidden', background: colors.panelBg,
-        }}
-      >
-        {worker && (
-          <WorkerDetail
-            key={worker.id + ':' + (detail.tab ?? 'info')}
-            initialTab={detail.tab}
-            worker={worker}
-            allWorkers={workers}
-            watch={workerWatch[worker.id]?.entries ?? []}
-            watchResolved={!!workerWatch[worker.id]}
-            onClose={() => closePaneDetail(pi)}
-            archived={archived}
-            onToggleArchived={toggleArchived}
-            onDeleted={() => { closePaneDetail(pi); refreshWorkers() }}
-            onRefresh={refreshWorkers}
-            onOpenEvents={openWorkerEvents}
-            busPort={context.bus_port}
-            fillHeight
-          />
-        )}
-      </div>
+      <PaneIndexContext.Provider value={pi}>
+        <div
+          data-pane={pi}
+          style={{
+            position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column',
+            overflow: 'hidden', background: colors.panelBg,
+          }}
+        >
+          {worker && (
+            <WorkerDetail
+              key={worker.id + ':' + (detail.tab ?? 'info')}
+              initialTab={detail.tab}
+              worker={worker}
+              allWorkers={workers}
+              watch={workerWatch[worker.id]?.entries ?? []}
+              watchResolved={!!workerWatch[worker.id]}
+              onClose={() => closePaneDetail(pi)}
+              archived={archived}
+              onToggleArchived={toggleArchived}
+              onDeleted={() => { closePaneDetail(pi); refreshWorkers() }}
+              onRefresh={refreshWorkers}
+              onOpenEvents={openWorkerEvents}
+              busPort={context.bus_port}
+              fillHeight
+            />
+          )}
+        </div>
+      </PaneIndexContext.Provider>
     )
+  }
+
+  const filePane = (pi: 0 | 1) => (
+    <PaneIndexContext.Provider value={pi}>
+      <div data-pane={pi} style={{ position: 'absolute', inset: 0 }}>
+        <FilePreviewView paneIndex={pi} onClose={() => closePaneDetail(pi)} />
+      </div>
+    </PaneIndexContext.Provider>
+  )
+
+  const emptyPane = (pi: 0 | 1) => (
+    <PaneIndexContext.Provider value={pi}>
+      <div data-pane={pi} style={{ position: 'absolute', inset: 0 }}>
+        <EmptyPaneView
+          paneIndex={pi}
+          workers={workers}
+          onChooseTalk={() => chooseEmptyTalk(pi)}
+          onChooseFiles={() => chooseEmptyFiles(pi)}
+          onChooseDetail={(id) => chooseEmptyDetail(pi, id)}
+        />
+      </div>
+    </PaneIndexContext.Provider>
+  )
+
+  const renderPane = (pi: 0 | 1) => {
+    const content = paneContents[pi]
+    if (content.kind === 'detail') return detailPane(pi, content)
+    if (content.kind === 'files') return filePane(pi)
+    if (content.kind === 'empty') return emptyPane(pi)
+    return talkPane('pane-' + pi, pi === 0 ? leftWorkers : rightWorkers, true, activePane === pi, pi)
   }
 
   // ── Render ──
@@ -3177,6 +3291,7 @@ export default function App() {
     show: () => setSidebarHidden(false),
   }), [isMobile, sidebarHidden, sidebarClosing, sidebarEntering])
   return (
+    <FilePreviewOpenContext.Provider value={openFilePreview}>
     <ViewBackContext.Provider value={viewBack}>
     <FocusProvider value={focusContext}>
     <SidebarRevealContext.Provider value={sidebarReveal}>
@@ -3247,6 +3362,7 @@ export default function App() {
         onOpenDetailInPane={isMobile ? undefined : openWorkerDetailInPane}
         activeDetailId={activeDetail?.workerId}
         onSelectDetailWorker={selectActiveDetailWorker}
+        onOpenFilePreview={showFilePreviewInSplit}
         splitShown={splitShown}
         onRefreshWorkers={refreshWorkers}
         onNavigate={closeSidebar}
@@ -3380,16 +3496,12 @@ export default function App() {
                 panes={[
                   {
                     key: 'pane-0',
-                    content: paneContents[0].kind === 'detail'
-                      ? detailPane(0, paneContents[0]!)
-                      : talkPane('pane-0', leftWorkers, true, activePane === 0, 0),
+                    content: renderPane(0),
                     footer: paneContents[0].kind === 'talk' ? composerFor(0) : undefined,
                   },
                   {
                     key: 'pane-1',
-                    content: paneContents[1].kind === 'detail'
-                      ? detailPane(1, paneContents[1]!)
-                      : talkPane('pane-1', rightWorkers, true, activePane === 1, 1),
+                    content: renderPane(1),
                     footer: paneContents[1].kind === 'talk' ? composerFor(1) : undefined,
                   },
                 ]}
@@ -3416,9 +3528,7 @@ export default function App() {
                     switching back restores its scroll position, open runs and
                     full-screen reader instead of remounting. Multi mode keeps
                     the one combined view. */}
-                {paneContents[0].kind === 'detail' ? (
-                  detailPane(0, paneContents[0]!)
-                ) : (
+                {paneContents[0].kind === 'talk' ? (
                   <>
                     <div style={{ flex: 1, minWidth: 0, minHeight: 0, position: 'relative' }}>
                       {[...talkViewIds].sort().map((id) => {
@@ -3429,7 +3539,7 @@ export default function App() {
                     </div>
                     {composerFor(pane)}
                   </>
-                )}
+                ) : renderPane(0)}
               </>
             )}
           </div>
@@ -3709,5 +3819,6 @@ export default function App() {
     </SidebarRevealContext.Provider>
     </FocusProvider>
     </ViewBackContext.Provider>
+    </FilePreviewOpenContext.Provider>
   )
 }

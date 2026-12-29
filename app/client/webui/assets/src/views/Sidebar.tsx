@@ -177,6 +177,8 @@ interface SidebarProps {
   // Cmd/Ctrl-held group-header hint, alongside the talk split actions).
   onOpenDetailInSplit?: (id: string) => void
   onOpenDetailInPane?: (id: string, pane: 0 | 1) => void
+  // Open the file-preview view in a split pane (from the workspace header menu).
+  onOpenFilePreview?: () => void
   // Worker shown by the active split pane while that pane is in detail mode.
   // Row clicks then swap the detail target instead of the hidden talk scope.
   activeDetailId?: string
@@ -281,7 +283,7 @@ function SwapDivider({ onSwap, colors, label, x }: { onSwap: () => void; colors:
   )
 }
 
-function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, filterWorkers, onToggleFilterWorker, workers, workspaceBranches = {}, talkWorkers, onToggleWorker, onSelectOnlyWorker, onSelectOnlyFilterWorker, unreadWorkers, onClearWorkerUnread, onClearTalkWorkers, onClearFilterWorkers, mode, project, onOpenResources, fromProject, onReturnToProject, panel, onSelectPanel, archived, isMobile, open, onNavigate, onHideSidebar, onWidthChange, onResizingChange, collapsed = false, pendingApprovals = 0, notifyPermission = 'unsupported', notifyOn = false, onToggleNotify, notifySound = true, onSetNotifySound, notifyTone = 'chime', onSetNotifyTone, onMention, onOpenDetail, onOpenEvent, onOpenInSplit, onOpenInPane, onOpenDetailInSplit, onOpenDetailInPane, activeDetailId, onSelectDetailWorker, splitShown = false, onRefreshWorkers, onKeyboardFocusWorker }: SidebarProps) {
+function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, filterWorkers, onToggleFilterWorker, workers, workspaceBranches = {}, talkWorkers, onToggleWorker, onSelectOnlyWorker, onSelectOnlyFilterWorker, unreadWorkers, onClearWorkerUnread, onClearTalkWorkers, onClearFilterWorkers, mode, project, onOpenResources, fromProject, onReturnToProject, panel, onSelectPanel, archived, isMobile, open, onNavigate, onHideSidebar, onWidthChange, onResizingChange, collapsed = false, pendingApprovals = 0, notifyPermission = 'unsupported', notifyOn = false, onToggleNotify, notifySound = true, onSetNotifySound, notifyTone = 'chime', onSetNotifyTone, onMention, onOpenDetail, onOpenEvent, onOpenInSplit, onOpenInPane, onOpenDetailInSplit, onOpenDetailInPane, onOpenFilePreview, activeDetailId, onSelectDetailWorker, splitShown = false, onRefreshWorkers, onKeyboardFocusWorker }: SidebarProps) {
   const {
     dark, mode: themeMode, setMode: setThemeMode, colors,
     schemes, hiddenSchemes, selectedByGroup, activeScheme, previewScheme, setPreviewScheme, confirmScheme, background,
@@ -4001,6 +4003,9 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
                   { label: t('badge.menu.openLeft'), onSelect: () => onOpenDetailInPane(unitMenu.workspace!, 0) },
                   { label: t('badge.menu.openRight'), onSelect: () => onOpenDetailInPane(unitMenu.workspace!, 1) },
                 ]
+              : []),
+            ...(onOpenFilePreview
+              ? [{ label: t('filePreview.menu.open'), onSelect: onOpenFilePreview }]
               : []),
             {
               label: t('sidebar.createMenu.unit'),

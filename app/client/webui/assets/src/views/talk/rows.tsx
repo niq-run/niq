@@ -5,8 +5,9 @@
 import { memo, useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import remarkFilePaths from '../../components/talk/remarkFilePaths'
 import { fontSizes } from '../../theme'
-import { makeMdComponents } from '../../components/talk/MarkdownComponents'
+import { makeMdComponents, filePreviewUrlTransform } from '../../components/talk/MarkdownComponents'
 import CollapsibleCode from '../../components/ui/CollapsibleCode'
 import ThinkingBlock from '../../components/talk/ThinkingBlock'
 import ResponseBlock from '../../components/talk/ResponseBlock'
@@ -101,7 +102,7 @@ function InputMessageBody({ content, dark, colors, t, mentions, imageByNo, fileB
   const md = makeMdComponents(dark, colors)
   const parts = parsePlaceholders(content, mentions)
   if (parts.length === 1 && parts[0].type === 'text') {
-    return <Markdown remarkPlugins={[remarkGfm]} components={md}>{content}</Markdown>
+    return <Markdown remarkPlugins={[remarkGfm, remarkFilePaths]} urlTransform={filePreviewUrlTransform} components={md}>{content}</Markdown>
   }
   return (
     // A block wrapper keeps the first chip on its own line below an optional

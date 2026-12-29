@@ -267,6 +267,7 @@ fn allow_gateway_origin(app: &AppHandle, label: &str, url: &str) {
         // Custom commands granted by the app manifest (ARIA): clipboard paste
         // and native notification sound for the gateway-hosted WebUI.
         .permission("allow-read-clipboard-paste")
+        .permission("allow-read-local-file")
         .permission("allow-play-notification-sound")
         // The WebUI header is the window's drag region; in the macOS desktop
         // shell it also sits under the native traffic lights.
@@ -521,6 +522,24 @@ fn boot(app: AppHandle, label: String) {
 /// with the system audio player so the sound bypasses WKWebView's Web Audio
 /// session, which can stay wedged (context "running", nodes rendered, no
 /// audible output) after a sleep or audio-route change until the app restarts.
+/// Read a UTF-8 text file on the local machine for the WebUI's file preview
+/// (`file://` protocol). The WebUI is served from HTTP on loopback, so the
+/// webview cannot fetch file:// itself; the shell resolves the local path.
+#[tauri::command]
+fn read_local_file(path: String) -> Result<String, String> {
+    let expanded = if let Some(rest) = path.strip_prefix("~/") {
+        match std::env::var("HOME") {
+            Ok(home) => format!("{home}/{rest}"),
+            Err(_) => path.clone(),
+        }
+    } else if path == "~" {
+        std::env::var("HOME").unwrap_or(path.clone())
+    } else {
+        path.clone()
+    };
+    std::fs::read_to_string(&expanded).map_err(|error| format!("{expanded}: {error}"))
+}
+
 #[tauri::command]
 fn play_notification_sound(data: String) -> Result<(), String> {
     use base64::Engine as _;
@@ -2080,6 +2099,7 @@ fn main() {
             use_gateway,
             close_gateway_manager,
             read_clipboard_paste,
+            read_local_file,
             play_notification_sound
         ])
         .setup(|app| {

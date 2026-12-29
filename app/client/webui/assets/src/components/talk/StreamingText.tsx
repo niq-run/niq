@@ -17,7 +17,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperti
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { nextRevealHeight, notifyStreamLayout, streamNow, useStreamSweep } from '../../services/streamSweep'
-import { makeMdComponents } from './MarkdownComponents'
+import { makeMdComponents, filePreviewUrlTransform } from './MarkdownComponents'
+import remarkFilePaths from './remarkFilePaths'
 
 interface StreamMarkProps {
   text: string
@@ -70,7 +71,7 @@ function takeStreamHandoff(key: string): StreamHandoff | null {
   return streamNow() - h.at <= HANDOFF_TTL_MS ? h : null
 }
 
-const REMARK_PLUGINS = [remarkGfm]
+const REMARK_PLUGINS = [remarkGfm, remarkFilePaths]
 
 // makeMaskPlugin wraps the portions of markdown text nodes that come from an
 // active appended source range in a span carrying the sweep animation. Text
@@ -404,7 +405,7 @@ export default function StreamingText({ text, streaming = false, dark, colors, c
     >
       <div ref={wrapRef} className="stream-text-height">
         <div ref={contentRef} className="stream-text-content">
-          <Markdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={rehypePlugins} components={mdComponents}>{text}</Markdown>
+          <Markdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={rehypePlugins} urlTransform={filePreviewUrlTransform} components={mdComponents}>{text}</Markdown>
         </div>
       </div>
     </div>

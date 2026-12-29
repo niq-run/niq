@@ -14,6 +14,7 @@ fn main() {
             "use_gateway",
             "close_gateway_manager",
             "read_clipboard_paste",
+            "read_local_file",
             "play_notification_sound",
         ]),
     );

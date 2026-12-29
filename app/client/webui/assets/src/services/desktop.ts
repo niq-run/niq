@@ -93,6 +93,20 @@ export async function readDesktopClipboardText(): Promise<string | null> {
   }
 }
 
+/** Read one local UTF-8 file through the shell for the file:// preview
+ *  protocol. Returns null in a browser (no shell bridge). */
+export async function readDesktopLocalFile(path: string): Promise<{ content: string } | { error: string } | null> {
+  const bridge = tauri()
+  if (!bridge?.invoke) return null
+  try {
+    const res = await bridge.invoke('read_local_file', { path })
+    return { content: typeof res === 'string' ? res : String(res ?? '') }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error ?? '')
+    return { error: message || 'failed to read local file' }
+  }
+}
+
 /**
  * Play a notification tone rendered by the page (base64 WAV) through the
  * desktop shell's native audio player. Returns false in a browser or when the

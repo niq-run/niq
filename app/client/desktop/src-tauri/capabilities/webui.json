@@ -17,6 +17,7 @@
     "core:window:allow-start-dragging",
     "core:window:allow-internal-toggle-maximize",
     "allow-read-clipboard-paste",
+    "allow-read-local-file",
     "allow-play-notification-sound"
   ]
 }
