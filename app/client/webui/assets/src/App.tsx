@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState, useRef, useCallback, useMemo, useLayoutEffect, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
+import { useEffect, useState, useRef, useCallback, useMemo, useLayoutEffect, type ReactNode } from 'react'
 import Sidebar from './views/Sidebar'
 import EventRow from './views/EventRow'
 import EventDetail from './views/EventDetail'
@@ -17,7 +17,7 @@ import SidebarRevealButton, { SidebarRevealContext } from './components/shell/Si
 import ViewBackButton, { ViewBackContext } from './components/shell/ViewBack'
 import ViewSettingsControl from './components/theme/ViewSettingsControl'
 import { FONT_SCALE_MIN, FONT_SCALE_MAX } from './components/theme/FontSizeChoices'
-import ChevronButton, { GRIP_LENGTH, GRIP_THICKNESS } from './components/ui/ChevronButton'
+import SplitLayout from './components/ui/SplitLayout'
 import Onboarding from './components/shell/Onboarding'
 import CommandPalette from './components/shell/CommandPalette'
 import ExCommandPalette, { type ExItem } from './components/shell/ExCommandPalette'
@@ -805,11 +805,6 @@ export default function App() {
   // Share of the row the left pane takes. The divider drag and the divider's
   // context menu write it; remembered with the rest of the arrangement.
   const [splitRatio, setSplitRatio] = useState(() => initialSplit.ratio)
-  // Where the divider's context menu was opened (viewport coordinates), or null
-  // while it is closed.
-  // above: the anchor is the menu's BOTTOM edge (the dots pill opens upward);
-  // otherwise it is the top-left corner (a right click at the pointer).
-  const [ratioMenu, setRatioMenu] = useState<{ x: number; y: number; above?: boolean } | null>(null)
   // Write the arrangement back on every change (split on/off, active pane, the
   // panes' share and each pane's filter), so reopening the app restores both
   // conversations. The ref marks which project the in-memory state belongs to:
@@ -2803,7 +2798,6 @@ export default function App() {
       })
     }
     setTargetPromptPane(null)
-    setRatioMenu(null)
     // leaveSplit drops the right pane and keeps the left content, so run it
     // after moving the kept right content into slot 0.
     leaveSplit()
@@ -2840,10 +2834,7 @@ export default function App() {
     if (!splitShown) return
     const current: 0 | 1 = focusOwner === 'sidebar' ? activePane : focusOwner
     const perm = windowPermutation(2, current, move)
-    if (perm.every((to, from) => to === from)) {
-      setRatioMenu(null)
-      return
-    }
+    if (perm.every((to, from) => to === from)) return
     const nextWorkers = permutePair<Set<string>>([leftWorkers, rightWorkers], perm)
     setLeftWorkers(nextWorkers[0])
     setRightWorkers(nextWorkers[1])
@@ -2860,7 +2851,6 @@ export default function App() {
     const nextActive = perm[current] as 0 | 1
     setActivePane(nextActive)
     setFocusOwner((prev) => (typeof prev === 'number' ? nextActive : prev))
-    setRatioMenu(null)
   }, [splitShown, focusOwner, activePane, leftWorkers, rightWorkers])
   const swapPanes = () => movePane('exchange')
   useWindowCommands({
@@ -3005,149 +2995,6 @@ export default function App() {
     selectView('talk')
     setPaletteOpen(false)
   }, [clearWorkerUnread, activeDetail, activePane, setPaneDetail, selectOnlyWorker, selectView])
-  // Drag the mid divider: it sets the share of the row the left pane takes,
-  // clamped so neither side can be dragged away.
-  const startSplitDrag = (e: ReactMouseEvent<HTMLDivElement>) => {
-    e.preventDefault()
-    // Double-click (the second mousedown carries detail === 2): reset to an
-    // even 50/50 split instead of starting another drag. Also handled in
-    // onDoubleClick for browsers that dispatch the event separately.
-    if (e.detail >= 2) {
-      setRatioMenu(null)
-      setSplitRatio(0.5)
-      return
-    }
-    const row = e.currentTarget.parentElement
-    if (!row) return
-    const rect = row.getBoundingClientRect()
-    const move = (ev: MouseEvent) => {
-      // Share of the space the panes actually divide (the row minus the 1px
-      // divider), snapped to a whole pixel: a fractional pane width leaves a
-      // hairline at the edge of its bands.
-      const avail = rect.width - 1
-      if (avail <= 0) return
-      const left = Math.min(avail * SPLIT_RATIO_MAX, Math.max(avail * SPLIT_RATIO_MIN, ev.clientX - rect.left))
-      setSplitRatio(Math.round(left) / avail)
-    }
-    const up = () => {
-      window.removeEventListener('mousemove', move)
-      window.removeEventListener('mouseup', up)
-    }
-    window.addEventListener('mousemove', move)
-    window.addEventListener('mouseup', up)
-  }
-
-  // The divider's context menu: close it on a click elsewhere, Escape, or a
-  // scroll/resize that would leave it floating away from the divider. Presses
-  // inside the menu are its own (closing on them would drop the click before
-  // the item could run).
-  const ratioMenuRef = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    if (!ratioMenu) return
-    const close = () => setRatioMenu(null)
-    const onDown = (e: MouseEvent) => {
-      const target = e.target as Element | null
-      // The pill toggles the menu itself, so an outside press that lands on it
-      // must not close the menu first (the click would reopen it).
-      if (target?.closest?.('[data-split-handle]')) return
-      if (ratioMenuRef.current?.contains(target as Node)) return
-      close()
-    }
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close() }
-    window.addEventListener('mousedown', onDown)
-    window.addEventListener('wheel', close, { passive: true })
-    window.addEventListener('resize', close)
-    window.addEventListener('keydown', onKey)
-    return () => {
-      window.removeEventListener('mousedown', onDown)
-      window.removeEventListener('wheel', close)
-      window.removeEventListener('resize', close)
-      window.removeEventListener('keydown', onKey)
-    }
-  }, [ratioMenu])
-  // The divider's little menu: three share icons and "swap sides", opened at
-  // the press point. Each icon is a miniature of the row with the dividing
-  // line where it would land, so the choice is a picture rather than a label.
-  const splitRatioMenu = () => {
-    if (!ratioMenu) return null
-    const MENU_W = 148
-    const presets = [
-      { ratio: 1 / 3, label: t('talk.split.menu.left') },
-      { ratio: 0.5, label: t('talk.split.menu.even') },
-      { ratio: 2 / 3, label: t('talk.split.menu.right') },
-    ]
-    // Centred on the divider, then kept on screen when the line is near an
-    // edge. Opened from the pill, the menu hangs ABOVE it (its bottom edge at
-    // the anchor), so it never covers the button or the panes below it.
-    const MENU_H = 36
-    const x = Math.max(8, Math.min(ratioMenu.x - MENU_W / 2, (window.innerWidth || MENU_W) - MENU_W - 8))
-    const y = ratioMenu.above
-      ? Math.max(MENU_H + 8, Math.min(ratioMenu.y, (window.innerHeight || 60) - 8))
-      : Math.max(8, Math.min(ratioMenu.y, (window.innerHeight || 60) - 48))
-    // The choices are shortcuts, not state buttons: the divider line itself
-    // shows where the split is. No per-button frame and no selected tint — a
-    // hover background marks the button under the pointer, inside the menu's
-    // own frame.
-    const itemStyle: React.CSSProperties = {
-      flex: 1, height: 26, display: 'flex', alignItems: 'center', justifyContent: 'center',
-      borderRadius: 5, cursor: 'pointer',
-    }
-    return (
-      <div
-        ref={ratioMenuRef}
-        onContextMenu={(e) => e.preventDefault()}
-        style={{
-          // Above the split divider (800) and pane-level full screen layers.
-          position: 'fixed', left: x, top: y, width: MENU_W, zIndex: 810,
-          transform: ratioMenu.above ? 'translateY(-100%)' : undefined,
-          background: colors.overlayBg, border: '1px solid ' + colors.border,
-          borderRadius: 6, boxShadow: 'var(--niq-popup-shadow)', padding: 4,
-          display: 'flex', gap: 6,
-        }}
-      >
-        {presets.map((p) => (
-          <span
-            key={p.label}
-            role="button"
-            aria-label={p.label}
-            title={p.label}
-            onClick={() => { setSplitRatio(p.ratio); setRatioMenu(null) }}
-            className="btn-hover"
-            style={{ ...itemStyle, color: colors.textDimmed }}
-          >
-            {/* Two separate solid panes split by a see-through gap: the
-                divider cuts through top and bottom, with no frame closing it
-                off above or below. */}
-            <span style={{ display: 'flex', width: 22, height: 15, alignItems: 'stretch' }} aria-hidden="true">
-              <span style={{
-                width: `calc(${Math.round(p.ratio * 100)}% - 1px)`, background: 'currentColor',
-                borderRadius: '2px 0 0 2px',
-              }} />
-              <span style={{ width: 2, flexShrink: 0 }} />
-              <span style={{ flex: 1, background: 'currentColor', borderRadius: '0 2px 2px 0' }} />
-            </span>
-          </span>
-        ))}
-        {/* Swap is the fourth choice in the same row: an icon like the three
-            shares beside it, with its name in the tooltip. */}
-        <span
-          role="button"
-          aria-label={t('talk.split.swap')}
-          title={t('talk.split.swap')}
-          onClick={swapPanes}
-          className="btn-hover"
-          style={{ ...itemStyle, color: colors.textDim }}
-        >
-          {/* Half arrows: one shaft plus a single barb, as the pair read
-              before -- the two arrows are then each other's mirror, with both
-              shafts on the same span so neither leans sideways. */}
-          <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
-            <path d="M2 4.5h10M9.5 2l2.5 2.5M12 9.5H2M4.5 12L2 9.5" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-        </span>
-      </div>
-    )
-  }
   // One pane's composer, wired to that pane's own state. Focusing it activates
   // the pane, so send/abort (which read the active aliases) act on the side the
   // reader is typing in.
@@ -3529,113 +3376,37 @@ export default function App() {
         ) : view === 'talk' ? (
           <div key={splitShown ? 'talk-split' : workerSelectMode === 'single' ? 'talk-single' : 'talk'} data-pane-shell={splitShown ? undefined : 0} style={{ position: 'relative', flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
             {splitShown ? (
-              // Two independent conversations, one composer each. The divider
-              // between them drags the width share.
-              <>
-              <div style={{ flex: 1, minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'row' }}>
-                {([0, 1] as const).map((pi) => (
-                  <Fragment key={pi}>
-                    {pi === 1 && (
-                      // One hairline between the panes: the panes themselves meet
-                      // it edge to edge, so no band is cut short by a gap. The
-                      // hit area is a wider, layout-free overlay (a 1px line is
-                      // nearly impossible to grab).
-                      <div
-                        onMouseDown={startSplitDrag}
-                        onDoubleClick={(e) => {
-                          // Double-click the divider to reset to an even 50/50 split.
-                          e.preventDefault()
-                          e.stopPropagation()
-                          setRatioMenu(null)
-                          setSplitRatio(0.5)
-                        }}
-                        // Right-click picks the share instead of dragging it.
-                        onContextMenu={(e) => {
-                          e.preventDefault()
-                          // Remember the divider's centre (not the pointer): the
-                          // menu opens centred on the line.
-                          const r = e.currentTarget.getBoundingClientRect()
-                          setRatioMenu({ x: r.left + r.width / 2, y: e.clientY })
-                        }}
-                        title={t('talk.split.resize')}
-                        // Keep the divider and its handle above pane-level full
-                        // screen layers (response 600, diagram 700), which live
-                        // inside the neighbouring pane shells. App-level layers
-                        // portal to <body>, so they still cover the divider.
-                        style={{ position: 'relative', width: 1, flexShrink: 0, background: colors.border, cursor: 'col-resize', zIndex: 800 }}
-                      >
-                        <div style={{ position: 'absolute', left: -4, right: -4, top: 0, bottom: 0, cursor: 'col-resize' }} />
-                        {/* The divider's handle: the same pill as the sidebar's
-                            edge control, with three dots instead of a chevron.
-                            It opens the share menu (the right click's one);
-                            mousedown is stopped so it never starts a drag. */}
-                        <span
-                          data-split-handle=""
-                          // Right-click on the handle does what a left click
-                          // does: the share menu, hanging above the pill. It
-                          // is handled here (and kept from the divider) so
-                          // the button works the same whatever a browser
-                          // bubbles out of a <button>.
-                          onContextMenu={(e) => {
-                            e.preventDefault()
-                            e.stopPropagation()
-                            const r = e.currentTarget.getBoundingClientRect()
-                            setRatioMenu(prev => prev ? null : { x: r.left + r.width / 2, y: r.top - 8, above: true })
-                          }}
-                          style={{ position: 'absolute', top: '50%', left: '50%', transform: 'translate(-50%, -50%)', zIndex: 1, display: 'flex' }}
-                        >
-                        <ChevronButton
-                          width={GRIP_THICKNESS}
-                          height={GRIP_LENGTH}
-                          title={t('talk.split.menu.open')}
-                          onMouseDown={(e) => e.stopPropagation()}
-                          onClick={(e) => {
-                            const r = e.currentTarget.getBoundingClientRect()
-                            // Second click on the pill closes what the first
-                            // one opened.
-                            setRatioMenu(prev => prev ? null : { x: r.left + r.width / 2, y: r.top - 8, above: true })
-                          }}
-                          // A fresh pill per menu state: closing the menu
-                          // remounts it, dropping any hover the pointer left
-                          // behind, so it cannot stay lit once the menu is
-                          // gone. Its colours ease like the sidebar grips'
-                          // (ChevronButton's own transition).
-                          key={ratioMenu ? 'split-handle-open' : 'split-handle-closed'}
-                          glyph={(
-                            <span style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                              {[0, 1].map((i) => (
-                                <span key={i} style={{ width: 2.5, height: 2.5, borderRadius: '50%', background: 'currentColor' }} />
-                              ))}
-                            </span>
-                          )}
-                        />
-                        </span>
-                      </div>
-                    )}
-                    <div
-                      // Any press inside a pane makes it the one the sidebar and
-                      // its composer drive; capture so it wins over the pane's own
-                      // handlers (a link, a selection, a menu).
-                      onMouseDownCapture={() => focusPane(pi)}
-                      data-pane-shell={pi}
-                      style={{
-                        position: 'relative',
-                        flexGrow: pi === 0 ? splitRatio : 1 - splitRatio, flexShrink: 1, flexBasis: 0,
-                        minWidth: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden',
-                      }}
-                    >
-                      <div style={{ flex: 1, minWidth: 0, minHeight: 0, position: 'relative' }}>
-                        {paneContents[pi].kind === 'detail'
-                          ? detailPane(pi, paneContents[pi]!)
-                          : talkPane('pane-' + pi, pi === 0 ? leftWorkers : rightWorkers, true, activePane === pi, pi)}
-                      </div>
-                      {paneContents[pi].kind === 'talk' && composerFor(pi)}
-                    </div>
-                  </Fragment>
-                ))}
-              </div>
-              {splitRatioMenu()}
-              </>
+              <SplitLayout
+                panes={[
+                  {
+                    key: 'pane-0',
+                    content: paneContents[0].kind === 'detail'
+                      ? detailPane(0, paneContents[0]!)
+                      : talkPane('pane-0', leftWorkers, true, activePane === 0, 0),
+                    footer: paneContents[0].kind === 'talk' ? composerFor(0) : undefined,
+                  },
+                  {
+                    key: 'pane-1',
+                    content: paneContents[1].kind === 'detail'
+                      ? detailPane(1, paneContents[1]!)
+                      : talkPane('pane-1', rightWorkers, true, activePane === 1, 1),
+                    footer: paneContents[1].kind === 'talk' ? composerFor(1) : undefined,
+                  },
+                ]}
+                activeIndex={activePane}
+                ratio={splitRatio}
+                onRatioChange={setSplitRatio}
+                onActivate={focusPane}
+                onSwap={swapPanes}
+                minRatio={SPLIT_RATIO_MIN}
+                maxRatio={SPLIT_RATIO_MAX}
+                labels={{
+                  resize: t('talk.split.resize'),
+                  menuOpen: t('talk.split.menu.open'),
+                  presets: [t('talk.split.menu.left'), t('talk.split.menu.even'), t('talk.split.menu.right')],
+                  swap: t('talk.split.swap'),
+                }}
+              />
             ) : (
               <>
                 {/* Re-key the talk wrapper on the stream scope so switching the
