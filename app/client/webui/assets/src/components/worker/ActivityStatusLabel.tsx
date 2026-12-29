@@ -41,6 +41,9 @@ interface PreviewState {
 // aligned to once its measured width is known.
 const PANEL_MAX_WIDTH = 460
 const PANEL_MARGIN = 8
+// Keep the panel mounted while its fade/slide-out runs; matches the CSS
+// transition duration below (see .activity-status-popover).
+const POPOVER_EXIT_MS = 140
 
 interface PanelPos {
   center: number
@@ -174,12 +177,18 @@ export default function ActivityStatusLabel({ workerId, workerName, workerType, 
   const { colors } = useTheme()
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
+  // present keeps the portal mounted through the exit transition; shown
+  // drives the open state after the panel has been measured and centred, so
+  // it first paints at opacity 0 / offset and then eases into place.
+  const [present, setPresent] = useState(false)
+  const [shown, setShown] = useState(false)
   const [pos, setPos] = useState<PanelPos | null>(null)
   const [left, setLeft] = useState<number | null>(null)
   const [preview, setPreview] = useState<PreviewState | null>(null)
   const triggerRef = useRef<HTMLSpanElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
   const closeTimer = useRef<number | null>(null)
+  const exitTimer = useRef<number | null>(null)
   const cacheRef = useRef(new Map<string, EventPayload[]>())
   const pendingRef = useRef(new Map<string, Promise<EventPayload[]>>())
 
@@ -199,7 +208,10 @@ export default function ActivityStatusLabel({ workerId, workerName, workerType, 
     }, 180)
   }, [cancelClose])
 
-  useEffect(() => () => cancelClose(), [cancelClose])
+  useEffect(() => () => {
+    cancelClose()
+    if (exitTimer.current != null) window.clearTimeout(exitTimer.current)
+  }, [cancelClose])
 
   const loadEvents = useCallback((callID: string): Promise<EventPayload[]> => {
     const cached = cacheRef.current.get(callID)
@@ -247,14 +259,39 @@ export default function ActivityStatusLabel({ workerId, workerName, workerType, 
     if (open) place()
   }, [open, place, tools.length])
 
-  // Clear the measured position whenever the popover closes, so the next open
-  // starts from a fresh measurement instead of a stale size/offset.
+  // Drive the presence/exit phase. Opening cancels a pending exit so a quick
+  // re-hover picks the transition up mid-flight; closing fades/slides the
+  // panel out first, then drops the measured position so the next open starts
+  // from a fresh measurement instead of a stale size/offset.
   useEffect(() => {
-    if (open) return
-    setPos(null)
-    setLeft(null)
-    setPreview(null)
-  }, [open])
+    if (open) {
+      if (exitTimer.current != null) {
+        window.clearTimeout(exitTimer.current)
+        exitTimer.current = null
+      }
+      setPresent(true)
+      return
+    }
+    setShown(false)
+    if (!present) return
+    if (exitTimer.current != null) window.clearTimeout(exitTimer.current)
+    exitTimer.current = window.setTimeout(() => {
+      exitTimer.current = null
+      setPresent(false)
+      setPos(null)
+      setLeft(null)
+      setPreview(null)
+    }, POPOVER_EXIT_MS)
+  }, [open, present])
+
+  // Enter transition: wait one frame after the panel is mounted and centred
+  // so the closed state (opacity 0, slight offset toward the row) is painted
+  // before switching to the open state.
+  useEffect(() => {
+    if (!open || !present || !pos || left === null) return
+    const raf = requestAnimationFrame(() => setShown(true))
+    return () => cancelAnimationFrame(raf)
+  }, [open, present, pos, left])
 
   // Centre the content-sized panel on its row and keep it inside the viewport.
   // Re-measured through a ResizeObserver so a content change (activity facts
@@ -416,10 +453,12 @@ export default function ActivityStatusLabel({ workerId, workerName, workerType, 
       >
         {label}
       </span>
-      {open && pos && createPortal(
+      {present && pos && createPortal(
         <div
           ref={panelRef}
+          className="activity-status-popover"
           data-popover="activity-status"
+          data-state={shown ? 'open' : 'closed'}
           onMouseEnter={cancelClose}
           onMouseLeave={scheduleClose}
           onClick={(e) => e.stopPropagation()}
@@ -440,7 +479,11 @@ export default function ActivityStatusLabel({ workerId, workerName, workerType, 
             border: '1px solid ' + colors.border,
             borderRadius: 6,
             boxShadow: 'var(--niq-popup-shadow)',
-          }}
+            // An opening below the row rises from slightly closer to it; an
+            // opening above slides from slightly below. The CSS class animates
+            // opacity + transform toward this resting state.
+            '--activity-popover-shift': pos.top !== undefined ? '-4px' : '4px',
+          } as React.CSSProperties}
         >
           <div style={{ padding: '8px 10px', borderBottom: '1px solid ' + colors.borderLight, display: 'flex', alignItems: 'baseline', gap: 8, minWidth: 0 }}>
             <div style={{ minWidth: 0, display: 'flex', alignItems: 'baseline', gap: 6 }}>

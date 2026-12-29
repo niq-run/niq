@@ -71,9 +71,40 @@ export default async function run({ check, log }) {
     log('pill:', JSON.stringify(pill))
     check(pill.text.includes('工作中') && pill.text.includes('限流重试中') && pill.text.includes('压缩中'), 'status pill shows the combined activity state', pill.text)
 
+    // Record the popover's CSS transition lifecycle before hovering so the
+    // enter and exit animations can be asserted without timing races.
+    await page.js(`(() => {
+      window.__popTransitions = []
+      for (const type of ['transitionrun', 'transitionend', 'transitioncancel']) {
+        document.addEventListener(type, (e) => {
+          const t = e.target
+          if (t && t.classList && t.classList.contains('activity-status-popover')) {
+            window.__popTransitions.push(type + ':' + e.propertyName)
+          }
+        }, true)
+      }
+    })()`)
+
     await mouseMove(page, pill.x, pill.y)
     await page.waitFor(`!!document.querySelector('[data-popover="activity-status"]')`, 5000)
     await page.wait(250)
+
+    const anim = await page.js(`(() => {
+      const p = document.querySelector('[data-popover="activity-status"]')
+      const cs = getComputedStyle(p)
+      return {
+        state: p.getAttribute('data-state'),
+        opacity: cs.opacity,
+        transform: cs.transform,
+        property: cs.transitionProperty,
+        duration: cs.transitionDuration,
+        events: window.__popTransitions.slice(),
+      }
+    })()`)
+    log('popover transition:', JSON.stringify(anim))
+    check(anim.state === 'open' && anim.opacity === '1', 'hovering the pill settles the popover in its open state', { state: anim.state, opacity: anim.opacity })
+    check(anim.property.includes('opacity') && anim.property.includes('transform') && anim.duration.split(',').every((d) => parseFloat(d) > 0), 'popover animates opacity and transform with a non-zero transition duration', { property: anim.property, duration: anim.duration })
+    check(anim.events.includes('transitionrun:opacity') && anim.events.includes('transitionrun:transform'), 'opening the popover runs its fade/slide-in transition', anim.events)
 
     const info = await page.js(`(() => {
       const p = document.querySelector('[data-popover="activity-status"]')
@@ -158,10 +189,15 @@ export default async function run({ check, log }) {
     check(info.tools.length === 2 && info.tools[0].tag === 'bash' && info.tools[1].tag === 'program.run', 'tracked waiting/background tools still render with their colored event tags', info.tools)
     check(info.tools.every((t) => t.call && t.tagColor), 'tracked tool rows keep their call id and tag colour', info.tools)
 
-    // Moving away dismisses the popover as before.
+    // Moving away dismisses the popover as before, and the exit transition
+    // plays before the panel is removed from the DOM.
+    const runsBeforeClose = await page.js(`window.__popTransitions.length`)
     await mouseMove(page, 1200, 500)
-    await page.wait(450)
+    await page.waitFor(`!document.querySelector('[data-popover="activity-status"]')`, 1500)
     check(!(await page.js(`!!document.querySelector('[data-popover="activity-status"]')`)), 'moving the pointer away closes the popover')
+    const exitEvents = await page.js(`window.__popTransitions.slice(${runsBeforeClose})`)
+    log('popover exit transition:', JSON.stringify(exitEvents))
+    check(exitEvents.includes('transitionrun:opacity') && exitEvents.includes('transitionrun:transform'), 'closing the popover runs its fade/slide-out transition before unmounting', exitEvents)
 
     // A live activity pill replaces the unread completion dot; an idle worker
     // that still carries unread state keeps its dot.
