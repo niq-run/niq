@@ -257,6 +257,7 @@ func runAssembly(opts assemblyOptions) error {
 	engine.OnEvent(func(evt event.Event) {
 		if evt.Type == event.TypeWorkerGone {
 			registry.RevokeTemp(evt.WorkerId)
+			busControl.ForgetEphemeral(evt.WorkerId)
 		}
 	})
 

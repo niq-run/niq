@@ -395,7 +395,17 @@ func (b *workerHostBackend) createEphemeral(spec coreworker.WorkerSpec) (corewor
 	if spec.Placement != "" && spec.Placement != coreworker.PlacementUnmanagedProcess {
 		return coreworker.WorkerInfo{}, fmt.Errorf("ephemeral worker %s must use unmanaged-process", spec.ID)
 	}
-	if _, err := b.signer.Mint(spec.ID, 0); err != nil { // no expiry: lifetime is the connection
+	tok, err := b.signer.Mint(spec.ID, 0) // no expiry: lifetime is the connection
+	if err != nil {
+		return coreworker.WorkerInfo{}, err
+	}
+	r, ok := b.bus.(interface {
+		RememberEphemeral(workerID, credential string) error
+	})
+	if !ok {
+		return coreworker.WorkerInfo{}, fmt.Errorf("ephemeral worker %s: bus identity controller cannot hold ephemeral credentials", spec.ID)
+	}
+	if err := r.RememberEphemeral(spec.ID, tok); err != nil {
 		return coreworker.WorkerInfo{}, err
 	}
 	idt := process.BuildRemoteIdentity(&process.IdentitySpec{
@@ -406,6 +416,9 @@ func (b *workerHostBackend) createEphemeral(spec coreworker.WorkerSpec) (corewor
 		AcceptFrom:    spec.AcceptFrom,
 	})
 	if err := process.RegisterTempIdentity(b.registry, idt); err != nil {
+		if f, ok := b.bus.(interface{ ForgetEphemeral(string) }); ok {
+			f.ForgetEphemeral(spec.ID)
+		}
 		return coreworker.WorkerInfo{}, err
 	}
 	return coreworker.WorkerInfo{

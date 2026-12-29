@@ -25,15 +25,16 @@ const PersistentCredentialTTL = 180 * 24 * time.Hour
 // file and the runtime IdentityTable. One mutex serializes durable + live
 // updates; callers never see a separate Store or Registry.
 type Controller struct {
-	mu      sync.Mutex
-	store   *identity.Store
-	runtime eventbus.IdentityTable
-	signer  *eventbus.TokenSigner
+	mu        sync.Mutex
+	store     *identity.Store
+	runtime   eventbus.IdentityTable
+	signer    *eventbus.TokenSigner
+	ephemeral map[string]string
 }
 
 // New wires a local identity controller.
 func New(store *identity.Store, runtime eventbus.IdentityTable, signer *eventbus.TokenSigner) *Controller {
-	return &Controller{store: store, runtime: runtime, signer: signer}
+	return &Controller{store: store, runtime: runtime, signer: signer, ephemeral: map[string]string{}}
 }
 
 var _ corebus.IdentityController = (*Controller)(nil)
@@ -76,6 +77,7 @@ func (c *Controller) Unregister(workerID string) error {
 			return err
 		}
 	}
+	c.forgetEphemeralLocked(workerID)
 	if c.runtime != nil {
 		if _, ok := c.runtime.Lookup(workerID); ok {
 			return c.runtime.Revoke(workerID)
@@ -180,7 +182,42 @@ func (c *Controller) List() []corebus.Identity {
 // this single-host deployment. It is deliberately absent from the shared
 // IdentityController contract.
 func (c *Controller) Credential(workerID string) (string, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if tok, ok := c.ephemeral[workerID]; ok {
+		return tok, tok != ""
+	}
 	return c.store.Credential(workerID)
+}
+
+// RememberEphemeral keeps a connection-scoped credential in memory only. It is
+// never persisted and disappears when the worker's connection ends.
+func (c *Controller) RememberEphemeral(workerID, credential string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if workerID == "" {
+		return fmt.Errorf("busidentity: ephemeral credential has no worker id")
+	}
+	if old, ok := c.ephemeral[workerID]; ok {
+		c.revokeTokenLocked(old)
+	}
+	c.ephemeral[workerID] = credential
+	return nil
+}
+
+// ForgetEphemeral revokes and drops a connection-scoped credential. Unknown ids
+// are a no-op.
+func (c *Controller) ForgetEphemeral(workerID string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.forgetEphemeralLocked(workerID)
+}
+
+func (c *Controller) forgetEphemeralLocked(workerID string) {
+	if tok, ok := c.ephemeral[workerID]; ok {
+		c.revokeTokenLocked(tok)
+		delete(c.ephemeral, workerID)
+	}
 }
 
 // Seed projects every durable identity onto the runtime table at startup,
