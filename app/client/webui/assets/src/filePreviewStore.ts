@@ -39,7 +39,16 @@ function normalizeState(raw: unknown): FilePreviewState {
   for (const item of rawTabs) {
     if (!item || typeof item !== 'object') continue
     const t = item as { id?: unknown; url?: unknown; renderType?: unknown }
-    const url = typeof t.url === 'string' ? normalizeFilePreviewUrl(t.url) : null
+    const rawUrl = typeof t.url === 'string' ? t.url.trim() : ''
+    // Blank tabs are real tabs ("New tab"): the plus button creates one and
+    // its address prompt fills it in place, so keep them across reloads.
+    if (!rawUrl) {
+      const id = typeof t.id === 'string' && t.id ? t.id : newFileTabId()
+      if (tabs.some((tab) => tab.id === id)) continue
+      tabs.push({ id, url: '', renderType: 'text' })
+      continue
+    }
+    const url = normalizeFilePreviewUrl(rawUrl)
     if (!url || seen.has(url)) continue
     seen.add(url)
     const id = typeof t.id === 'string' && t.id ? t.id : newFileTabId()
@@ -102,14 +111,20 @@ export function useFilePreviewState(): FilePreviewState {
 }
 
 export function filePreviewTabTitle(tab: FilePreviewTab): string {
+  if (!tab.url) return ''
   try {
     const source = parseFilePreviewSource(tab.url)
-    return source.protocol === 'workspace' && source.workerId
-      ? filePreviewTitleFromPath(source.path)
-      : filePreviewTitleFromPath(source.path)
+    return filePreviewTitleFromPath(source.path)
   } catch {
     return tab.url
   }
+}
+
+/** Open a fresh blank tab (the plus button) and focus it. */
+export function newFilePreviewTab(): FilePreviewTab {
+  const tab: FilePreviewTab = { id: newFileTabId(), url: '', renderType: 'text' }
+  emit({ tabs: [...state.tabs, tab], activeId: tab.id })
+  return tab
 }
 
 /** Open (or focus) a file tab and persist the new tab set. */
@@ -124,6 +139,18 @@ export function openFilePreviewTab(rawUrl: string, renderType?: FilePreviewRende
       activeId: existing.id,
     })
     return { ...existing, renderType: nextType }
+  }
+  // A blank tab is where a typed or clicked address lands: reuse it instead of
+  // leaving an empty tab beside the freshly opened file.
+  const activeBlank = state.tabs.find((tab) => tab.id === state.activeId && !tab.url)
+  if (activeBlank) {
+    const tab: FilePreviewTab = {
+      ...activeBlank,
+      url,
+      renderType: renderType ?? inferFilePreviewRenderType(url),
+    }
+    emit({ tabs: state.tabs.map((item) => item.id === activeBlank.id ? tab : item), activeId: tab.id })
+    return tab
   }
   const tab: FilePreviewTab = {
     id: newFileTabId(),

@@ -867,3 +867,11 @@ input[type='checkbox']:disabled {
   .tool-opt-dir { display: none !important; }
 }
 
+
+/* ── File preview controls: the address field and render selector sit inside
+   compact preview chrome, so their focus edge uses the theme accent instead of
+   a native browser ring. ── */
+.file-preview-url-input:focus,
+.file-preview-render-select:focus-visible {
+  border-color: var(--niq-accent, rgb(60, 120, 180)) !important;
+}

@@ -13,7 +13,10 @@ interface MdNode {
   children?: MdNode[]
 }
 
-const PATH_RE = /(?<![\w:/])(?:file:\/\/[^\s<>"'`]+|workspace:\/\/[^\s<>"'`]+|\/(?:[^\s<>"'`()[\]{}]+\/?)+)/g
+// Only explicit protocol URLs or absolute POSIX paths with ASCII segments and
+// at least two segments qualify. A bare slash in prose (CJK "启动/恢复动作",
+// "A/B", url segments, ratios) must never become a link.
+const PATH_RE = /(?:(?<![A-Za-z0-9_:/.-])(?:file:\/\/[^\s<>"'`]+|workspace:\/\/[^\s<>"'`]+)|(?<![\p{L}\p{N}_:/.-])\/(?:[A-Za-z0-9._~@%+=-]+\/)+[A-Za-z0-9._~@%+=-]+)/gu
 
 function splitText(value: string): MdNode[] | null {
   const nodes: MdNode[] = []
@@ -25,6 +28,10 @@ function splitText(value: string): MdNode[] | null {
     const raw = m[0]
     const trimmed = raw.replace(/[.,;:!?]+$/, '')
     if (!trimmed) continue
+    // Reject a partial ASCII match that actually continues into a non-ASCII
+    // segment (e.g. /Users/pin/项目/a.md must not link only /Users/pin).
+    const nextChar = value[m.index + trimmed.length] ?? ''
+    if (nextChar === '/' || /[\p{L}\p{N}]/u.test(nextChar)) continue
     const url = filePreviewUrlFromText(trimmed)
     if (!url) continue
     matched = true
