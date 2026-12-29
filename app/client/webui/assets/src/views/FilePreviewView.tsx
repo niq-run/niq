@@ -12,8 +12,10 @@ import LoadingDots from '../components/ui/LoadingDots'
 import { pushEscape } from '../components/ui/escapeStack'
 import { CONTROL_H, TextInput, controlButtonStyles } from '../components/ui/Form'
 import FontSizePopover from '../components/theme/FontSizePopover'
-import { FONT_SCALE_MAX, FONT_SCALE_MIN } from '../components/theme/FontSizeChoices'
-import { useTheme, fontSizes } from '../theme'
+import FontSizeChoices, { FONT_SCALE_MAX, FONT_SCALE_MIN } from '../components/theme/FontSizeChoices'
+import WidthChoices from '../components/theme/WidthChoices'
+import { FULLSCREEN_WIDTH_DEFAULT, POPUP_RADIUS, useTheme, fontSizes, withAlphaColor } from '../theme'
+import { isMacDesktopApp } from '../services/desktop'
 import { useI18n } from '../i18n'
 import { makeMdComponents, filePreviewUrlTransform } from '../components/talk/MarkdownComponents'
 import { FilePreviewOpenContext } from '../components/talk/filePreviewContext'
@@ -48,6 +50,7 @@ interface LoadedFile {
 const RENDER_TYPES: FilePreviewRenderType[] = ['text', 'markdown', 'html']
 const MONO = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
 const MD_FONT_SCALE_KEY = 'niq-file-preview-md-font-scale'
+const MD_FULLSCREEN_WIDTH_KEY = 'niq-file-preview-md-fullscreen-width'
 
 function loadMdFontScale(): number {
   try {
@@ -60,8 +63,19 @@ function loadMdFontScale(): number {
   }
 }
 
+function loadMdFullscreenWidth(): number {
+  try {
+    const raw = globalThis.localStorage?.getItem(MD_FULLSCREEN_WIDTH_KEY)
+    const n = raw ? Number(raw) : FULLSCREEN_WIDTH_DEFAULT
+    if (!Number.isFinite(n)) return FULLSCREEN_WIDTH_DEFAULT
+    return Math.min(100, Math.max(30, n))
+  } catch {
+    return FULLSCREEN_WIDTH_DEFAULT
+  }
+}
+
 export default function FilePreviewView({ paneIndex, onClose, nav, focused = false, viewSwitch }: FilePreviewViewProps) {
-  const { dark, colors } = useTheme()
+  const { dark, colors, background } = useTheme()
   const { t } = useI18n()
   const { tabs, activeId } = useFilePreviewState()
   const active = tabs.find((tab) => tab.id === activeId) ?? tabs[0]
@@ -71,6 +85,9 @@ export default function FilePreviewView({ paneIndex, onClose, nav, focused = fal
   const [loaded, setLoaded] = useState<Record<string, LoadedFile>>({})
   const [mdFontScale, setMdFontScale] = useState<number>(loadMdFontScale)
   const [fullscreen, setFullscreen] = useState(false)
+  const [mdFullWidth, setMdFullWidth] = useState<number>(loadMdFullscreenWidth)
+  const [fullSizeOpen, setFullSizeOpen] = useState(false)
+  const fullSizeRef = useRef<HTMLDivElement>(null)
   const loadedRef = useRef(loaded)
   loadedRef.current = loaded
 
@@ -82,6 +99,12 @@ export default function FilePreviewView({ paneIndex, onClose, nav, focused = fal
       globalThis.localStorage?.setItem(MD_FONT_SCALE_KEY, String(mdFontScale))
     } catch { /* storage unavailable: in-memory scale still works */ }
   }, [mdFontScale])
+
+  useEffect(() => {
+    try {
+      globalThis.localStorage?.setItem(MD_FULLSCREEN_WIDTH_KEY, String(mdFullWidth))
+    } catch { /* storage unavailable: in-memory width still works */ }
+  }, [mdFullWidth])
 
   useEffect(() => {
     if (!fullscreen) return
@@ -96,6 +119,26 @@ export default function FilePreviewView({ paneIndex, onClose, nav, focused = fal
       setFullscreen(false)
     }
   }, [fullscreen, active?.id, active?.url, active?.renderType, activeLoaded?.status])
+
+  useEffect(() => {
+    if (!fullscreen) setFullSizeOpen(false)
+  }, [fullscreen])
+
+  useEffect(() => {
+    if (!fullSizeOpen) return
+    const onDown = (e: MouseEvent) => {
+      if (fullSizeRef.current && !fullSizeRef.current.contains(e.target as Node)) setFullSizeOpen(false)
+    }
+    document.addEventListener('mousedown', onDown)
+    return () => document.removeEventListener('mousedown', onDown)
+  }, [fullSizeOpen])
+
+  // A popover opened inside the reader closes on the first Escape; the second
+  // leaves full screen, matching the reply reader's layered Escape behavior.
+  useEffect(() => {
+    if (!fullSizeOpen) return
+    return pushEscape(() => setFullSizeOpen(false))
+  }, [fullSizeOpen])
 
   // Each tab gets a fresh address draft/error; switching away from a blank tab
   // must not carry its half-typed path into the next one.
@@ -477,51 +520,44 @@ export default function FilePreviewView({ paneIndex, onClose, nav, focused = fal
           role="dialog"
           aria-modal="true"
           className="fade-in"
+          data-fullscreen-mode="app"
+          data-niq-sharp=""
           style={{
-            position: 'fixed', inset: 0, zIndex: 600, background: colors.bg, color: colors.text,
-            display: 'flex', flexDirection: 'column', overflow: 'hidden',
+            position: 'fixed', inset: 0, zIndex: 600,
+            // Same opaque reading canvas as the reply full-screen reader.
+            background: colors.bg,
+            overflow: 'hidden',
           }}
         >
+          {background.enabled !== false && background.image && (
+            <div aria-hidden="true" style={{ position: 'absolute', inset: 0, zIndex: 0, pointerEvents: 'none' }}>
+              <div style={{
+                position: 'absolute', inset: 0,
+                backgroundImage: `url("${background.image.replace(/"/g, '\\"')}")`,
+                backgroundSize: 'cover', backgroundPosition: 'center center', backgroundRepeat: 'no-repeat',
+                opacity: Math.min(1, Math.max(0.05, background.imageOpacity)),
+              }} />
+              <div style={{ position: 'absolute', inset: 0, background: withAlphaColor(colors.bg, background.fullscreenOpacity) }} />
+            </div>
+          )}
+          {isMacDesktopApp() && (
+            <div
+              data-tauri-drag-region="deep"
+              style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 48, zIndex: 600 }}
+            />
+          )}
           <div style={{
-            flexShrink: 0, display: 'flex', alignItems: 'center', gap: 12, height: 46, boxSizing: 'border-box',
-            padding: '0 16px', borderBottom: '1px solid ' + colors.border, background: colors.bg,
+            position: 'absolute', inset: 0, zIndex: 1, overflowY: 'auto',
+            WebkitOverflowScrolling: 'touch', overscrollBehavior: 'contain',
           }}>
-            <span
-              title={active.url}
-              style={{
-                flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                fontSize: fontSizes.sm, color: colors.textMuted,
-              }}
-            >
-              {filePreviewTabTitle(active) || t('filePreview.title')}
-            </span>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
-              <FontSizePopover value={mdFontScale} onChange={setMdFontScale} zIndex={700} />
-              <span
-                role="button"
-                className="btn-hover"
-                aria-label={t('filePreview.fullscreen.exit')}
-                title={t('filePreview.fullscreen.exit')}
-                data-file-preview-fullscreen-exit=""
-                onClick={() => setFullscreen(false)}
-                style={{
-                  cursor: 'pointer', userSelect: 'none', display: 'inline-flex', alignItems: 'center',
-                  height: 24, padding: '0 8px', borderRadius: 4, color: colors.textMuted,
-                  fontSize: fontSizes.xs, whiteSpace: 'nowrap',
-                }}
-              >
-                {t('filePreview.fullscreen.exit')}
-              </span>
-            </span>
-          </div>
-          <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain' }}>
-            <div style={{ display: 'flex', justifyContent: 'center', padding: '34px 32px 96px' }}>
+            <div style={{ display: 'flex', justifyContent: 'center', padding: '56px 32px 96px' }}>
               <div
                 data-file-preview-fullscreen-content=""
                 className="md-content md-fullscreen"
                 style={{
-                  width: '100%', maxWidth: 900, color: colors.text,
+                  width: '100%', maxWidth: mdFullWidth + '%',
                   fontSize: Math.round(fontSizes.md * mdFontScale), lineHeight: 1.75,
+                  color: colors.replyText,
                 }}
               >
                 <FilePreviewOpenContext.Provider value={openFromPreview}>
@@ -531,6 +567,71 @@ export default function FilePreviewView({ paneIndex, onClose, nav, focused = fal
                 </FilePreviewOpenContext.Provider>
               </div>
             </div>
+          </div>
+          {/* Same top-right controls as the reply full-screen reader: the
+              text-size/width popover and the bordered close mark, no toolbar. */}
+          <div
+            data-tauri-drag-region="false"
+            style={{
+              position: 'absolute', top: 14, right: 18, zIndex: 601,
+              display: 'flex', alignItems: 'center', gap: 10,
+            }}
+          >
+            <div ref={fullSizeRef} style={{ position: 'relative', display: 'inline-flex' }}>
+              <span
+                onClick={() => setFullSizeOpen(v => !v)}
+                title={t('view.fontSize.hint')}
+                className="btn-hover"
+                style={{
+                  cursor: 'pointer', color: colors.textDim, fontSize: fontSizes.sm,
+                  padding: '1px 8px', borderRadius: 0, userSelect: 'none', whiteSpace: 'nowrap',
+                  lineHeight: '20px', display: 'inline-flex', alignItems: 'center',
+                  background: colors.bg, border: '1px solid ' + colors.border,
+                }}
+              >
+                {t('view.fontSize')}
+                <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, marginLeft: 6, fontVariantNumeric: 'tabular-nums' }}>
+                  {Math.round(mdFontScale * 100)}%
+                </span>
+              </span>
+              {fullSizeOpen && (
+                <div
+                  data-file-preview-fullscreen-size-popover=""
+                  style={{
+                    position: 'absolute', top: '100%', right: 0, marginTop: 6, zIndex: 601,
+                    background: colors.overlayBg, border: '1px solid ' + colors.border, borderRadius: POPUP_RADIUS,
+                    boxShadow: 'var(--niq-popup-shadow)', padding: '10px 12px',
+                    display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 8,
+                  }}
+                >
+                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6 }}>
+                    <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, whiteSpace: 'nowrap' }}>{t('view.fontSize.hint')}</span>
+                    <FontSizeChoices value={mdFontScale} onChange={setMdFontScale} hint={t('filePreview.fontSize.hint')} />
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6 }}>
+                    <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, whiteSpace: 'nowrap' }}>{t('view.width.hint')}</span>
+                    <WidthChoices value={mdFullWidth} onChange={setMdFullWidth} />
+                  </div>
+                </div>
+              )}
+            </div>
+            <span
+              role="button"
+              aria-label={t('filePreview.fullscreen.exit')}
+              title={t('filePreview.fullscreen.exit')}
+              data-file-preview-fullscreen-exit=""
+              onClick={() => setFullscreen(false)}
+              className="btn-hover"
+              style={{
+                cursor: 'pointer', userSelect: 'none',
+                border: '1px solid ' + colors.border, borderRadius: 0,
+                padding: '1px 8px', lineHeight: '20px',
+                fontSize: fontSizes.sm, color: colors.textDim,
+                background: colors.bg,
+              }}
+            >
+              {'\u2715'}
+            </span>
           </div>
         </div>,
         document.body,
