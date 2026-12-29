@@ -18,6 +18,9 @@ export interface PopupMenuItem {
   title?: string
   // An inert read-out row: no hover band, no click.
   disabled?: boolean
+  // Keep the menu open after selecting this row (used for a nested chooser
+  // such as the view switcher's workspace list).
+  keepOpen?: boolean
 }
 
 interface PopupMenuProps {
@@ -26,6 +29,9 @@ interface PopupMenuProps {
   x: number
   y: number
   items: PopupMenuItem[]
+  // Optional non-interactive heading above the rows (for example "Switch
+  // view"), keeping the rows themselves full-bleed at the panel edges.
+  heading?: string
   onClose: () => void
   // Optional pointer hooks on the panel itself: a menu opened by hovering its
   // trigger stays open while the pointer is inside it.
@@ -53,7 +59,7 @@ interface PopupMenuProps {
 // overflow, sizes itself to its widest label (never a fixed width with dead
 // space), and clamps into the viewport, flipping above the trigger when there is
 // no room below. Closes on outside click and Escape.
-export default function PopupMenu({ x, y, items, onClose, onMouseEnter, onMouseLeave, direction = 'down', zIndex = 300, align = 'center', radius = POPUP_RADIUS }: PopupMenuProps) {
+export default function PopupMenu({ x, y, items, heading, onClose, onMouseEnter, onMouseLeave, direction = 'down', zIndex = 300, align = 'center', radius = POPUP_RADIUS }: PopupMenuProps) {
   const { colors } = useTheme()
   const isMobile = useIsMobile()
   const ref = useRef<HTMLDivElement>(null)
@@ -94,7 +100,7 @@ export default function PopupMenu({ x, y, items, onClose, onMouseEnter, onMouseL
         ? Math.max(margin, y - height - 4)
         : below
     setPos({ left, top })
-  }, [x, y, items.length, direction, align])
+  }, [x, y, items.length, heading, direction, align])
 
   // Keep the keyboard cursor on a real, enabled row as the list changes.
   useEffect(() => {
@@ -136,7 +142,7 @@ export default function PopupMenu({ x, y, items, onClose, onMouseEnter, onMouseL
           e.preventDefault()
           e.stopPropagation()
           it.onSelect?.()
-          onClose()
+          if (!it.keepOpen) onClose()
         }
       }
     }
@@ -152,12 +158,20 @@ export default function PopupMenu({ x, y, items, onClose, onMouseEnter, onMouseL
     return (
       <Modal onClose={onClose} padded={false} width={420} maxHeight="78vh" zIndex={zIndex} bodyStyle={{ paddingBottom: 'env(safe-area-inset-bottom)' }}>
         <div style={{ display: 'flex', flexDirection: 'column', paddingTop: 4 }}>
+          {heading && (
+            <div style={{
+              padding: '8px 16px 4px', fontSize: fontSizes.xs, color: colors.textDimmed,
+              whiteSpace: 'nowrap', userSelect: 'none',
+            }}>
+              {heading}
+            </div>
+          )}
           {items.map((item, i) => (
             <div
               key={item.label}
               className={item.disabled ? undefined : 'btn-hover'}
               title={item.title}
-              onClick={item.disabled ? undefined : () => { item.onSelect?.(); onClose() }}
+              onClick={item.disabled ? undefined : () => { item.onSelect?.(); if (!item.keepOpen) onClose() }}
               style={{
                 display: 'flex', alignItems: 'baseline', gap: 14,
                 padding: '14px 16px', cursor: item.disabled ? 'default' : 'pointer',
@@ -211,6 +225,14 @@ export default function PopupMenu({ x, y, items, onClose, onMouseEnter, onMouseL
         visibility: pos ? 'visible' : 'hidden',
       }}
     >
+      {heading && (
+        <div style={{
+          padding: '7px 14px 4px', fontSize: fontSizes.xs, color: colors.textDimmed,
+          whiteSpace: 'nowrap', userSelect: 'none', fontWeight: 500, letterSpacing: '0.2px',
+        }}>
+          {heading}
+        </div>
+      )}
       {items.map((item, i) => (
         <div
           key={item.label}
@@ -218,7 +240,7 @@ export default function PopupMenu({ x, y, items, onClose, onMouseEnter, onMouseL
           className={item.disabled ? undefined : (i === activeRow ? undefined : 'btn-hover')}
           title={item.title}
           onMouseEnter={() => { if (!item.disabled) setActiveRow(i) }}
-          onClick={item.disabled ? undefined : () => { item.onSelect?.(); onClose() }}
+          onClick={item.disabled ? undefined : () => { item.onSelect?.(); if (!item.keepOpen) onClose() }}
           style={{
             display: 'flex', alignItems: 'baseline', gap: 14,
             padding: '6px 14px', cursor: item.disabled ? 'default' : 'pointer', fontSize: fontSizes.sm,

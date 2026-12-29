@@ -104,6 +104,9 @@ export default function ViewHeader({ title, count, after, right, center, leading
     }
   }
   const row: CSSProperties = { display: 'flex', alignItems: 'center', gap: 10, height: '100%', minWidth: 0 }
+  // The title takes every pixel available before the fixed action group, and
+  // only clips when it would otherwise run into those controls.
+  const titleSlotStyle: CSSProperties = { fontWeight: 600, flex: '0 1 auto', minWidth: 0 }
   // The leading button comes and goes with the sidebar, so the title's left
   // inset and the button itself move on the sidebar's own slide instead of
   // jumping: the title glides over as the panel folds away (and back).
@@ -140,10 +143,10 @@ export default function ViewHeader({ title, count, after, right, center, leading
         style={contentWidth ? { ...row, width: '100%', maxWidth: contentWidth, margin: '0 auto' } : row}
       >
         <ViewBackButton />
-        <strong style={{ fontWeight: 600, flexShrink: 0 }}>{title}</strong>
-        {count !== undefined && <span style={{ color: colors.textMuted, fontSize: macChrome ? fontSizes.sm : fontSizes.md }}>({count})</span>}
+        <strong style={titleSlotStyle}>{title}</strong>
+        {count !== undefined && <span style={{ color: colors.textMuted, fontSize: macChrome ? fontSizes.sm : fontSizes.md, flexShrink: 0 }}>({count})</span>}
         {after}
-        <span style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>{right}</span>
+        <span style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flexShrink: 0 }}>{right}</span>
       </div>
       {center != null && (
         <div style={{

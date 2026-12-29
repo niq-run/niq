@@ -1,13 +1,11 @@
 // The talk header's title: which worker(s) this conversation is about.
 //
-// The header names the selected workers by remark name (falling back to the
-// id): at most two, the rest folded behind an ellipsis. The title itself is a
-// plain label; PaneViewTitle wraps it with the view-switch menu.
+// The header names every selected worker by remark name (falling back to the
+// id). The title itself is a plain label; PaneViewTitle wraps it with the
+// view-switch menu, and the row clips with an ellipsis only when it actually
+// runs out of room before the header controls.
 import { useTheme } from '../../theme'
 import { useI18n } from '../../i18n'
-
-// How many names the title itself shows before folding.
-const SHOWN = 2
 
 export default function TalkTitle({ ids, labels, accent }: {
   // The selected worker ids, in selection order.
@@ -27,20 +25,17 @@ export default function TalkTitle({ ids, labels, accent }: {
   if (ids.length === 0) {
     return <span style={{ color: accent ? colors.accent : undefined }}>{t('talk.title.all')}</span>
   }
-  const more = ids.length > SHOWN
 
   return (
     <span
       title={t('talk.title.workers')}
       style={{
-        display: 'block', maxWidth: 'min(42vw, 420px)', overflow: 'hidden', textOverflow: 'ellipsis',
-        whiteSpace: 'nowrap', color: accent ? colors.accent : undefined,
+        display: 'block', flex: '0 1 auto', minWidth: 0, maxWidth: '100%',
+        overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+        color: accent ? colors.accent : undefined,
       }}
     >
-      {ids.slice(0, SHOWN).map(nameOf).join(' · ')}
-      {/* The fold mark is quieter than the names: it is a hint that there is
-          more, not another worker. */}
-      {more && <span style={{ color: colors.textDimmed }}>{' …'}</span>}
+      {ids.map(nameOf).join(' · ')}
     </span>
   )
 }
