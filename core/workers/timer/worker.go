@@ -261,8 +261,12 @@ func (w *Worker) Start(ctx context.Context) error {
 	runCtx, cancelFn := context.WithCancel(ctx)
 	w.cancelRun = cancelFn
 
-	busCh, _ := w.Channel.Receive(runCtx)
-	go w.watch(runCtx, busCh)
+	inbox, err := w.OpenInbox(runCtx)
+	if err != nil {
+		cancelFn()
+		return err
+	}
+	go w.watch(runCtx, inbox)
 	// The durable-change signal (baseworker) delivers the persistence
 	// callback off the event loop; no goroutine when nothing is installed.
 	w.StartDurableLoop(runCtx)
@@ -332,8 +336,8 @@ func (w *Worker) Restore(state []byte) error {
 	return nil
 }
 
-func (w *Worker) watch(ctx context.Context, busCh <-chan event.Event) {
-	w.ServeEvents(ctx, busCh, func(_ context.Context, evt event.Event) { w.process(evt) })
+func (w *Worker) watch(ctx context.Context, inbox *baseworker.Inbox) {
+	w.ServeInbox(ctx, inbox, func(_ context.Context, evt event.Event) { w.process(evt) })
 }
 
 func (w *Worker) process(evt event.Event) {

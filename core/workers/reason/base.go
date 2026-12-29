@@ -444,12 +444,18 @@ func (w *BaseReasonWorker) Start(ctx context.Context) error {
 	w.cancelRun = cancelFn
 	w.runCtx = runCtx
 
-	busCh, _ := w.Channel.Receive(runCtx)
+	inbox, err := w.OpenInbox(runCtx)
+	if err != nil {
+		cancelFn()
+		w.cancelRun = nil
+		w.runCtx = nil
+		return err
+	}
 	w.started = true
 	if w.Restored() {
 		w.beginPreloadLocked(runCtx)
 	}
-	go w.watch(runCtx, busCh)
+	go w.watch(runCtx, inbox)
 	// The durable-change signal (baseworker) delivers the persistence
 	// callback off the event loop; no goroutine when nothing is installed.
 	w.StartDurableLoop(runCtx)
@@ -464,8 +470,8 @@ func (w *BaseReasonWorker) Start(ctx context.Context) error {
 // watch is the reason event loop: the shared baseworker loop gates restore
 // before each event; the handler starts deferred preload and runs the
 // reasoning gate after dispatch.
-func (w *BaseReasonWorker) watch(ctx context.Context, busCh <-chan event.Event) {
-	w.ServeEvents(ctx, busCh, func(ctx context.Context, evt event.Event) {
+func (w *BaseReasonWorker) watch(ctx context.Context, inbox *baseworker.Inbox) {
+	w.ServeInbox(ctx, inbox, func(ctx context.Context, evt event.Event) {
 		w.ensurePreload()
 		w.process(ctx, evt)
 		w.tryReason(ctx)

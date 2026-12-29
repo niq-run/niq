@@ -99,8 +99,12 @@ func (w *HostWorker) Start(ctx context.Context) error {
 	runCtx, cancelFn := context.WithCancel(ctx)
 	w.cancel = cancelFn
 
-	busCh, _ := w.Channel.Receive(runCtx)
-	go w.watch(runCtx, busCh)
+	inbox, err := w.OpenInbox(runCtx)
+	if err != nil {
+		cancelFn()
+		return err
+	}
+	go w.watch(runCtx, inbox)
 	w.AnnounceReady()
 
 	w.started = true
@@ -134,8 +138,8 @@ func (w *HostWorker) Restore([]byte) error { return nil }
 
 // ── Event loop ──
 
-func (w *HostWorker) watch(ctx context.Context, busCh <-chan event.Event) {
-	w.ServeEvents(ctx, busCh, func(_ context.Context, evt event.Event) { w.process(evt) })
+func (w *HostWorker) watch(ctx context.Context, inbox *baseworker.Inbox) {
+	w.ServeInbox(ctx, inbox, func(_ context.Context, evt event.Event) { w.process(evt) })
 }
 
 func (w *HostWorker) process(evt event.Event) {

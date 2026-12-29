@@ -8,6 +8,7 @@ import (
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	coreworker "github.com/niq-run/niq/core/itfs/worker"
 	"github.com/niq-run/niq/core/kit/baseworker"
+	"github.com/niq-run/niq/core/runtime/mailbox"
 )
 
 // ActivitySink returns the worker's activity hook for id, or nil when the host
@@ -35,18 +36,30 @@ func (ctx BuildContext) DurableSink(id string) func() {
 	}
 }
 
-// ParamsPatch returns a declaration writer for a worker that patches its own
-// construction params wholesale. The control plane still owns validation,
-// locking and persistence. The reason family does not use this one: it splits
-// display metadata from a restricted param set before calling Update.
-func (ctx BuildContext) ParamsPatch(id string) func(map[string]any) error {
-	if ctx.Manifest == nil {
+// ConfigPatcher returns the per-worker declaration patcher over the injected
+// ManifestController. It is nil when no declaration writer is available.
+func (ctx BuildContext) ConfigPatcher(id string) coreworker.ConfigPatcher {
+	return NewConfigPatcher(ctx.Manifest, id)
+}
+
+// ConfigPatch returns the legacy func-shaped writer backed by ConfigPatcher.
+// It accepts the flat self-service patch map: reserved display/subscription
+// keys map to their declaration fields and every other key is a param merge.
+func (ctx BuildContext) ConfigPatch(id string) func(map[string]any) error {
+	patcher := ctx.ConfigPatcher(id)
+	if patcher == nil {
 		return nil
 	}
 	return func(patch map[string]any) error {
-		_, err := ctx.Manifest.Update(context.Background(), id, coreworker.WorkerPatch{Params: patch})
-		return err
+		return patcher.PatchConfig(context.Background(), patch)
 	}
+}
+
+// ParamsPatch is kept as the spelling used by older builders; it now routes
+// through ConfigPatch so subscribe/display mappings and ACL validation are
+// shared with every other self-service writer.
+func (ctx BuildContext) ParamsPatch(id string) func(map[string]any) error {
+	return ctx.ConfigPatch(id)
 }
 
 // inject applies the capabilities every in-process worker shares, after its
@@ -81,6 +94,45 @@ func (ctx BuildContext) inject(spec coreworker.SpawnSpec) coreworker.SpawnSpec {
 		}
 		if x, ok := w.(interface{ SetOnDurableChange(func()) }); ok {
 			x.SetOnDurableChange(durable)
+		}
+		injectMailbox(w)
+		return w
+	}
+	return spec
+}
+
+// MailboxOpener returns the standalone runtime's mailbox factory. The kit
+// layer only knows the baseworker.Mailbox interface; the app layer supplies
+// the concrete core/runtime/mailbox implementation.
+func MailboxOpener() baseworker.MailboxOpener {
+	return func(_ context.Context, workerID string, ch corebus.WorkerSideChannel, patcher coreworker.ConfigPatcher) (baseworker.Mailbox, error) {
+		return mailbox.New(mailbox.Config{
+			WorkerID: workerID,
+			Channel:  ch,
+			Patcher:  patcher,
+		})
+	}
+}
+
+func injectMailbox(w coreworker.ManagedWorker) {
+	if x, ok := w.(interface {
+		SetMailboxOpener(baseworker.MailboxOpener)
+	}); ok {
+		x.SetMailboxOpener(MailboxOpener())
+	}
+}
+
+// WithMailbox injects the standalone mailbox opener into specs built outside
+// the declarative registry (the direct infrastructure builtins).
+func (ctx BuildContext) WithMailbox(spec coreworker.SpawnSpec) coreworker.SpawnSpec {
+	build := spec.Build
+	if build == nil {
+		return spec
+	}
+	spec.Build = func(ch corebus.WorkerSideChannel) coreworker.ManagedWorker {
+		w := build(ch)
+		if w != nil {
+			injectMailbox(w)
 		}
 		return w
 	}

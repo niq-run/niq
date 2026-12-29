@@ -94,7 +94,7 @@ func buildWorkspaceSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (
 			// params.approver, so the declaration and the live worker stay one
 			// source of truth (the same arrangement as the reason worker's
 			// provider switch and programs).
-			PatchConfig: ctx.ParamsPatch(id),
+			PatchConfig: ctx.ConfigPatch(id),
 			// The mode and the parked approvals still ride the state snapshot.
 			OnDurableChange: func() {
 				if err := ctx.Manager.Checkpoint(id); err != nil {

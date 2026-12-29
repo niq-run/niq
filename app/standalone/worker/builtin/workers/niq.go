@@ -70,7 +70,7 @@ func buildNIQSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (corewo
 		// The declaration writer the worker uses for a dial repoint. It is the
 		// control plane's own Update: merge semantics, validation, locking and the
 		// "applies on the next start" contract stay with its owner.
-		w.SetConfigPatcher(ctx.ParamsPatch(id))
+		w.SetConfigPatcher(ctx.ConfigPatch(id))
 		return w
 	}
 	cfg.ID = id

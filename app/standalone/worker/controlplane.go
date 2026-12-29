@@ -47,7 +47,7 @@ type Config struct {
 
 // ControlPlane owns the worker subsystem for one project.
 type ControlPlane struct {
-	backend      *workerHostBackend
+	local        *localState
 	manifestCtl  *manifestController
 	lifecycleCtl *lifecycleController
 	manager      *lifecycle.Controller
@@ -60,7 +60,7 @@ type ControlPlane struct {
 
 	// Direct builtins are injected by the assembly rather than declared in a
 	// manifest. The manager's builder resolves them by id before asking the
-	// declarative type registry; the backend mirrors the descriptors into the
+	// declarative type registry; the local state mirrors the descriptors into the
 	// read-only roster.
 	builtinMu   sync.RWMutex
 	builtins    []builtin.Direct
@@ -87,7 +87,7 @@ func New(cfg Config) *ControlPlane {
 	}
 	manager := lifecycle.New(lifecycle.Config{Store: cfg.StateStore, Build: cp.build})
 	cp.manager = manager
-	cp.backend = newBackend(backendConfig{
+	cp.local = newLocalState(backendConfig{
 		ProjectID:  cfg.ProjectID,
 		Manager:    manager,
 		Types:      types,
@@ -100,10 +100,10 @@ func New(cfg Config) *ControlPlane {
 		Logf:       logf,
 		Secrets:    cfg.Secrets,
 	})
-	cp.manifestCtl = &manifestController{b: cp.backend}
-	cp.lifecycleCtl = &lifecycleController{b: cp.backend}
+	cp.manifestCtl = &manifestController{localState: cp.local}
+	cp.lifecycleCtl = &lifecycleController{localState: cp.local}
 	manager.SetSpawnHook(func(conf coreworker.WorkerConfig) error {
-		m := cp.backend.manifestFromSpec(coreworker.WorkerSpec{WorkerConfig: conf})
+		m := cp.local.manifestFromSpec(coreworker.WorkerSpec{WorkerConfig: conf})
 		if _, ok, err := cp.manifests.Get(m.ID); err != nil || ok {
 			return err
 		}
@@ -180,7 +180,7 @@ func (c *ControlPlane) RegisterBuiltins(specs []builtin.Direct) error {
 		c.builtins = append(c.builtins, d)
 		c.builtinByID[d.ID] = d
 		cfg := d.Spec.Config
-		c.backend.addBuiltin(coreworker.WorkerInfo{
+		c.local.addBuiltin(coreworker.WorkerInfo{
 			ID:          d.ID,
 			Type:        d.Type,
 			Placement:   coreworker.PlacementInProcess,
@@ -197,7 +197,7 @@ func (c *ControlPlane) RegisterBuiltins(specs []builtin.Direct) error {
 // RegisterHostedBuiltin adds an app-hosted worker (the credential broker or
 // the WebUI's user worker) to the read-only builtin roster. Its lifecycle is
 // joined by the assembly rather than driven through the instance manager, so
-// the backend only records it as protected metadata.
+// the local state only records it as protected metadata.
 func (c *ControlPlane) RegisterHostedBuiltin(id, typ, description string) error {
 	if id == "" || typ == "" {
 		return fmt.Errorf("hosted builtin: id and type are required")
@@ -221,7 +221,7 @@ func (c *ControlPlane) RegisterHostedBuiltin(id, typ, description string) error 
 			}
 		}
 	}
-	c.backend.addBuiltin(coreworker.WorkerInfo{
+	c.local.addBuiltin(coreworker.WorkerInfo{
 		ID:          id,
 		Type:        typ,
 		Placement:   coreworker.PlacementInProcess,
@@ -269,6 +269,12 @@ func (c *ControlPlane) ManifestController() coreworker.ManifestController { retu
 // Manifest is kept as the concise display-layer spelling.
 func (c *ControlPlane) Manifest() coreworker.ManifestController { return c.manifestCtl }
 
+// ConfigPatcher returns the per-worker self-service declaration writer backed
+// by this deployment's ManifestController.
+func (c *ControlPlane) ConfigPatcher(workerID string) coreworker.ConfigPatcher {
+	return builtin.NewConfigPatcher(c.manifestCtl, workerID)
+}
+
 // LifecycleController is the runtime lifecycle exit the host worker drives.
 func (c *ControlPlane) LifecycleController() coreworker.LifecycleController { return c.lifecycleCtl }
 
@@ -282,14 +288,14 @@ func (c *ControlPlane) Recover(ctx context.Context) error {
 	for _, d := range direct {
 		// Direct builtins own their grants in code: refresh them on every
 		// start, before any channel connects. There is no stored ACL to edit.
-		if err := builtin.RefreshIdentity(c.backend.bus, d.Identity()); err != nil {
+		if err := builtin.RefreshIdentity(c.local.bus, d.Identity()); err != nil {
 			return fmt.Errorf("recover: builtin %s identity: %w", d.ID, err)
 		}
 		if d.Protected {
 			protect = append(protect, d.ID)
 		}
 	}
-	c.backend.markProtected(protect)
+	c.local.markProtected(protect)
 
 	manifests, err := c.manifests.List(false)
 	if err != nil {
@@ -326,11 +332,11 @@ func (c *ControlPlane) Recover(ctx context.Context) error {
 			continue
 		}
 		if PlacementOf(*m) == coreworker.PlacementManagedProcess && len(m.Command) == 0 {
-			c.logf("[worker %s] managed-process %s: empty command, skipping", c.backend.projectID, m.ID)
+			c.logf("[worker %s] managed-process %s: empty command, skipping", c.local.projectID, m.ID)
 			continue
 		}
-		if err := c.backend.Resume(ctx, m.ID); err != nil {
-			c.logf("[worker %s] resume %s: %v", c.backend.projectID, m.ID, err)
+		if err := c.lifecycleCtl.Resume(ctx, m.ID); err != nil {
+			c.logf("[worker %s] resume %s: %v", c.local.projectID, m.ID, err)
 		}
 	}
 	return nil

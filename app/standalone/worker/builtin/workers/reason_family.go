@@ -116,26 +116,22 @@ func resolveReasonFamily(ctx builtin.BuildContext, cfg coreworker.WorkerConfig, 
 	// worker sends {"label": "..."}; validation, locking and persistence stay
 	// with the control plane.
 	var patchConfig func(map[string]any) error
-	if ctx.Manifest != nil {
+	if patcher := ctx.ConfigPatcher(id); patcher != nil {
 		patchConfig = func(patch map[string]any) error {
-			var wp coreworker.WorkerPatch
-			// Display metadata and construction params are separate fields on a
-			// declaration, so the patch is split here: the worker hands over a
-			// flat map and the control plane stays the one that knows the shape.
-			if label, ok := patch["label"].(string); ok {
-				wp.Label = &label
+			// The reason family owns a restricted self-service surface: only its
+			// display label and the params it manages may change. The flat map is
+			// then handed to the shared ConfigPatcher, which owns the
+			// label/params/subscribe mapping and the SubscribeAllow ACL gate.
+			filtered := map[string]any{}
+			if label, ok := patch["label"]; ok {
+				filtered["label"] = label
 			}
-			params := map[string]any{}
 			for _, k := range []string{"provider", "model", "context_window", "programs", "workspaces"} {
 				if v, ok := patch[k]; ok {
-					params[k] = v
+					filtered[k] = v
 				}
 			}
-			if len(params) > 0 {
-				wp.Params = params
-			}
-			_, err := ctx.Manifest.Update(context.Background(), id, wp)
-			return err
+			return patcher.PatchConfig(context.Background(), filtered)
 		}
 	}
 

@@ -14,13 +14,13 @@ package baseworker
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log"
 	"strings"
 	"sync"
 
 	corebus "github.com/niq-run/niq/core/itfs/bus"
+	coreworker "github.com/niq-run/niq/core/itfs/worker"
 
 	"github.com/niq-run/niq/core/itfs/event"
 )
@@ -94,6 +94,11 @@ type BaseWorker struct {
 	// ordering key, written by any worker that considers an event "use". Behind
 	// a pointer for the same reason as extensions: copies share one stamp.
 	activity *activityState
+
+	// mailboxOpener builds this activation's Mailbox. Injected by the assembly
+	// runtime layer (so the kit layer never imports core/runtime). Nil uses the
+	// pass-through inbox for embedded use and unit tests.
+	mailboxOpener MailboxOpener
 
 	// patchConfig applies a partial edit to this worker's own DECLARATION
 	// (construction params and/or display metadata). Injected by the assembly
@@ -183,7 +188,7 @@ func (w *BaseWorker) PresenceInfo() Presence { return w.presenceSnapshot() }
 // ErrConfigUnavailable reports that the host did not wire a declaration writer,
 // so PatchConfig cannot persist anything. Callers that can degrade (keep the
 // change in memory for this process) test for it with errors.Is.
-var ErrConfigUnavailable = errors.New("config updates are not available for this worker")
+var ErrConfigUnavailable = coreworker.ErrConfigUnavailable
 
 // SetConfigPatcher injects the operation that writes this worker's declaration.
 // Called by the assembly at construction; a worker never invents its own.

@@ -143,7 +143,9 @@ func (w *fakeWorker) Restore([]byte) error        { return nil }
 
 type testRig struct {
 	cp         *ControlPlane
-	backend    *workerHostBackend
+	manifest   *manifestController
+	lifecycle  *lifecycleController
+	local      *localState
 	manager    *lifecycle.Controller
 	supervisor *projprocess.Supervisor
 	manifests  *memManifests
@@ -221,7 +223,7 @@ func newTestRig(t *testing.T, protect ...string) *testRig {
 		return coreworker.SpawnSpec{Config: cfg, Connect: connect, Build: build}, nil
 	}, builtin.CheckSpawnParams("fake", []builtin.ParamSpec{{Name: "name"}, {Name: "note"}}))
 
-	return &testRig{cp: cp, backend: cp.backend, manager: cp.Manager(), supervisor: sup, manifests: manifests, registry: registry, bus: bus, listener: listener}
+	return &testRig{cp: cp, manifest: cp.manifestCtl, lifecycle: cp.lifecycleCtl, local: cp.local, manager: cp.Manager(), supervisor: sup, manifests: manifests, registry: registry, bus: bus, listener: listener}
 }
 
 // create declares and activates in one step, matching the old combined spawn
@@ -241,7 +243,7 @@ func (r *testRig) create(ctx context.Context, spec coreworker.WorkerSpec) (corew
 }
 
 func (r *testRig) archive(ctx context.Context, id string, archived bool) error {
-	if r.backend.isProtected(id) {
+	if r.local.isProtected(id) {
 		return fmt.Errorf("worker %s is protected and cannot be archived", id)
 	}
 	if archived {
@@ -323,31 +325,31 @@ func TestLifecycleInProcess(t *testing.T) {
 		t.Fatalf("Create: %v", err)
 	}
 
-	if err := rig.backend.Suspend(ctx, "w1"); err != nil {
+	if err := rig.lifecycle.Suspend(ctx, "w1"); err != nil {
 		t.Fatalf("Suspend: %v", err)
 	}
-	if info, ok, _ := rig.backend.Get("w1"); !ok || info.State != "suspended" {
+	if info, ok, _ := rig.manifest.Get("w1"); !ok || info.State != "suspended" {
 		t.Fatalf("after suspend: %+v (ok=%v)", info, ok)
 	}
 
-	if err := rig.backend.Resume(ctx, "w1"); err != nil {
+	if err := rig.lifecycle.Resume(ctx, "w1"); err != nil {
 		t.Fatalf("Resume: %v", err)
 	}
-	if info, _, _ := rig.backend.Get("w1"); info.State != "running" {
+	if info, _, _ := rig.manifest.Get("w1"); info.State != "running" {
 		t.Fatalf("after resume: %+v", info)
 	}
 
-	if err := rig.backend.Restart(ctx, "w1"); err != nil {
+	if err := rig.lifecycle.Restart(ctx, "w1"); err != nil {
 		t.Fatalf("Restart: %v", err)
 	}
-	if info, _, _ := rig.backend.Get("w1"); info.State != "running" {
+	if info, _, _ := rig.manifest.Get("w1"); info.State != "running" {
 		t.Fatalf("after restart: %+v", info)
 	}
 
 	if err := rig.destroy(ctx, "w1"); err != nil {
 		t.Fatalf("Destroy: %v", err)
 	}
-	if _, ok, _ := rig.backend.Get("w1"); ok {
+	if _, ok, _ := rig.manifest.Get("w1"); ok {
 		t.Fatal("destroyed worker is still in the catalog")
 	}
 	if _, ok := rig.registry.Lookup("w1"); ok {
@@ -364,7 +366,7 @@ func TestDestroyRefusesProtected(t *testing.T) {
 	if err := rig.destroy(context.Background(), "host"); err == nil {
 		t.Fatal("protected worker was destroyed")
 	}
-	if err := rig.backend.Suspend(context.Background(), "host"); err == nil {
+	if err := rig.lifecycle.Suspend(context.Background(), "host"); err == nil {
 		t.Fatal("protected worker was suspended")
 	}
 }
@@ -407,13 +409,13 @@ func TestCreateManagedProcess(t *testing.T) {
 
 	waitForFile(t, marker)
 
-	if err := rig.backend.Suspend(ctx, "proc"); err != nil {
+	if err := rig.lifecycle.Suspend(ctx, "proc"); err != nil {
 		t.Fatalf("Suspend: %v", err)
 	}
-	if info, _, _ := rig.backend.Get("proc"); info.State != "stopped" {
+	if info, _, _ := rig.manifest.Get("proc"); info.State != "stopped" {
 		t.Fatalf("after suspend: %+v", info)
 	}
-	if err := rig.backend.Resume(ctx, "proc"); err != nil {
+	if err := rig.lifecycle.Resume(ctx, "proc"); err != nil {
 		t.Fatalf("Resume: %v", err)
 	}
 	if err := rig.destroy(ctx, "proc"); err != nil {
@@ -461,10 +463,10 @@ func TestCreateUnmanagedProcess(t *testing.T) {
 		t.Fatalf("an unmanaged-process worker must not be supervised: %v", sts)
 	}
 	// It has no local lifecycle.
-	if err := rig.backend.Suspend(context.Background(), "remote"); err == nil {
+	if err := rig.lifecycle.Suspend(context.Background(), "remote"); err == nil {
 		t.Fatal("unmanaged-process worker was suspended")
 	}
-	if err := rig.backend.Restart(context.Background(), "remote"); err == nil {
+	if err := rig.lifecycle.Restart(context.Background(), "remote"); err == nil {
 		t.Fatal("unmanaged-process worker was restarted")
 	}
 }
@@ -499,7 +501,7 @@ func TestListReportsStoppedAndRunning(t *testing.T) {
 	}
 
 	states := map[string]string{}
-	for _, info := range rig.backend.List(false) {
+	for _, info := range rig.manifest.List(false) {
 		states[info.ID] = info.State
 	}
 	if states["idle"] != "stopped" {
@@ -548,7 +550,7 @@ func TestManagedProcessParamsBecomeEnv(t *testing.T) {
 		Command:    []string{"x"},
 	}
 	t.Setenv("SEP5_TOKEN", "resolved")
-	env := rig.backend.launchSpec(d, "cred").Env
+	env := rig.lifecycle.launchSpec(d, "cred").Env
 	if env["TOKEN"] != "resolved" || env["ROOT"] != "/data" {
 		t.Fatalf("env = %+v", env)
 	}
@@ -614,10 +616,10 @@ func TestUpdateEditsDeclarationOnly(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
-	before, _, _ := rig.backend.Get("w1")
+	before, _, _ := rig.manifest.Get("w1")
 
 	label := "值班"
-	info, err := rig.backend.Update(ctx, "w1", coreworker.WorkerPatch{
+	info, err := rig.manifest.Update(ctx, "w1", coreworker.WorkerPatch{
 		Label:  &label,
 		Tags:   []string{"ops"},
 		Params: map[string]any{"name": "b"},
@@ -635,7 +637,7 @@ func TestUpdateEditsDeclarationOnly(t *testing.T) {
 
 	// An omitted field is unchanged; an empty params object clears it.
 	desc := "note"
-	if _, err := rig.backend.Update(ctx, "w1", coreworker.WorkerPatch{Description: &desc}); err != nil {
+	if _, err := rig.manifest.Update(ctx, "w1", coreworker.WorkerPatch{Description: &desc}); err != nil {
 		t.Fatalf("Update description: %v", err)
 	}
 	d, _, _ = rig.manifests.Get("w1")
@@ -644,16 +646,16 @@ func TestUpdateEditsDeclarationOnly(t *testing.T) {
 	}
 	// A params patch MERGES: an unrelated key survives, an empty patch is a no-op
 	// (omission must not delete), and a nil value clears exactly that key.
-	if _, err := rig.backend.Update(ctx, "w1", coreworker.WorkerPatch{Params: map[string]any{"note": "keep"}}); err != nil {
+	if _, err := rig.manifest.Update(ctx, "w1", coreworker.WorkerPatch{Params: map[string]any{"note": "keep"}}); err != nil {
 		t.Fatalf("Update add param: %v", err)
 	}
-	if _, err := rig.backend.Update(ctx, "w1", coreworker.WorkerPatch{Params: map[string]any{}}); err != nil {
+	if _, err := rig.manifest.Update(ctx, "w1", coreworker.WorkerPatch{Params: map[string]any{}}); err != nil {
 		t.Fatalf("Update empty params: %v", err)
 	}
 	if d, _, _ = rig.manifests.Get("w1"); d.Params["name"] != "b" || d.Params["note"] != "keep" {
 		t.Fatalf("empty patch cleared params: %+v", d.Params)
 	}
-	if _, err := rig.backend.Update(ctx, "w1", coreworker.WorkerPatch{Params: map[string]any{"name": nil}}); err != nil {
+	if _, err := rig.manifest.Update(ctx, "w1", coreworker.WorkerPatch{Params: map[string]any{"name": nil}}); err != nil {
 		t.Fatalf("Update clear key: %v", err)
 	}
 	if d, _, _ = rig.manifests.Get("w1"); d.Params["note"] != "keep" {
@@ -666,7 +668,7 @@ func TestUpdateEditsDeclarationOnly(t *testing.T) {
 	// Validation runs on the result: an invalid label is refused and nothing is
 	// written.
 	bad := " padded"
-	if _, err := rig.backend.Update(ctx, "w1", coreworker.WorkerPatch{Label: &bad}); err == nil {
+	if _, err := rig.manifest.Update(ctx, "w1", coreworker.WorkerPatch{Label: &bad}); err == nil {
 		t.Fatal("invalid label accepted")
 	}
 	if d, _, _ = rig.manifests.Get("w1"); d.Label != "值班" {
@@ -674,7 +676,7 @@ func TestUpdateEditsDeclarationOnly(t *testing.T) {
 	}
 
 	// An unknown id is an error, not a silent create.
-	if _, err := rig.backend.Update(ctx, "nope", coreworker.WorkerPatch{}); err == nil {
+	if _, err := rig.manifest.Update(ctx, "nope", coreworker.WorkerPatch{}); err == nil {
 		t.Fatal("updating an undeclared worker succeeded")
 	}
 }
@@ -689,7 +691,7 @@ func TestUpdateRejectsUnreadParams(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
-	_, err := rig.backend.Update(ctx, "w1", coreworker.WorkerPatch{Params: map[string]any{"typo": 1}})
+	_, err := rig.manifest.Update(ctx, "w1", coreworker.WorkerPatch{Params: map[string]any{"typo": 1}})
 	if err == nil || !strings.Contains(err.Error(), "typo") {
 		t.Fatalf("err = %v, want the param contract to reject %q", err, "typo")
 	}
@@ -719,7 +721,7 @@ func TestArchiveRoundTrip(t *testing.T) {
 	if got, _ := rig.manifests.List(true); len(got) != 1 || got[0].ID != "w1" {
 		t.Fatalf("archived = %v", got)
 	}
-	if got := rig.backend.List(true); len(got) != 1 || got[0].ID != "w1" {
+	if got := rig.manifest.List(true); len(got) != 1 || got[0].ID != "w1" {
 		t.Fatalf("catalog archived = %v", got)
 	}
 	if _, ok := rig.registry.Lookup("w1"); ok {
@@ -728,12 +730,12 @@ func TestArchiveRoundTrip(t *testing.T) {
 	if _, ok := rig.bus.Lookup("w1"); !ok {
 		t.Fatal("durable identity must survive archive so a restore keeps its grants")
 	}
-	if info, ok, _ := rig.backend.Get("w1"); ok {
+	if info, ok, _ := rig.manifest.Get("w1"); ok {
 		t.Fatalf("archived worker still in the active catalog: %+v", info)
 	}
 	// Catalog.List must not leak it either: archiving keeps a suspended entry (so a
 	// restore can resume its snapshot), and that entry must stay invisible.
-	for _, info := range rig.backend.List(false) {
+	for _, info := range rig.manifest.List(false) {
 		if info.ID == "w1" {
 			t.Fatalf("archived worker still listed: %+v", info)
 		}
@@ -745,7 +747,7 @@ func TestArchiveRoundTrip(t *testing.T) {
 	if _, ok, _ := rig.manifests.Get("w1"); !ok {
 		t.Fatal("declaration not restored")
 	}
-	if info, ok, _ := rig.backend.Get("w1"); !ok || info.State != "running" {
+	if info, ok, _ := rig.manifest.Get("w1"); !ok || info.State != "running" {
 		t.Fatalf("restored worker = %+v, ok=%v; want running", info, ok)
 	}
 	if _, ok := rig.registry.Lookup("w1"); !ok {
@@ -827,7 +829,7 @@ func TestListSplitsActiveAndArchived(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("Create w2: %v", err)
 	}
-	active := rig.backend.List(false)
+	active := rig.manifest.List(false)
 	if len(active) != 2 {
 		t.Fatalf("active = %+v", active)
 	}
@@ -843,14 +845,14 @@ func TestListSplitsActiveAndArchived(t *testing.T) {
 	if err := rig.archive(ctx, "w2", true); err != nil {
 		t.Fatalf("Archive: %v", err)
 	}
-	if got := rig.backend.List(false); len(got) != 1 || got[0].ID != "w1" {
+	if got := rig.manifest.List(false); len(got) != 1 || got[0].ID != "w1" {
 		t.Fatalf("active after archive = %+v", got)
 	}
-	archived := rig.backend.List(true)
+	archived := rig.manifest.List(true)
 	if len(archived) != 1 || archived[0].ID != "w2" || !archived[0].Archived {
 		t.Fatalf("archived = %+v", archived)
 	}
-	if _, ok, _ := rig.backend.Get("w2"); ok {
+	if _, ok, _ := rig.manifest.Get("w2"); ok {
 		t.Fatal("an archived worker must not appear in the active Get")
 	}
 }
@@ -920,7 +922,7 @@ func TestUpdateSubscribeReplacesAndNilKeeps(t *testing.T) {
 	if err := rig.bus.UpdateACL("w1", nil, []event.EventPattern{{Type: "*"}}); err != nil {
 		t.Fatalf("seed SubscribeAllow: %v", err)
 	}
-	info, err := rig.backend.Update(ctx, "w1", coreworker.WorkerPatch{Subscribe: sub})
+	info, err := rig.manifest.Update(ctx, "w1", coreworker.WorkerPatch{Subscribe: sub})
 	if err != nil {
 		t.Fatalf("Update subscribe: %v", err)
 	}
@@ -933,17 +935,70 @@ func TestUpdateSubscribeReplacesAndNilKeeps(t *testing.T) {
 	}
 	// An omitted Subscribe (nil) leaves the declaration unchanged.
 	label := "x"
-	if _, err := rig.backend.Update(ctx, "w1", coreworker.WorkerPatch{Label: &label}); err != nil {
+	if _, err := rig.manifest.Update(ctx, "w1", coreworker.WorkerPatch{Label: &label}); err != nil {
 		t.Fatalf("Update label: %v", err)
 	}
 	if d, _, _ = rig.manifests.Get("w1"); len(d.Subscribe) != 2 {
 		t.Fatalf("nil subscribe cleared it: %+v", d.Subscribe)
 	}
 	// A non-nil empty slice clears it.
-	if _, err := rig.backend.Update(ctx, "w1", coreworker.WorkerPatch{Subscribe: []event.EventPattern{}}); err != nil {
+	if _, err := rig.manifest.Update(ctx, "w1", coreworker.WorkerPatch{Subscribe: []event.EventPattern{}}); err != nil {
 		t.Fatalf("Update clear subscribe: %v", err)
 	}
 	if d, _, _ = rig.manifests.Get("w1"); len(d.Subscribe) != 0 {
 		t.Fatalf("empty subscribe did not clear: %+v", d.Subscribe)
+	}
+}
+
+func TestConfigPatcherMapsFieldsAndEnforcesSubscribeAllow(t *testing.T) {
+	rig := newTestRig(t)
+	ctx := context.Background()
+	if _, err := rig.create(ctx, coreworker.WorkerSpec{
+		WorkerConfig: coreworker.WorkerConfig{ID: "w1", Type: "fake", Params: map[string]any{"name": "one"}},
+	}); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if err := rig.bus.UpdateACL("w1", nil, []event.EventPattern{{Type: "*"}}); err != nil {
+		t.Fatalf("seed SubscribeAllow: %v", err)
+	}
+	patcher := rig.cp.ConfigPatcher("w1")
+	if patcher == nil {
+		t.Fatal("ConfigPatcher returned nil")
+	}
+	err := patcher.PatchConfig(ctx, map[string]any{
+		"label":       "Renamed",
+		"description": "desc",
+		"tags":        []string{"ops/backup"},
+		"subscribe":   []event.EventPattern{event.NewPattern("worker.health")},
+		"note":        "kept as param",
+	})
+	if err != nil {
+		t.Fatalf("PatchConfig: %v", err)
+	}
+	info, ok, err := rig.manifest.Get("w1")
+	if err != nil || !ok {
+		t.Fatalf("Get: ok=%v err=%v", ok, err)
+	}
+	if info.Label != "Renamed" || info.Description != "desc" || len(info.Tags) != 1 || info.Tags[0] != "ops/backup" {
+		t.Fatalf("metadata not patched: %+v", info)
+	}
+	if len(info.Subscribe) != 1 || info.Subscribe[0].Type != "worker.health" {
+		t.Fatalf("Subscribe = %+v, want worker.health", info.Subscribe)
+	}
+	if info.Params["note"] != "kept as param" {
+		t.Fatalf("params = %+v, want note param", info.Params)
+	}
+
+	if err := rig.bus.UpdateACL("w1", nil, []event.EventPattern{event.NewPattern("worker.health")}); err != nil {
+		t.Fatalf("narrow SubscribeAllow: %v", err)
+	}
+	if err := patcher.PatchConfig(ctx, map[string]any{
+		"subscribe": []event.EventPattern{event.NewPattern("worker.input")},
+	}); err == nil {
+		t.Fatal("patch with uncovered subscribe succeeded")
+	}
+	info, _, _ = rig.manifest.Get("w1")
+	if len(info.Subscribe) != 1 || info.Subscribe[0].Type != "worker.health" {
+		t.Fatalf("failed patch changed Subscribe: %+v", info.Subscribe)
 	}
 }

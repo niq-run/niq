@@ -60,7 +60,7 @@ func buildMCPSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (corewo
 			// Runtime add/remove/update write their result into the declaration
 			// (params), not the worker's state: one source of truth, and the
 			// declaration's write path validates the references.
-			PatchConfig: ctx.ParamsPatch(id),
+			PatchConfig: ctx.ConfigPatch(id),
 		})
 	}
 	cfg.ID = id

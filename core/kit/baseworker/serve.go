@@ -49,6 +49,7 @@ type busState struct {
 
 	serving bool
 	cancel  context.CancelFunc
+	inbox   *Inbox
 }
 
 func (w *BaseWorker) bus() *busState {
@@ -101,24 +102,12 @@ func (w *BaseWorker) Broadcast(ctx context.Context, evt event.Event) error {
 // Serve consumes the event stream in the calling goroutine until ctx is done or
 // the bus closes it. Every event goes through Step.
 func (w *BaseWorker) Serve(ctx context.Context) error {
-	if w.Channel == nil {
-		return fmt.Errorf("baseworker: %s has no bus channel", w.ID())
-	}
-	ch, err := w.Channel.Receive(ctx)
+	in, err := w.OpenInbox(ctx)
 	if err != nil {
-		return fmt.Errorf("baseworker: %s receive: %w", w.ID(), err)
+		return err
 	}
-	for {
-		select {
-		case evt, ok := <-ch:
-			if !ok {
-				return nil
-			}
-			w.Step(evt)
-		case <-ctx.Done():
-			return nil
-		}
-	}
+	w.serveSteps(ctx, in)
+	return nil
 }
 
 // StartServing joins the bus in the background: it announces presence and runs
@@ -142,10 +131,10 @@ func (w *BaseWorker) StartServing(ctx context.Context) error {
 		return fmt.Errorf("baseworker: %s has no bus channel", w.ID())
 	}
 	runCtx, cancel := context.WithCancel(ctx)
-	ch, err := w.Channel.Receive(runCtx)
+	in, err := w.OpenInbox(runCtx)
 	if err != nil {
 		cancel()
-		return fmt.Errorf("baseworker: %s receive: %w", w.ID(), err)
+		return err
 	}
 
 	b.mu.Lock()
@@ -174,11 +163,11 @@ func (w *BaseWorker) StartServing(ctx context.Context) error {
 	// suspended) worker stops signalling with its loop.
 	w.StartDurableLoop(runCtx)
 
-	go w.serveLoop(runCtx, ch)
+	go w.serveLoop(runCtx, in)
 	return nil
 }
 
-func (w *BaseWorker) serveLoop(ctx context.Context, ch <-chan event.Event) {
+func (w *BaseWorker) serveLoop(ctx context.Context, in *Inbox) {
 	defer func() {
 		b := w.bus()
 		b.mu.Lock()
@@ -186,17 +175,7 @@ func (w *BaseWorker) serveLoop(ctx context.Context, ch <-chan event.Event) {
 		b.cancel = nil
 		b.mu.Unlock()
 	}()
-	for {
-		select {
-		case evt, ok := <-ch:
-			if !ok {
-				return
-			}
-			w.Step(evt)
-		case <-ctx.Done():
-			return
-		}
-	}
+	w.serveSteps(ctx, in)
 }
 
 // StopServing stops the loop, unblocks in-flight requests and detaches every

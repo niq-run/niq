@@ -16,9 +16,9 @@ import (
 // checked.
 func TestCreateRejectsMissingVaultReference(t *testing.T) {
 	rig := newTestRig(t)
-	rig.backend.secrets = credentials.New(t.TempDir())
+	rig.local.secrets = credentials.New(t.TempDir())
 
-	_, err := rig.backend.Create(context.Background(), coreworker.WorkerSpec{
+	_, err := rig.manifest.Create(context.Background(), coreworker.WorkerSpec{
 		WorkerConfig: coreworker.WorkerConfig{
 			ID:   "w1",
 			Type: "fake",
@@ -40,9 +40,9 @@ func TestCreatePersistsReferencesAndLiteralsAsGiven(t *testing.T) {
 	if err := v.Put("present", "real-value"); err != nil {
 		t.Fatal(err)
 	}
-	rig.backend.secrets = v
+	rig.local.secrets = v
 
-	if _, err := rig.backend.Create(context.Background(), coreworker.WorkerSpec{
+	if _, err := rig.manifest.Create(context.Background(), coreworker.WorkerSpec{
 		WorkerConfig: coreworker.WorkerConfig{
 			ID:   "w2",
 			Type: "fake",
@@ -61,7 +61,7 @@ func TestCreatePersistsReferencesAndLiteralsAsGiven(t *testing.T) {
 
 	// A literal is accepted and left alone (conversion to a reference is a UI
 	// action, not a write-path side effect).
-	if _, err := rig.backend.Create(context.Background(), coreworker.WorkerSpec{
+	if _, err := rig.manifest.Create(context.Background(), coreworker.WorkerSpec{
 		WorkerConfig: coreworker.WorkerConfig{
 			ID:     "w3",
 			Type:   "fake",
@@ -85,19 +85,19 @@ func TestUpdateRejectsMissingFileReference(t *testing.T) {
 	if err := os.WriteFile(ok, []byte("v"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	rig.backend.secrets = credentials.New(filepath.Join(dir, "store"))
+	rig.local.secrets = credentials.New(filepath.Join(dir, "store"))
 
-	if _, err := rig.backend.Create(context.Background(), coreworker.WorkerSpec{
+	if _, err := rig.manifest.Create(context.Background(), coreworker.WorkerSpec{
 		WorkerConfig: coreworker.WorkerConfig{ID: "w4", Type: "fake", Params: map[string]any{"name": "delta"}},
 	}); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
-	if _, err := rig.backend.Update(context.Background(), "w4", coreworker.WorkerPatch{
+	if _, err := rig.manifest.Update(context.Background(), "w4", coreworker.WorkerPatch{
 		Params: map[string]any{"note": "file:////" + ok},
 	}); err != nil {
 		t.Fatalf("Update with a readable file: %v", err)
 	}
-	_, err := rig.backend.Update(context.Background(), "w4", coreworker.WorkerPatch{
+	_, err := rig.manifest.Update(context.Background(), "w4", coreworker.WorkerPatch{
 		Params: map[string]any{"note": "file:////" + filepath.Join(dir, "nope")},
 	})
 	if err == nil {
@@ -113,14 +113,14 @@ func TestCreateValidatesNestedReferences(t *testing.T) {
 	if err := v.Put("present", "real"); err != nil {
 		t.Fatal(err)
 	}
-	rig.backend.secrets = v
+	rig.local.secrets = v
 
 	nested := func(ref string) map[string]any {
 		return map[string]any{"servers": []any{
 			map[string]any{"name": "gh", "headers": map[string]any{"Authorization": ref}},
 		}}
 	}
-	if _, err := rig.backend.Create(context.Background(), coreworker.WorkerSpec{
+	if _, err := rig.manifest.Create(context.Background(), coreworker.WorkerSpec{
 		WorkerConfig: coreworker.WorkerConfig{
 			ID: "w5", Type: "fake",
 			Params: map[string]any{"name": "eps", "note": nested("vault://missing")},
@@ -129,7 +129,7 @@ func TestCreateValidatesNestedReferences(t *testing.T) {
 		t.Fatalf("err = %v, want a path-specific missing-credential error", err)
 	}
 
-	if _, err := rig.backend.Create(context.Background(), coreworker.WorkerSpec{
+	if _, err := rig.manifest.Create(context.Background(), coreworker.WorkerSpec{
 		WorkerConfig: coreworker.WorkerConfig{
 			ID: "w6", Type: "fake",
 			Params: map[string]any{"name": "eps", "note": nested("vault://present")},

@@ -243,8 +243,17 @@ func (w *Worker) Start(ctx context.Context) error {
 	w.cancel = cancel
 	w.started = true
 	w.mu.Unlock()
-	busCh, _ := w.Channel.Receive(runCtx)
-	go w.watch(runCtx, busCh)
+	inbox, err := w.OpenInbox(runCtx)
+	if err != nil {
+		cancel()
+		w.mu.Lock()
+		w.started = false
+		w.cancel = nil
+		w.runCtx = nil
+		w.mu.Unlock()
+		return err
+	}
+	go w.watch(runCtx, inbox)
 	w.AnnounceReady()
 	return nil
 }
@@ -283,8 +292,8 @@ func (w *Worker) Restore([]byte) error      { return nil }
 
 func (f *flow) statusPending() bool { return f != nil && f.Status == flowPending }
 
-func (w *Worker) watch(ctx context.Context, busCh <-chan event.Event) {
-	w.ServeEvents(ctx, busCh, func(_ context.Context, evt event.Event) {
+func (w *Worker) watch(ctx context.Context, inbox *baseworker.Inbox) {
+	w.ServeInbox(ctx, inbox, func(_ context.Context, evt event.Event) {
 		// Step resolves replies to our own requests (the prompt ack) before
 		// dispatching extensions, unlike DispatchExtension alone.
 		w.Step(evt)

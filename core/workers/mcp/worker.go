@@ -333,8 +333,17 @@ func (w *Worker) Start(ctx context.Context) error {
 	// assembly layer installed no callback).
 	w.StartDurableLoop(runCtx)
 
-	busCh, _ := w.Channel.Receive(runCtx)
-	go w.watch(runCtx, busCh)
+	inbox, err := w.OpenInbox(runCtx)
+	if err != nil {
+		cancel()
+		w.mu.Lock()
+		w.started = false
+		w.cancel = nil
+		w.runCtx = nil
+		w.mu.Unlock()
+		return err
+	}
+	go w.watch(runCtx, inbox)
 	w.AnnounceReady()
 	return nil
 }
@@ -381,8 +390,8 @@ func (w *Worker) Restore(state []byte) error {
 	return nil
 }
 
-func (w *Worker) watch(ctx context.Context, busCh <-chan event.Event) {
-	w.ServeEvents(ctx, busCh, func(_ context.Context, evt event.Event) { w.process(evt) })
+func (w *Worker) watch(ctx context.Context, inbox *baseworker.Inbox) {
+	w.ServeInbox(ctx, inbox, func(_ context.Context, evt event.Event) { w.process(evt) })
 }
 
 func (w *Worker) process(evt event.Event) {

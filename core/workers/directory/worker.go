@@ -110,8 +110,12 @@ func (w *DirectoryWorker) Start(ctx context.Context) error {
 	probe.Transient = true // presence: live-only, not durable history
 	w.healthProbeID = probe.ID
 
-	busCh, _ := w.Channel.Receive(runCtx)
-	go w.watch(runCtx, busCh)
+	inbox, err := w.OpenInbox(runCtx)
+	if err != nil {
+		cancelFn()
+		return err
+	}
+	go w.watch(runCtx, inbox)
 	w.AnnounceReady()
 	w.rememberSelf()
 	if err := w.Channel.Broadcast(context.Background(), probe); err != nil {
@@ -141,8 +145,8 @@ func (w *DirectoryWorker) Stop() error {
 func (w *DirectoryWorker) Snapshot() ([]byte, error) { return nil, nil }
 func (w *DirectoryWorker) Restore([]byte) error      { return nil }
 
-func (w *DirectoryWorker) watch(ctx context.Context, busCh <-chan event.Event) {
-	w.ServeEvents(ctx, busCh, func(_ context.Context, evt event.Event) { w.process(evt) })
+func (w *DirectoryWorker) watch(ctx context.Context, inbox *baseworker.Inbox) {
+	w.ServeInbox(ctx, inbox, func(_ context.Context, evt event.Event) { w.process(evt) })
 }
 
 func (w *DirectoryWorker) process(evt event.Event) {

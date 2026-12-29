@@ -1,8 +1,8 @@
-// The worker lifecycle backend: one place that owns every worker's lifecycle,
-// whatever its placement. It is what the host worker calls over the bus, and
-// what the control plane drives at startup and shutdown — so a spawn from an
-// agent, a start button in the WebUI and a recovery on boot all walk the same
-// code path.
+// Standalone worker control internals: the shared local state plus the two
+// contract implementations built on it — manifestController (declarations) and
+// lifecycleController (activation/suspension/process lifecycle). The host
+// worker consumes only those two contracts, and the control plane drives the
+// same paths at startup and shutdown.
 package worker
 
 import (
@@ -26,8 +26,8 @@ import (
 	"github.com/niq-run/niq/core/runtime/lifecycle"
 )
 
-// backendConfig is everything the lifecycle needs. Every dependency is an
-// interface or a value the assembly layer owns; the backend itself decides
+// backendConfig is everything the local controllers need. Every dependency is
+// an interface or a value the assembly layer owns; the controllers decide
 // nothing about where the project file or the event bus live.
 type backendConfig struct {
 	// ProjectID labels lifecycle log lines when several projects share one
@@ -60,9 +60,10 @@ type backendConfig struct {
 	Secrets credentials.Resolver
 }
 
-// workerHostBackend implements core worker.Backend over the instance manager,
-// the process supervisor, the manifest store and the bus control plane.
-type workerHostBackend struct {
+// localState holds the dependencies and shared low-level state used by the
+// local ManifestController and LifecycleController. It is an implementation
+// detail shared through embedding, not a public facade.
+type localState struct {
 	projectID  string
 	manager    *lifecycle.Controller
 	types      *builtin.Registry
@@ -101,8 +102,8 @@ type builtinEntry struct {
 	hosted bool
 }
 
-// newBackend wires a lifecycle backend.
-func newBackend(cfg backendConfig) *workerHostBackend {
+// newLocalState wires the shared low-level state for the local controllers.
+func newLocalState(cfg backendConfig) *localState {
 	logf := cfg.Logf
 	if logf == nil {
 		logf = log.Printf
@@ -111,7 +112,7 @@ func newBackend(cfg backendConfig) *workerHostBackend {
 	if secrets == nil {
 		secrets = credentials.Fallback{}
 	}
-	return &workerHostBackend{
+	return &localState{
 		projectID:  cfg.ProjectID,
 		manager:    cfg.Manager,
 		types:      cfg.Types,
@@ -131,7 +132,7 @@ func newBackend(cfg backendConfig) *workerHostBackend {
 }
 
 // idLock returns the per-worker mutex for id.
-func (b *workerHostBackend) idLock(id string) *sync.Mutex {
+func (b *localState) idLock(id string) *sync.Mutex {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	l, ok := b.locks[id]
@@ -144,7 +145,7 @@ func (b *workerHostBackend) idLock(id string) *sync.Mutex {
 
 // markProtected records the ids that may never be suspended, restarted,
 // archived or destroyed.
-func (b *workerHostBackend) markProtected(ids []string) {
+func (b *localState) markProtected(ids []string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for _, id := range ids {
@@ -153,18 +154,18 @@ func (b *workerHostBackend) markProtected(ids []string) {
 }
 
 // Protected implements worker.Lifecycle.
-func (b *workerHostBackend) Protected(id string) bool { return b.isProtected(id) }
+func (b *manifestController) Protected(id string) bool { return b.isProtected(id) }
 
-func (b *workerHostBackend) isProtected(id string) bool {
+func (b *localState) isProtected(id string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.protected[id]
 }
 
 // addBuiltin records a synthetic roster entry for an assembly-provided worker.
-// A protected builtin is also added to the backend's protected set, so host
+// A protected builtin is also added to the local protected set, so host
 // lifecycle verbs refuse it even before the first recovery pass.
-func (b *workerHostBackend) addBuiltin(info coreworker.WorkerInfo, hosted bool) {
+func (b *localState) addBuiltin(info coreworker.WorkerInfo, hosted bool) {
 	info.Builtin = true
 	info.Placement = coreworker.PlacementInProcess
 	b.builtinsMu.Lock()
@@ -178,19 +179,19 @@ func (b *workerHostBackend) addBuiltin(info coreworker.WorkerInfo, hosted bool) 
 	}
 }
 
-func (b *workerHostBackend) builtin(id string) (builtinEntry, bool) {
+func (b *localState) builtin(id string) (builtinEntry, bool) {
 	b.builtinsMu.RLock()
 	defer b.builtinsMu.RUnlock()
 	e, ok := b.builtins[id]
 	return e, ok
 }
 
-func (b *workerHostBackend) isBuiltin(id string) bool {
+func (b *localState) isBuiltin(id string) bool {
 	_, ok := b.builtin(id)
 	return ok
 }
 
-func (b *workerHostBackend) builtinInfo(e builtinEntry) coreworker.WorkerInfo {
+func (b *localState) builtinInfo(e builtinEntry) coreworker.WorkerInfo {
 	vi := e.info
 	vi.Builtin = true
 	vi.Placement = coreworker.PlacementInProcess
@@ -210,7 +211,7 @@ func (b *workerHostBackend) builtinInfo(e builtinEntry) coreworker.WorkerInfo {
 	return vi
 }
 
-func (b *workerHostBackend) builtinInfos() []coreworker.WorkerInfo {
+func (b *localState) builtinInfos() []coreworker.WorkerInfo {
 	b.builtinsMu.RLock()
 	list := append([]string(nil), b.builtinList...)
 	b.builtinsMu.RUnlock()
@@ -235,7 +236,7 @@ func placementOfSpec(spec coreworker.WorkerSpec) coreworker.Placement {
 
 // Create records a declaration for a worker. It does not start an instance or
 // provision a credential; callers compose activation through EnsureActive.
-func (b *workerHostBackend) Create(ctx context.Context, spec coreworker.WorkerSpec) (coreworker.WorkerInfo, error) {
+func (b *manifestController) Create(ctx context.Context, spec coreworker.WorkerSpec) (coreworker.WorkerInfo, error) {
 	placement := placementOfSpec(spec)
 	if err := b.validateCreate(spec, placement); err != nil {
 		return coreworker.WorkerInfo{}, err
@@ -293,7 +294,7 @@ func validateWorkerID(id string) error {
 	return nil
 }
 
-func (b *workerHostBackend) validateCreate(spec coreworker.WorkerSpec, placement coreworker.Placement) error {
+func (b *manifestController) validateCreate(spec coreworker.WorkerSpec, placement coreworker.Placement) error {
 	if spec.Type == "" {
 		return fmt.Errorf("type is required")
 	}
@@ -385,7 +386,7 @@ func validateProcessLaunch(spec coreworker.WorkerSpec) error {
 // a credential into the in-memory identity tier and returns. The worker
 // disappears when its connection closes (the assembly revokes temp identities on
 // worker.gone), so session-scoped helpers do not accumulate.
-func (b *workerHostBackend) createEphemeral(spec coreworker.WorkerSpec) (coreworker.WorkerInfo, error) {
+func (b *manifestController) createEphemeral(spec coreworker.WorkerSpec) (coreworker.WorkerInfo, error) {
 	if spec.ID == "" {
 		return coreworker.WorkerInfo{}, fmt.Errorf("ephemeral worker requires an id")
 	}
@@ -437,7 +438,7 @@ func (b *workerHostBackend) createEphemeral(spec coreworker.WorkerSpec) (corewor
 // (JSON null clears). A call that repoints one field therefore cannot clobber
 // the rest by omission, which is what makes a self-service edit (a niq worker
 // repointing its link) safe against a concurrent edit made elsewhere.
-func (b *workerHostBackend) Update(_ context.Context, id string, patch coreworker.WorkerPatch) (coreworker.WorkerInfo, error) {
+func (b *manifestController) Update(_ context.Context, id string, patch coreworker.WorkerPatch) (coreworker.WorkerInfo, error) {
 	l := b.idLock(id)
 	l.Lock()
 	defer l.Unlock()
@@ -505,7 +506,7 @@ func (b *workerHostBackend) Update(_ context.Context, id string, patch coreworke
 
 // validateSubscribe checks every runtime subscription is covered by the
 // identity's durable SubscribeAllow.
-func (b *workerHostBackend) validateSubscribe(id string, patterns []event.EventPattern) error {
+func (b *manifestController) validateSubscribe(id string, patterns []event.EventPattern) error {
 	if b.bus == nil {
 		return nil
 	}
@@ -529,17 +530,17 @@ func (b *workerHostBackend) validateSubscribe(id string, patterns []event.EventP
 }
 
 // manifestFromSpec lowers a spec into a manifest for THIS project, resolving
-// the template-layer "{project}" placeholder. Every manifest the backend writes
+// the template-layer "{project}" placeholder. Every manifest the controller writes
 // goes through it, so a worker created from a form and a worker seeded from a
 // template end up with identical, fully-resolved params.
-func (b *workerHostBackend) manifestFromSpec(spec coreworker.WorkerSpec) Manifest {
+func (b *localState) manifestFromSpec(spec coreworker.WorkerSpec) Manifest {
 	return Instantiate(ManifestFromSpec(spec), b.projectID)
 }
 
 // validateParams checks a manifest's params against whatever consumes them: a
 // type's builder for in-process workers, the child environment for
 // managed-process, and nothing at all for a self-started worker.
-func (b *workerHostBackend) validateParams(m Manifest) error {
+func (b *localState) validateParams(m Manifest) error {
 	switch PlacementOf(m) {
 	case coreworker.PlacementUnmanagedProcess:
 		if len(m.Params) > 0 {
@@ -565,7 +566,7 @@ func (b *workerHostBackend) validateParams(m Manifest) error {
 // (mcp's servers[].headers). It is driven by the reference syntax itself, not by
 // a per-type declaration: a schema field saying "this is secret" would have to
 // be matched by every writer, and the value already says so.
-func (b *workerHostBackend) checkParamRefs(params map[string]any) error {
+func (b *localState) checkParamRefs(params map[string]any) error {
 	if b.secrets == nil || len(params) == 0 {
 		return nil
 	}
@@ -596,7 +597,7 @@ func (b *workerHostBackend) checkParamRefs(params map[string]any) error {
 // Archive moves a declaration in or out of the archived set. It does not stop
 // or start the runtime instance; callers compose LifecycleController.Deactivate
 // before archiving and EnsureActive after restoring.
-func (b *workerHostBackend) Archive(_ context.Context, id string, archived bool) error {
+func (b *manifestController) Archive(_ context.Context, id string, archived bool) error {
 	l := b.idLock(id)
 	l.Lock()
 	defer l.Unlock()
@@ -632,7 +633,7 @@ func (b *workerHostBackend) Archive(_ context.Context, id string, archived bool)
 
 // suspend / resume are the placement switchboards shared by the exported
 // lifecycle methods and by Archive, which must not re-take the id lock.
-func (b *workerHostBackend) suspend(id string) error {
+func (b *lifecycleController) suspend(id string) error {
 	m, err := b.manifest(id)
 	if err != nil {
 		if b.manager != nil && b.manager.Has(id) {
@@ -656,7 +657,7 @@ func (b *workerHostBackend) suspend(id string) error {
 	}
 }
 
-func (b *workerHostBackend) resume(ctx context.Context, id string) error {
+func (b *lifecycleController) resume(ctx context.Context, id string) error {
 	m, err := b.manifest(id)
 	if err != nil {
 		return err
@@ -689,7 +690,7 @@ func (b *workerHostBackend) resume(ctx context.Context, id string) error {
 // dropRuntimeIdentity removes a worker's live bus channel and runtime registry
 // projection, keeping the durable identity and its grants intact. Used when an
 // archived worker leaves the running swarm; EnsureActive re-projects it.
-func (b *workerHostBackend) dropRuntimeIdentity(id string) {
+func (b *localState) dropRuntimeIdentity(id string) {
 	if b.engine != nil && b.engine.Channel(id) != nil {
 		b.engine.Disconnect(id)
 	}
@@ -702,7 +703,7 @@ func (b *workerHostBackend) dropRuntimeIdentity(id string) {
 	}
 }
 
-func (b *workerHostBackend) manifest(id string) (*Manifest, error) {
+func (b *localState) manifest(id string) (*Manifest, error) {
 	m, ok, err := b.manifests.Get(id)
 	if err != nil {
 		return nil, err
@@ -713,7 +714,7 @@ func (b *workerHostBackend) manifest(id string) (*Manifest, error) {
 	return nil, fmt.Errorf("worker %s is not declared", id)
 }
 
-func (b *workerHostBackend) EnsureActive(ctx context.Context, id string, _ coreworker.WakeReason) (coreworker.Activation, error) {
+func (b *lifecycleController) EnsureActive(ctx context.Context, id string, _ coreworker.WakeReason) (coreworker.Activation, error) {
 	l := b.idLock(id)
 	l.Lock()
 	defer l.Unlock()
@@ -750,7 +751,7 @@ func (b *workerHostBackend) EnsureActive(ctx context.Context, id string, _ corew
 	return coreworker.Activation{WorkerID: id}, nil
 }
 
-func (b *workerHostBackend) managerRunning(id string) bool {
+func (b *lifecycleController) managerRunning(id string) bool {
 	if b.manager == nil {
 		return false
 	}
@@ -762,7 +763,7 @@ func (b *workerHostBackend) managerRunning(id string) bool {
 	return false
 }
 
-func (b *workerHostBackend) Deactivate(_ context.Context, id string) error {
+func (b *lifecycleController) Deactivate(_ context.Context, id string) error {
 	l := b.idLock(id)
 	l.Lock()
 	defer l.Unlock()
@@ -794,14 +795,14 @@ func (b *workerHostBackend) Deactivate(_ context.Context, id string) error {
 	return nil
 }
 
-func (b *workerHostBackend) Checkpoint(_ context.Context, id string) error {
+func (b *lifecycleController) Checkpoint(_ context.Context, id string) error {
 	if b.manager == nil {
 		return fmt.Errorf("worker %s: no instance manager", id)
 	}
 	return b.manager.Checkpoint(id)
 }
 
-func (b *workerHostBackend) Suspend(_ context.Context, id string) error {
+func (b *lifecycleController) Suspend(_ context.Context, id string) error {
 	l := b.idLock(id)
 	l.Lock()
 	defer l.Unlock()
@@ -830,7 +831,7 @@ func (b *workerHostBackend) Suspend(_ context.Context, id string) error {
 	}
 }
 
-func (b *workerHostBackend) Resume(ctx context.Context, id string) error {
+func (b *lifecycleController) Resume(ctx context.Context, id string) error {
 	l := b.idLock(id)
 	l.Lock()
 	defer l.Unlock()
@@ -840,7 +841,7 @@ func (b *workerHostBackend) Resume(ctx context.Context, id string) error {
 	return b.resume(ctx, id)
 }
 
-func (b *workerHostBackend) Restart(ctx context.Context, id string) error {
+func (b *lifecycleController) Restart(ctx context.Context, id string) error {
 	l := b.idLock(id)
 	l.Lock()
 	defer l.Unlock()
@@ -871,7 +872,7 @@ func (b *workerHostBackend) Restart(ctx context.Context, id string) error {
 	}
 }
 
-func (b *workerHostBackend) Destroy(_ context.Context, id string) error {
+func (b *lifecycleController) Destroy(_ context.Context, id string) error {
 	l := b.idLock(id)
 	l.Lock()
 	defer l.Unlock()
@@ -902,7 +903,7 @@ func (b *workerHostBackend) Destroy(_ context.Context, id string) error {
 
 // Delete removes a declaration and unregisters its durable bus identity. The
 // runtime instance must already be torn down by LifecycleController.Destroy.
-func (b *workerHostBackend) Delete(_ context.Context, id string) error {
+func (b *manifestController) Delete(_ context.Context, id string) error {
 	l := b.idLock(id)
 	l.Lock()
 	defer l.Unlock()
@@ -929,7 +930,7 @@ func (b *workerHostBackend) Delete(_ context.Context, id string) error {
 
 // ── Manifest read side ──
 
-func (b *workerHostBackend) infoFor(m *Manifest) coreworker.WorkerInfo {
+func (b *manifestController) infoFor(m *Manifest) coreworker.WorkerInfo {
 	vi := coreworker.WorkerInfo{
 		ID:          m.ID,
 		Type:        m.Type,
@@ -966,7 +967,7 @@ func (b *workerHostBackend) infoFor(m *Manifest) coreworker.WorkerInfo {
 
 // Get returns one active worker's view. An archived worker is not part of the
 // active set and reports ok=false; restore it through Archive(id, false).
-func (b *workerHostBackend) Get(id string) (coreworker.WorkerInfo, bool, error) {
+func (b *manifestController) Get(id string) (coreworker.WorkerInfo, bool, error) {
 	if e, ok := b.builtin(id); ok {
 		return b.builtinInfo(e), true, nil
 	}
@@ -1002,7 +1003,7 @@ func (b *workerHostBackend) Get(id string) (coreworker.WorkerInfo, bool, error) 
 // List returns the manifests of one set (active or archived) plus any live
 // worker not (yet) declared. An archived worker is materialized in the archived
 // view with Archived=true so a display layer can tell the two apart.
-func (b *workerHostBackend) List(archived bool) []coreworker.WorkerInfo {
+func (b *manifestController) List(archived bool) []coreworker.WorkerInfo {
 	manifests, err := b.manifests.List(archived)
 	if err != nil {
 		b.logf("[worker %s] list manifests: %v", b.projectID, err)
@@ -1055,7 +1056,7 @@ func (b *workerHostBackend) List(archived bool) []coreworker.WorkerInfo {
 }
 
 // isArchived reports whether id is in the archived file.
-func (b *workerHostBackend) isArchived(id string) bool {
+func (b *localState) isArchived(id string) bool {
 	manifests, err := b.manifests.List(true)
 	if err != nil {
 		b.logf("[worker %s] list archived: %v", b.projectID, err)
@@ -1095,7 +1096,7 @@ func identityFromManifest(m Manifest) process.IdentitySpec {
 // Param values go through the assembly layer's secret provider: a `file:` /
 // `env:` reference is expanded here, at the boundary where a declaration turns
 // into a live process environment.
-func (b *workerHostBackend) launchSpec(m Manifest, credential string) process.Spec {
+func (b *lifecycleController) launchSpec(m Manifest, credential string) process.Spec {
 	env := make(map[string]string, len(m.Params))
 	for k, v := range m.Params {
 		if s, ok := v.(string); ok {
@@ -1112,52 +1113,17 @@ func (b *workerHostBackend) launchSpec(m Manifest, credential string) process.Sp
 	}
 }
 
-// ── Controller facades ──
+// ── Local controllers ──
 
-// manifestController exposes only the declaration surface of the shared host
-// state. The deployment wiring hands it to the host worker as
-// worker.ManifestController.
-type manifestController struct{ b *workerHostBackend }
+// manifestController is the standalone ManifestController implementation. It
+// embeds the shared local state for low-level dependencies and owns the
+// declaration-side behavior directly (no forwarding facade).
+type manifestController struct{ *localState }
 
-func (m *manifestController) Get(id string) (coreworker.WorkerInfo, bool, error) { return m.b.Get(id) }
-func (m *manifestController) List(archived bool) []coreworker.WorkerInfo         { return m.b.List(archived) }
-func (m *manifestController) Create(ctx context.Context, spec coreworker.WorkerSpec) (coreworker.WorkerInfo, error) {
-	return m.b.Create(ctx, spec)
-}
-func (m *manifestController) Update(ctx context.Context, id string, patch coreworker.WorkerPatch) (coreworker.WorkerInfo, error) {
-	return m.b.Update(ctx, id, patch)
-}
-func (m *manifestController) Archive(ctx context.Context, id string, archived bool) error {
-	return m.b.Archive(ctx, id, archived)
-}
-func (m *manifestController) Delete(ctx context.Context, id string) error { return m.b.Delete(ctx, id) }
-func (m *manifestController) Protected(id string) bool                    { return m.b.Protected(id) }
+// lifecycleController is the standalone LifecycleController implementation. It
+// embeds the shared local state and owns placement-specific runtime lifecycle
+// behavior directly (no forwarding facade).
+type lifecycleController struct{ *localState }
 
 var _ coreworker.ManifestController = (*manifestController)(nil)
-
-// lifecycleController exposes only the runtime lifecycle surface.
-type lifecycleController struct{ b *workerHostBackend }
-
-func (l *lifecycleController) EnsureActive(ctx context.Context, workerID string, reason coreworker.WakeReason) (coreworker.Activation, error) {
-	return l.b.EnsureActive(ctx, workerID, reason)
-}
-func (l *lifecycleController) Deactivate(ctx context.Context, workerID string) error {
-	return l.b.Deactivate(ctx, workerID)
-}
-func (l *lifecycleController) Suspend(ctx context.Context, workerID string) error {
-	return l.b.Suspend(ctx, workerID)
-}
-func (l *lifecycleController) Resume(ctx context.Context, workerID string) error {
-	return l.b.Resume(ctx, workerID)
-}
-func (l *lifecycleController) Restart(ctx context.Context, workerID string) error {
-	return l.b.Restart(ctx, workerID)
-}
-func (l *lifecycleController) Checkpoint(ctx context.Context, workerID string) error {
-	return l.b.Checkpoint(ctx, workerID)
-}
-func (l *lifecycleController) Destroy(ctx context.Context, workerID string) error {
-	return l.b.Destroy(ctx, workerID)
-}
-
 var _ coreworker.LifecycleController = (*lifecycleController)(nil)
