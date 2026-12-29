@@ -37,6 +37,9 @@ export interface WorkerFilter {
   /** The sidebar's grouping (default none). A display option, so it stays out
    *  of workerFilterActive. */
   groupBy?: WorkerGrouping
+  /** Show the workspace worker's current git branch in its group header
+   *  (default true). A display option, so it stays out of workerFilterActive. */
+  showWorkspaceBranch?: boolean
   /** Trailing auxiliary info beside the worker name in single-line layout
    *  (default none): nothing, id, or relative last-active time. A display
    *  option, so it stays out of workerFilterActive. `showId` is the legacy
@@ -64,6 +67,7 @@ export const DEFAULT_WORKER_FILTER: WorkerFilter = {
   online: 'online',
   groupByTag: true,
   groupBy: 'none',
+  showWorkspaceBranch: true,
   rowAux: 'none',
   rowLayout: 'double',
   rowAuxLeft: 'id',
@@ -104,6 +108,7 @@ export function normalizeWorkerFilter(parsed: Partial<WorkerFilter> | null | und
     groupBy: parsed.groupBy === 'workspace' || parsed.groupBy === 'tag' || parsed.groupBy === 'none'
       ? parsed.groupBy
       : (parsed as { groupByWorkspace?: unknown }).groupByWorkspace === true ? 'workspace' : 'none',
+    showWorkspaceBranch: typeof parsed.showWorkspaceBranch === 'boolean' ? parsed.showWorkspaceBranch : true,
     rowAux: parsed.rowAux === 'id' || parsed.rowAux === 'active'
       ? parsed.rowAux
       : parsed.showId === true ? 'id' : 'none',
@@ -129,6 +134,7 @@ export function workerFiltersEqual(a: WorkerFilter, b: WorkerFilter): boolean {
     x.online === y.online &&
     x.groupByTag === y.groupByTag &&
     x.groupBy === y.groupBy &&
+    x.showWorkspaceBranch === y.showWorkspaceBranch &&
     x.rowAux === y.rowAux &&
     x.rowLayout === y.rowLayout &&
     x.rowAuxLeft === y.rowAuxLeft &&

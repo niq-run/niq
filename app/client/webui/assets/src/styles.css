@@ -167,6 +167,17 @@ html, body {
   text-underline-offset: 2px;
 }
 
+/* Workspace branch copy pill: like the avatar badge, a dotted underline on
+   hover signals the click-to-copy affordance. */
+.workspace-branch-copy {
+  text-decoration: none;
+}
+.workspace-branch-copy:hover {
+  text-decoration: underline;
+  text-decoration-style: dotted;
+  text-underline-offset: 2px;
+}
+
 /* ── Shared option dropdown rows ── */
 /* Every dropdown option row (the shared Dropdown, and the picker lists that
    render their own rows): one hover band, in both themes. An inline background

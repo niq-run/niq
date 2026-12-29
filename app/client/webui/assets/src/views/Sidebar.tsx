@@ -19,6 +19,7 @@ import { contextMenuElementStyle } from '../hooks/useContextMenu'
 import { isEditableTarget, isMacOS } from '../shortcuts'
 import { useMetaKey } from '../hooks/useMetaKey'
 import { isMacDesktopApp } from '../services/desktop'
+import { copyText } from '../services/clipboard'
 import { menuMoveDelta, menuScrollDelta, scrollMenuViewport } from '../keyboard/menuKeys'
 import { useFocusOwner } from '../keyboard/focus'
 import { pushEscape } from '../components/ui/escapeStack'
@@ -73,6 +74,9 @@ interface SidebarProps {
   filterWorkers: Set<string>
   onToggleFilterWorker: (id: string) => void
   workers: WorkerInfo[]
+  // Workspace worker id -> current git branch, queried by the WebUI from the
+  // workspace worker's bash tool over the existing bus event endpoint.
+  workspaceBranches?: Record<string, string>
   talkWorkers: Set<string>
   onToggleWorker: (id: string) => void
   // Single-select mode replaces the selection with this worker instead of
@@ -246,7 +250,7 @@ function SwapDivider({ onSwap, colors, label, x }: { onSwap: () => void; colors:
   )
 }
 
-function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, filterWorkers, onToggleFilterWorker, workers, talkWorkers, onToggleWorker, onSelectOnlyWorker, onSelectOnlyFilterWorker, unreadWorkers, onClearWorkerUnread, onClearTalkWorkers, onClearFilterWorkers, mode, project, onOpenResources, fromProject, onReturnToProject, panel, onSelectPanel, archived, isMobile, open, onNavigate, onHideSidebar, onWidthChange, onResizingChange, collapsed = false, pendingApprovals = 0, notifyPermission = 'unsupported', notifyOn = false, onToggleNotify, notifySound = true, onSetNotifySound, notifyTone = 'chime', onSetNotifyTone, onMention, onOpenDetail, onOpenEvent, onOpenInSplit, onOpenInPane, splitShown = false, onRefreshWorkers, onKeyboardFocusWorker }: SidebarProps) {
+function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, filterWorkers, onToggleFilterWorker, workers, workspaceBranches = {}, talkWorkers, onToggleWorker, onSelectOnlyWorker, onSelectOnlyFilterWorker, unreadWorkers, onClearWorkerUnread, onClearTalkWorkers, onClearFilterWorkers, mode, project, onOpenResources, fromProject, onReturnToProject, panel, onSelectPanel, archived, isMobile, open, onNavigate, onHideSidebar, onWidthChange, onResizingChange, collapsed = false, pendingApprovals = 0, notifyPermission = 'unsupported', notifyOn = false, onToggleNotify, notifySound = true, onSetNotifySound, notifyTone = 'chime', onSetNotifyTone, onMention, onOpenDetail, onOpenEvent, onOpenInSplit, onOpenInPane, splitShown = false, onRefreshWorkers, onKeyboardFocusWorker }: SidebarProps) {
   const {
     dark, mode: themeMode, setMode: setThemeMode, colors,
     schemes, hiddenSchemes, selectedByGroup, activeScheme, previewScheme, setPreviewScheme, confirmScheme, background,
@@ -802,6 +806,18 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
   // Folded groups in the selector's grouped view (workspace, tag, catch-all).
   // Persisted with the other selector preferences, so the fold survives a reload.
   const [collapsedWorkspaceGroups, setCollapsedWorkspaceGroups] = useState<Set<string>>(loadCollapsedWorkspaceGroups)
+  // Workspace whose branch icon was just clicked: the icon briefly turns into
+  // a check so the copy is visible without a separate toast.
+  const [copiedBranchId, setCopiedBranchId] = useState<string | null>(null)
+  const copiedBranchTimerRef = useRef<number | undefined>(undefined)
+  useEffect(() => () => window.clearTimeout(copiedBranchTimerRef.current), [])
+  const copyWorkspaceBranch = (workspaceId: string, branch: string) => {
+    void copyText(branch).then(() => {
+      setCopiedBranchId(workspaceId)
+      window.clearTimeout(copiedBranchTimerRef.current)
+      copiedBranchTimerRef.current = window.setTimeout(() => setCopiedBranchId((cur) => (cur === workspaceId ? null : cur)), 1200)
+    }).catch(() => {})
+  }
   useEffect(() => { saveCollapsedWorkspaceGroups(collapsedWorkspaceGroups) }, [collapsedWorkspaceGroups])
   // The user's drag order for those groups; empty until the first drag, which
   // keeps the derived order as the baseline.
@@ -1541,6 +1557,8 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
       // Whether the header can open the workspace worker's detail dialog (only
       // a real workspace has one).
       detail: boolean
+      // The workspace worker's current git branch, shown on its group header.
+      branch?: string
     }[] = []
 
     if (kind === 'workspace') {
@@ -1566,7 +1584,8 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
         // The header reads the workspace worker even in the talk view, where the
         // workspace itself is not a selectable row; label wins over the id.
         const head = workers.find(r => r.type === 'workspace' && r.id === id) ?? rows.find(r => r.type === 'workspace')
-        out.push({ id, label: head?.label || id, rows, detail: !!head && !!onOpenDetail })
+        const branch = head && workerFilter.showWorkspaceBranch !== false ? workspaceBranches[head.id] : undefined
+        out.push({ id, label: head?.label || id, rows, detail: !!head && !!onOpenDetail, branch: branch || undefined })
       }
       if (unbound.length > 0) {
         out.push({ id: UNBOUND_GROUP_ID, label: t('sidebar.workerSelector.groupBy.unbound'), rows: unbound, detail: false })
@@ -2607,7 +2626,7 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
   // usual row band and reveals an outlined chevron after the title, plus the
   // dots at the right, which open the group's own menu (a workspace also has
   // its detail dialog there).
-  const workspaceGroupHeader = (g: { id: string; label: string; rows: WorkerInfo[]; detail: boolean }) => {
+  const workspaceGroupHeader = (g: { id: string; label: string; rows: WorkerInfo[]; detail: boolean; branch?: string }) => {
     // The menu can outlive the pointer leaving the row: keep the row looking
     // active (band + dots) while the group's own menu is open.
     const hovered = !dragActive && (hoverId === 'ws:' + g.id || unitMenu?.workspace === g.id)
@@ -2667,6 +2686,42 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
         }}
       >
         <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>{g.label}</span>
+        {g.branch && (
+          <span
+            role="button"
+            className="workspace-branch-copy"
+            title={copiedBranchId === g.id
+              ? t('sidebar.workerSelector.workspaceBranch.copied')
+              : t('sidebar.workerSelector.workspaceBranch.copy', { branch: g.branch })}
+            aria-label={t('sidebar.workerSelector.workspaceBranch.copy', { branch: g.branch })}
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation()
+              copyWorkspaceBranch(g.id, g.branch!)
+            }}
+            style={{
+              flexShrink: 1, minWidth: 0, maxWidth: '45%',
+              display: 'inline-flex', alignItems: 'center', gap: 3,
+              color: withAlphaColor(colors.textDimmed, 0.65), fontSize: fontSizes.xs,
+              lineHeight: 1, cursor: 'pointer',
+              overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+            }}
+          >
+            <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" style={{ flexShrink: 0, display: 'block' }}>
+              {copiedBranchId === g.id ? (
+                <path d="M3 8.5l3.2 3.2L13 4.8" />
+              ) : (
+                <>
+                  <circle cx="4" cy="3" r="1.5" />
+                  <circle cx="12" cy="3" r="1.5" />
+                  <circle cx="4" cy="13" r="1.5" />
+                  <path d="M4 4.5v7M12 4.5c0 3-8 2-8 5" />
+                </>
+              )}
+            </svg>
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>{g.branch}</span>
+          </span>
+        )}
         {/* An outlined chevron, not a solid triangle: down while open, right
             while folded. A folded group keeps its arrow on screen — it is the
             only remaining sign that rows are hidden there — while an open one

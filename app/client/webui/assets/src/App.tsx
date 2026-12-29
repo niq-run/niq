@@ -32,6 +32,7 @@ import ResizablePanel from './components/ui/ResizablePanel'
 import { useTheme, fontSizes, viewHeaderHeight, withAlphaColor, POPUP_RADIUS, SIDEBAR_SLIDE_MS, SIDEBAR_SLIDE_EASE } from './theme'
 import { useI18n } from './i18n'
 import { usePolling } from './hooks/usePolling'
+import { useWorkspaceBranches } from './hooks/useWorkspaceBranches'
 import { useApprovalNotifications } from './hooks/useApprovalNotifications'
 import { useIsMobile } from './hooks/useIsMobile'
 import { useVisualViewport } from './hooks/useVisualViewport'
@@ -1545,6 +1546,7 @@ export default function App() {
   // immediate first load is required so the talk mention dropdown has the
   // worker list right away.
   usePolling<WorkerInfo[]>(workersURL, 5000, setWorkers, mode === 'project' && !panel)
+  const workspaceBranches = useWorkspaceBranches(workers, mode === 'project' && !panel, projectBase)
 
   // Manual refresh: re-fetch the worker list immediately, so a worker just
   // declared in project.json appears without waiting for the next poll.
@@ -3088,6 +3090,7 @@ export default function App() {
         filterWorkers={filterWorkers}
         onToggleFilterWorker={toggleFilterWorker}
         workers={workers}
+        workspaceBranches={workspaceBranches}
       	  talkWorkers={talkWorkers}
         onToggleWorker={toggleWorker}
         onSelectOnlyWorker={selectOnlyWorker}

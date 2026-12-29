@@ -150,6 +150,7 @@ export default function WorkerViewMenu({
     setM: (next: WorkerSelectMode) => void,
   ) => {
     const grp: WorkerGrouping = f.groupBy ?? 'none'
+    const showWorkspaceBranch = f.showWorkspaceBranch !== false
     const sortBy: WorkerSortMode = f.sortBy === 'active' ? 'active' : 'manual'
     const rowAux: WorkerRowAux = f.rowAux === 'id' || f.rowAux === 'active' ? f.rowAux : 'none'
     const rowLayout: WorkerRowLayout = f.rowLayout === 'single' ? 'single' : 'double'
@@ -195,6 +196,21 @@ export default function WorkerViewMenu({
           {grp === 'tag' && (
             <div style={{ color: colors.textDimmed, fontSize: fontSizes.xs, marginTop: 5 }}>
               {t('sidebar.workerSelector.groupBy.tagHint')}
+            </div>
+          )}
+          {grp === 'workspace' && (
+            <div style={{ marginTop: 8 }}>
+              <label style={sectionLabel}>{t('sidebar.workerSelector.workspaceBranch.label')}</label>
+              <SegmentedControl<'show' | 'hide'>
+                ariaLabel={t('sidebar.workerSelector.workspaceBranch.label')}
+                fill
+                value={showWorkspaceBranch ? 'show' : 'hide'}
+                onChange={(value) => setF({ ...f, showWorkspaceBranch: value === 'show' })}
+                options={[
+                  { value: 'show', label: t('sidebar.workerSelector.workspaceBranch.show') },
+                  { value: 'hide', label: t('sidebar.workerSelector.workspaceBranch.hide') },
+                ]}
+              />
             </div>
           )}
         </div>
