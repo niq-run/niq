@@ -1718,7 +1718,7 @@ export const zh: Record<StringKey, string> = {
   'workspaceView.error': '读取工作区失败：{error}',
   'workspaceView.gitError': '读取 Git 信息失败：{error}',
   'workspaceView.mounts.title': '工作区目录',
-  'workspaceView.mounts.primary': '[主挂载]',
+  'workspaceView.mounts.primary': '主挂载',
   'workspaceView.mounts.empty': '没有目录挂载',
   'workspaceView.mounts.nonGit': '非 Git 仓库',
   'workspaceView.mounts.remove': '删除',

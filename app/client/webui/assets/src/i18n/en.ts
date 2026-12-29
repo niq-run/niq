@@ -1732,7 +1732,7 @@ export const en = {
   'workspaceView.error': 'Failed to read workspace: {error}',
   'workspaceView.gitError': 'Failed to read git state: {error}',
   'workspaceView.mounts.title': 'Workspace directories',
-  'workspaceView.mounts.primary': '[primary]',
+  'workspaceView.mounts.primary': 'primary',
   'workspaceView.mounts.empty': 'No mounted directories',
   'workspaceView.mounts.nonGit': 'Not a git repository',
   'workspaceView.mounts.remove': 'Remove',
