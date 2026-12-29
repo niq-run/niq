@@ -1,14 +1,14 @@
 # app/standalone — the single-machine form
 
 > The full tree, the ownership rules and the dependency checks are in
-> `../../doc/directory-layout.md`.
+> `../../doc/help/directory-layout.md`.
 
 `app/standalone` is **one deployment form** of niq: a gateway on one port, a
 separate process per project, and a shared store on disk. The packages here are
 the entry that starts those processes (`cli`), the host that owns them
 (`gateway`), the domains they use (`launcher`, `project`, `worker`, `store`,
 `provider`, `template`, plus the shared `contract`), and the stdlib-only `helper`
-those all sit on. Today this is the only form that exists; `app/cluster` is the
+those all sit on. Today this is the only form that exists; `app/distributed` is the
 placeholder for the distributed one.
 
 ## The packages at a glance

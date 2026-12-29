@@ -13,7 +13,7 @@ import { copyText } from '../../services/clipboard'
 // Where the agent-to-agent migration note lives. The text the user copies
 // points here; the document itself (where each agent keeps its config, where
 // niq keeps its own, and the data shape) is maintained outside this bundle.
-const AGENT_GUIDE_URL = 'https://github.com/niq-run/niq/blob/main/doc/model-providers.md'
+const AGENT_GUIDE_URL = 'https://github.com/niq-run/niq/blob/main/doc/help/model-providers.md'
 
 // The quick presets fill the two fields a user actually has at hand (an
 // endpoint and a key) — the type is a separate choice of three below. Naming one

@@ -1,0 +1,11 @@
+# 架构文档
+
+这里放**与部署形态无关的核心架构**以及各部署形态的架构说明。
+
+- [core.md](core.md) —— 不依赖部署形态的 core 架构：契约、零件、运行时机制与 worker 实现。
+- [standalone.md](standalone.md) —— standalone 单机部署形态：装配、本地控制器、进程模型、身份与运行链路。
+- [distributed.md](distributed.md) —— distributed 部署形态：服务边界、worker-directory、worker-runtime、mailbox 激活链路与骨架状态。
+
+约定：任何影响组件边界、依赖方向、启动/收件/生命周期机制或部署形态装配的改动，都同步更新本目录下对应文档（含架构图）。
+
+帮助/使用文档在 [../help/](../help/)。
