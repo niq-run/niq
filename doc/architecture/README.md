@@ -4,7 +4,7 @@
 
 This directory holds **deployment-agnostic core architecture** and architecture notes for each deployment form.
 
-- [core.md](core.md) — deployment-agnostic core architecture: contracts, parts, runtime mechanisms, and worker implementations.
+- [core.md](core.md) — deployment-agnostic core architecture: worker entity model and contracts, parts, runtime mechanisms, and worker implementations.
 - [standalone.md](standalone.md) — standalone single-machine form: assembly, local controllers, process model, identity, and runtime path.
 - [distributed.md](distributed.md) — distributed form: service boundaries, worker-directory, worker-runtime, mailbox activation path, and skeleton status.
 

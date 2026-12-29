@@ -43,14 +43,52 @@ core/workers   成品 worker：host、reason、workspace、directory…
 
 ---
 
-## 2. 核心契约（core/itfs）
+## 2. core 契约（core/itfs）
 
-### 2.1 worker：声明面与运行面分离
+### 2.1 Worker 实体模型
 
-`core/itfs/worker` 把 worker 的控制面拆成两组独立契约：
+worker 是总线上的逻辑参与者（actor），不是一个进程或 goroutine。一个 worker 实体由五个面共同定义，且各面可以独立变化：
+
+| 面 | 契约 | 回答的问题 |
+|---|---|---|
+| **身份** | `core/itfs/bus.IdentityController` / `Identity` | 总线上是谁；能发布/订阅什么；凭据是什么（凭据私有持有） |
+| **声明** | `worker.ManifestController` / `WorkerSpec` / `WorkerPatch` / `WorkerInfo` | 期望的 worker 是什么：类型、参数、placement、显示信息 |
+| **运行** | `worker.LifecycleController` / `Activation` / `Directory` / `WakeReason` | 此刻是否活着、由哪个 runtime/owner 承载 |
+| **执行与收件** | `worker.Worker` / `ManagedWorker` / `SpawnSpec` / `Mailbox` | 实例如何启动、停止、快照，事件如何送达与确认 |
+| **自配置** | `worker.ConfigPatcher` | worker 如何受控修改自己的声明 |
+
+核心不变量：
+
+- **身份持久，实例短暂**：身份、ACL 与凭据属于总线控制面；进程、Pod、activation 只是承载。
+  实例失败或迁移不改变 worker 身份，`EnsureActive` 可以幂等地重新建立 activation。
+- **声明与运行分离**：manifest 保存期望态（可以存在但未运行）；`ManifestController` 不改运行状态，
+  启动/唤醒必须走 `LifecycleController.EnsureActive`。
+- **一次激活一个 mailbox**：每个激活拥有独立 `Mailbox`，窗口为 1，activation 结束即关闭；
+  休眠 worker 没有 mailbox，再次唤醒时按 worker 声明创建新的 mailbox。
+- **运行时注意力 ≠ 总线 ACL**：`WorkerConfig.Subscribe` 只是运行时注意力，只能收窄，不能扩权；
+  有效广播订阅 = `Subscribe ∩ SubscribeAllow`，而 `SubscribeAllow/PublishAllow` 由身份层权威持有。
+- **worker 只通过事件协作**：执行体不直接调用其他 worker；定向/广播事件由 `eventbus` 路由，
+  收件箱只负责投递、过期过滤、背压和 Ack。
+
+声明/运行状态关系：
+
+```text
+声明存在（active）──EnsureActive──▶ running（Activation + Mailbox）
+       │                                  │ │
+       │                                  │ ├─ Deactivate ─▶ stopped（保留声明）
+       │                                  │ ├─ Suspend ───▶ suspended（快照并关闭 Mailbox）
+       │                                  │ │                   │
+       │                                  │ │◀── Resume ───────┘
+       │                                  │ └─ Checkpoint ─▶ 持久化快照（仍 running）
+       │                                  └──── Destroy ───▶ 清理实例与运行时状态（保留声明/身份）
+       └─ Archive(true) ─▶ archived（应先停止/清理 live activation）
+```
+
+### 2.2 Worker 声明与运行契约
+
+#### 声明面：ManifestController
 
 ```go
-// 声明面：worker 是什么
 type ManifestController interface {
     Get(id string) (WorkerInfo, bool, error)
     List(archived bool) []WorkerInfo
@@ -60,8 +98,49 @@ type ManifestController interface {
     Delete(ctx context.Context, id string) error
     Protected(id string) bool
 }
+```
 
-// 运行面：worker 此刻是否/如何活着
+- `Create` 只写声明；激活由调用方通过 `LifecycleController.EnsureActive` 组合。
+- `Archive` 只切换归档集合；调用方应在归档前停止 live worker。
+- `Delete` 只删除声明；停止实例由 `LifecycleController.Destroy`、注销身份由 `IdentityController.Unregister` 分别组合。
+- `Protected` 标记由装配层拥有的特殊 worker（host、界面 worker 等）：不可挂起、重启、归档、编辑或销毁。
+
+`WorkerConfig` 是可序列化的 worker 定义，也是重建实例的唯一持久输入：
+
+| 字段 | 语义 |
+|---|---|
+| `ID` | worker 唯一标识，也是总线身份 |
+| `Type` | 类型标签（reason、workspace 等），决定 builder 与参数契约 |
+| `Params` | 类型专属构造参数 |
+| `Tags` / `Description` / `Label` | 仅显示元数据；不参与构造、路由或身份 |
+| `Subscribe` | 运行时订阅/注意力；空表示不额外收窄（有效 = `Subscribe ∩ SubscribeAllow`）；不是 ACL 授权 |
+| `SubscribeAllow` / `PublishAllow` | 总线身份 ACL 的初始 seed；身份已存在时保留持久 ACL，不由 manifest 覆盖 |
+
+`WorkerSpec` 在 `WorkerConfig` 之上增加声明与启动字段：
+
+- `Placement`：`in-process`、`managed-process`、`unmanaged-process`（空默认 `in-process`）。
+- `Command` / `Cwd`：仅 `managed-process` 有效；其他 placement 携带会被拒绝。
+- `AcceptFrom`：定向发送入站白名单；设置后只有列出的 worker id 可定向发给它，空表示不限制。
+- `Ephemeral`：仅 `unmanaged-process` 使用，不写 manifest、不持久化身份；凭据只存内存，
+  连接关闭 / `worker.gone` 时吊销。
+
+`WorkerPatch` 是对声明面的部分更新：
+
+- `Label` / `Description` 为指针，nil 表示不变；`Tags` 非 nil 时替换。
+- `Params` 按 key 合并：只写给出的 key，某个 key 的值为 nil 表示删除该 key；空 map 是 no-op。
+- `Subscribe` 非 nil 时替换运行时订阅（空 slice 清除收窄，回到不额外限制）。
+- **故意不包含 ACL 字段**：发布/订阅授权属于总线身份，不由 worker 声明面修改。
+
+`WorkerInfo` 是唯一读视图（没有第二份 declaration 视图）：
+
+- `ID` / `Type` / `Placement`；`State` 为 `running`、`suspended` 或 `stopped`（已声明未实例化）；
+- `Archived` 表示所属集合（active 视图返回 false，`List(true)` 返回 true）；
+- `Builtin` 表示装配注入、没有声明的只读 worker；`Protected` 表示装配层拥有生命周期；
+- `Label` / `Tags` / `Description` / `Params` / `Subscribe` 为声明元数据。
+
+#### 运行面：LifecycleController 与唤醒
+
+```go
 type LifecycleController interface {
     EnsureActive(ctx context.Context, workerID string, reason WakeReason) (Activation, error)
     Deactivate(ctx context.Context, workerID string) error
@@ -73,31 +152,67 @@ type LifecycleController interface {
 }
 ```
 
-边界约定：
+- `EnsureActive`：幂等的“确保活着”，对同一 worker 的并发调用安全；归档 worker 会被拒绝。
+  返回的 `Activation` 包含 `WorkerID / RuntimeID / Endpoint / Epoch`，standalone 中 RuntimeID/Endpoint 为空。
+- `Deactivate`：停止运行实例但保留声明；未运行时是 no-op。
+- `Suspend` / `Resume`：快照并停止 / 从持久状态恢复；`Restart`：保留持久状态重启；
+  `Checkpoint`：持久化当前运行状态而不停止。
+- `Destroy`：清理运行实例与运行时状态，不删除声明，也不注销总线身份。
 
-- `ManifestController.Create` 只写声明；激活由 `LifecycleController.EnsureActive` 完成。
-- `Destroy` 只销毁运行实例与运行时状态；删除声明和注销总线身份由调用方组合。
-- `Delete` 负责删除声明；是否同时清理身份由部署实现/调用编排决定。
-- `ConfigPatcher.PatchConfig(ctx, patch)` 是 worker 修改自身声明的受控入口，
-  负责把 patch 转成校验后的声明更新；Subscribe 的 ACL 校验由实现方掌握。
-- `Placement` 只有三种：`in-process`、`managed-process`、`unmanaged-process`。
-  不同形态可支持其中的子集（distributed 没有 managed-process）。
+`WakeKind` / `WakeReason` / `WakeResolver`：
 
-其他值/契约：
+- `WakeKind`：`event.directed`、`event.subscribed`、`resume`、`restore`、`control`；
+  故意没有 timer 类型——timer 是普通 worker，它的事件唤醒目标的方式与其他事件相同。
+- `WakeReason` 携带 kind、触发事件（可选）与诊断 note；触发事件可（best effort）作为新 mailbox 的第一条投递。
+- `WakeResolver.MatchSubscribed(ctx, evt)` 找出有效订阅匹配该广播的休眠 worker；
+  有效订阅必须由 `IdentityController` 的 `SubscribeAllow` 计算（`Subscribe ∩ SubscribeAllow`），并排除归档 worker。
 
-- `WakeReason` / `WakeKind` / `Activation`：一次唤醒或激活请求及其结果。
-- `Directory` / `Owner` / `RuntimeInfo`：
-  - `Owner` 只带 `WorkerID / RuntimeID / Epoch / ExpiresAt`；
-  - 可拨号地址只在 `RuntimeInfo.Endpoint`；
-  - `EnsureOwner` 表示“确保只有一个有效 owner”，不是单纯 acquire。
-- `Mailbox` / `Delivery`：
-  - 一次 activation 的接收端点；
-  - 窗口 1，`Ack(seq)` 释放下一条；
-  - 过期过滤、有界队列、满队列请求拒绝；
-  - `Subscribe` 通过 `ConfigPatcher` 写声明，做 ACL 校验后再热应用。
-- `WorkerSpec` / `WorkerPatch` / `WorkerInfo`：声明输入、增量 patch 与统一读视图。
+`Directory` / `Owner` / `RuntimeInfo`：
 
-### 2.2 bus：身份与 ACL
+- `Owner` 只带 `WorkerID / RuntimeID / Epoch / ExpiresAt`；可拨号地址只在 `RuntimeInfo.Endpoint`。
+- `EnsureOwner` 表示“确保只有一个有效 owner”（必要时由 directory 选 runtime 并分配新 epoch），不是单纯 acquire；
+  `RenewOwner` / `ReleaseOwner` 校验 epoch。
+- `Directory` 是分布式形态中位置、唯一激活与 runtime 成员关系的契约；standalone 用进程内锁加映射实现同等语义。
+
+#### 执行体：Worker / ManagedWorker / SpawnSpec
+
+内建 Go worker 的接口是：
+
+```go
+type Worker interface {
+    ID() string
+    Start(ctx context.Context) error
+}
+
+type ManagedWorker interface {
+    Worker
+    Stop() error
+    Snapshot() ([]byte, error)
+    Restore(state []byte) error
+}
+```
+
+- `Worker` 是运行在生命周期管理器内的内建 Go worker；进程外/远程 worker 只受总线协议约束，不实现此接口。
+- `ManagedWorker` 提供停止、快照与恢复，用于 suspend/resume 与崩溃恢复；`Restore` 在构造后、`Start` 前调用。
+- `WorkerState`：`running`（已启动并监听总线）、`suspended`（goroutine 停止、连接释放、不监听）。
+
+`SpawnSpec` 把实例与总线连接解耦：
+
+- `Config WorkerConfig`：持久化的身份与构造参数，是重建实例的唯一真相。
+- `LazyRestore bool`：worker 首次使用时自行加载持久快照，而非在 `Start` 前注入。
+- `Connect func() (corebus.WorkerSideChannel, error)`：每次返回新的独立连接，支持 suspend 后重连。
+- `Build func(ch corebus.WorkerSideChannel) ManagedWorker`：用连接构造 worker 实例。
+
+`Connect` / `Build` 由装配层提供且不持久化；恢复时按 `Config` 重新物化。
+
+#### 自配置：ConfigPatcher
+
+`ConfigPatcher.PatchConfig(ctx, patch)` 是 worker 修改自身声明的受控入口，
+负责把 flat patch 转成校验后的声明更新；Subscribe 的 ACL 校验由实现方掌握。
+mailbox 的 `Subscribe` 也走这条路径：先持久化到 worker 配置，再热应用到当前 mailbox；
+失败时不得修改本地已成功的订阅快照。
+
+### 2.3 bus：身份与 ACL
 
 `core/itfs/bus` 只保留身份控制契约：
 
@@ -120,7 +235,7 @@ type IdentityController interface {
   `WorkerConfig.Subscribe` 是 worker 的运行时注意力，不是 ACL。
   有效广播订阅 = `Subscribe ∩ SubscribeAllow`，且 `Subscribe` 只能收窄，不能扩大。
 
-### 2.3 event：统一事件信封
+### 2.4 event：统一事件信封
 
 `core/itfs/event` 定义：
 
@@ -130,7 +245,7 @@ type IdentityController interface {
 - pattern 匹配与包含关系（`EventPatternCovers`）放在 `core/kit/helper`，
   供 bus、mailbox、ACL 校验共用同一套语义。
 
-### 2.4 WorkerSideChannel
+### 2.5 WorkerSideChannel
 
 `core/itfs/bus.WorkerSideChannel` 是 worker 与总线之间的传输抽象：
 

@@ -46,12 +46,51 @@ implementation is injected by the upper runtime layer, so kit never depends on r
 
 ## 2. Core contracts (core/itfs)
 
-### 2.1 worker: declaration plane separated from runtime plane
+### 2.1 Worker entity model
 
-`core/itfs/worker` splits the worker control plane into two independent contracts:
+A worker is a logical participant (actor) on the bus, not a process or a goroutine. A worker entity is defined by five separable facets:
+
+| Facet | Contract | Question it answers |
+|---|---|---|
+| **Identity** | `core/itfs/bus.IdentityController` / `Identity` | Who is it on the bus; what may it publish/subscribe to; what is its credential (held privately) |
+| **Declaration** | `worker.ManifestController` / `WorkerSpec` / `WorkerPatch` / `WorkerInfo` | What the worker is supposed to be: type, params, placement, display metadata |
+| **Runtime** | `worker.LifecycleController` / `Activation` / `Directory` / `WakeReason` | Is it alive right now, and which runtime/owner hosts it |
+| **Execution and inbox** | `worker.Worker` / `ManagedWorker` / `SpawnSpec` / `Mailbox` | How an instance starts/stops/snapshots, and how events are delivered and acknowledged |
+| **Self-configuration** | `worker.ConfigPatcher` | How the worker edits its own declaration under control |
+
+Core invariants:
+
+- **Identity is durable; instances are ephemeral**: identity, ACL, and credential belong to the bus control plane;
+  a process, Pod, or activation is only a host. Instance failure or migration does not change worker identity,
+  and `EnsureActive` can idempotently establish a new activation.
+- **Declaration is separate from runtime**: a manifest holds desired state (it can exist while the worker is not running);
+  `ManifestController` never changes runtime state, and startup/wakeup must go through `LifecycleController.EnsureActive`.
+- **One mailbox per activation**: every activation owns an independent `Mailbox` with window 1 and closes when the activation ends;
+  a sleeping worker has no mailbox, and a wake creates a fresh one from the worker declaration.
+- **Runtime attention ≠ bus ACL**: `WorkerConfig.Subscribe` is only runtime attention and can narrow but never widen permissions;
+  effective broadcast subscription = `Subscribe ∩ SubscribeAllow`, while `SubscribeAllow/PublishAllow` are authoritatively owned by identity.
+- **Workers collaborate only through events**: an execution body never calls another worker directly; directed/broadcast events
+  are routed by `eventbus`, and the inbox only handles delivery, expiry filtering, backpressure, and Ack.
+
+Declaration/runtime state relationship:
+
+```text
+declared (active) ──EnsureActive──▶ running (Activation + Mailbox)
+       │                                  │ │
+       │                                  │ ├─ Deactivate ─▶ stopped (declaration kept)
+       │                                  │ ├─ Suspend ───▶ suspended (snapshot + closed Mailbox)
+       │                                  │ │                   │
+       │                                  │ │◀── Resume ───────┘
+       │                                  │ └─ Checkpoint ─▶ persist snapshot (still running)
+       │                                  └──── Destroy ───▶ clear instance and runtime state (keep declaration/identity)
+       └─ Archive(true) ─▶ archived (stop/clear live activation first)
+```
+
+### 2.2 Worker declaration and runtime contracts
+
+#### Declaration plane: ManifestController
 
 ```go
-// Declaration plane: what the worker is
 type ManifestController interface {
     Get(id string) (WorkerInfo, bool, error)
     List(archived bool) []WorkerInfo
@@ -61,8 +100,48 @@ type ManifestController interface {
     Delete(ctx context.Context, id string) error
     Protected(id string) bool
 }
+```
 
-// Runtime plane: whether/how the worker is alive right now
+- `Create` only writes a declaration; activation is composed by the caller through `LifecycleController.EnsureActive`.
+- `Archive` only toggles the archived set; the caller should stop a live worker before archiving it.
+- `Delete` only removes the declaration; stopping the instance and unregistering the identity are composed separately via `LifecycleController.Destroy` and `IdentityController.Unregister`.
+- `Protected` marks special assembly-owned workers (host, UI worker, and so on): they may never be suspended, restarted, archived, edited, or destroyed.
+
+`WorkerConfig` is the serializable worker definition and the sole durable input for rebuilding an instance:
+
+| Field | Meaning |
+|---|---|
+| `ID` | Unique worker identifier, also the bus identity |
+| `Type` | Type label (reason, workspace, ...) that selects the builder and parameter contract |
+| `Params` | Type-specific construction parameters |
+| `Tags` / `Description` / `Label` | Display metadata only; not part of construction, routing, or identity |
+| `Subscribe` | Runtime subscription/attention; empty means no extra narrowing (effective = `Subscribe ∩ SubscribeAllow`); not an ACL grant |
+| `SubscribeAllow` / `PublishAllow` | Initial seeds for the bus identity ACL; an existing identity keeps its durable ACL and the manifest does not overwrite it |
+
+`WorkerSpec` adds declaration and launch fields on top of `WorkerConfig`:
+
+- `Placement`: `in-process`, `managed-process`, `unmanaged-process` (empty defaults to `in-process`).
+- `Command` / `Cwd`: only valid for `managed-process`; carrying them for other placements is rejected.
+- `AcceptFrom`: inbound allowlist for directed sends; when set, only the listed worker ids may send directly to it; empty means unrestricted.
+- `Ephemeral`: used only by `unmanaged-process` workers; writes no manifest and persists no identity; the credential lives only in memory and is revoked on connection close / `worker.gone`.
+
+`WorkerPatch` is a partial update of the declaration plane:
+
+- `Label` / `Description` are pointers where nil means unchanged; `Tags` replaces when non-nil.
+- `Params` merges by key: only the given keys are written, and a key with value nil removes that key; an empty map is a no-op.
+- `Subscribe` replaces the runtime subscription when non-nil (an empty slice clears narrowing and returns to no extra restriction).
+- **ACL fields are deliberately absent**: publish/subscribe grants belong to the bus identity and are not edited through the worker declaration plane.
+
+`WorkerInfo` is the single read view (there is no second declaration view):
+
+- `ID` / `Type` / `Placement`; `State` is `running`, `suspended`, or `stopped` (declared but not instantiated);
+- `Archived` reports which set the worker belongs to (active view returns false, `List(true)` returns true);
+- `Builtin` marks an assembly-injected read-only worker with no declaration; `Protected` marks assembly-owned lifecycle;
+- `Label` / `Tags` / `Description` / `Params` / `Subscribe` are declaration metadata.
+
+#### Runtime plane: LifecycleController and wakeups
+
+```go
 type LifecycleController interface {
     EnsureActive(ctx context.Context, workerID string, reason WakeReason) (Activation, error)
     Deactivate(ctx context.Context, workerID string) error
@@ -74,31 +153,67 @@ type LifecycleController interface {
 }
 ```
 
-Boundary rules:
+- `EnsureActive`: idempotent “make sure it is alive”, safe under concurrent calls for the same worker; archived workers are refused.
+  The returned `Activation` carries `WorkerID / RuntimeID / Endpoint / Epoch`; RuntimeID/Endpoint are empty in standalone.
+- `Deactivate`: stops the running instance but keeps the declaration; no-op when not running.
+- `Suspend` / `Resume`: snapshot and stop / restore from persisted state; `Restart`: restart while preserving persisted state;
+  `Checkpoint`: persist current runtime state without stopping.
+- `Destroy`: clears the running instance and runtime state; it does not delete the declaration or unregister the bus identity.
 
-- `ManifestController.Create` only writes the declaration; activation is done by `LifecycleController.EnsureActive`.
-- `Destroy` only tears down the running instance and runtime state; callers compose declaration deletion and bus identity revocation.
-- `Delete` deletes the declaration; whether to also clean up identity is decided by the deployment implementation/caller orchestration.
-- `ConfigPatcher.PatchConfig(ctx, patch)` is the controlled path for a worker to modify its own declaration.
-  It turns the patch into a validated declaration update; the implementation owns Subscribe ACL validation.
-- `Placement` has only three values: `in-process`, `managed-process`, `unmanaged-process`.
-  Forms may support a subset (distributed has no managed-process).
+`WakeKind` / `WakeReason` / `WakeResolver`:
 
-Other values/contracts:
+- `WakeKind`: `event.directed`, `event.subscribed`, `resume`, `restore`, `control`;
+  deliberately no timer kind — a timer is an ordinary worker whose event wakes the target the same way as any other event.
+- `WakeReason` carries kind, optional triggering event, and a diagnostic note; the triggering event may be delivered as the first item in the new mailbox (best effort).
+- `WakeResolver.MatchSubscribed(ctx, evt)` finds sleeping workers whose effective subscription matches a broadcast;
+  the effective subscription must be computed with `IdentityController`'s `SubscribeAllow` (`Subscribe ∩ SubscribeAllow`), and archived workers are excluded.
 
-- `WakeReason` / `WakeKind` / `Activation`: a wake or activation request and its result.
-- `Directory` / `Owner` / `RuntimeInfo`:
-  - `Owner` carries only `WorkerID / RuntimeID / Epoch / ExpiresAt`;
-  - a dialable address exists only in `RuntimeInfo.Endpoint`;
-  - `EnsureOwner` means "ensure there is exactly one valid owner", not a plain acquire.
-- `Mailbox` / `Delivery`:
-  - the receive endpoint of one activation;
-  - window size 1, where `Ack(seq)` releases the next item;
-  - expiry filtering, bounded queue, and request rejection when full;
-  - `Subscribe` writes through `ConfigPatcher` to the declaration after ACL validation, then applies hot.
-- `WorkerSpec` / `WorkerPatch` / `WorkerInfo`: declaration input, incremental patch, and unified read view.
+`Directory` / `Owner` / `RuntimeInfo`:
 
-### 2.2 bus: identity and ACL
+- `Owner` carries only `WorkerID / RuntimeID / Epoch / ExpiresAt`; dialable addresses exist only in `RuntimeInfo.Endpoint`.
+- `EnsureOwner` means “ensure exactly one valid owner exists” (the directory may select a runtime and allocate a new epoch), not a plain acquire;
+  `RenewOwner` / `ReleaseOwner` check the epoch.
+- `Directory` is the distributed contract for location, unique activation, and runtime membership; standalone implements equivalent semantics with in-process locks and maps.
+
+#### Execution body: Worker / ManagedWorker / SpawnSpec
+
+The built-in Go worker interfaces are:
+
+```go
+type Worker interface {
+    ID() string
+    Start(ctx context.Context) error
+}
+
+type ManagedWorker interface {
+    Worker
+    Stop() error
+    Snapshot() ([]byte, error)
+    Restore(state []byte) error
+}
+```
+
+- `Worker` is a built-in Go worker running inside a lifecycle manager; out-of-process/remote workers are constrained only by the bus protocol and do not implement this interface.
+- `ManagedWorker` adds stop, snapshot, and restore for suspend/resume and crash recovery; `Restore` is called after construction and before `Start`.
+- `WorkerState`: `running` (started and listening on the bus), `suspended` (goroutine stopped, connection released, not listening).
+
+`SpawnSpec` decouples the instance from its bus connection:
+
+- `Config WorkerConfig`: durable identity and construction parameters, the single source of truth for rebuilding the instance.
+- `LazyRestore bool`: the worker loads its persisted snapshot on first use instead of receiving it before `Start`.
+- `Connect func() (corebus.WorkerSideChannel, error)`: returns a new independent connection each call, supporting reconnection after suspend.
+- `Build func(ch corebus.WorkerSideChannel) ManagedWorker`: constructs the worker instance bound to the given channel.
+
+`Connect` / `Build` are provided by the assembly layer and are not persisted; recovery re-materializes them from `Config`.
+
+#### Self-configuration: ConfigPatcher
+
+`ConfigPatcher.PatchConfig(ctx, patch)` is the controlled entry point for a worker to modify its own declaration.
+It turns a flat patch into a validated declaration update; the implementation owns Subscribe ACL validation.
+Mailbox `Subscribe` also goes through this path: persist to worker config first, then apply hot to the active mailbox;
+failure must not alter the local snapshot of an already successful subscription.
+
+### 2.3 bus: identity and ACL
 
 `core/itfs/bus` keeps only identity control contracts:
 
@@ -119,7 +234,7 @@ type IdentityController interface {
 - `PublishAllow` / `SubscribeAllow` are bus ACLs; `WorkerConfig.Subscribe` is the worker's runtime attention, not an ACL.
   Effective broadcast subscriptions = `Subscribe ∩ SubscribeAllow`; `Subscribe` may only narrow, never widen.
 
-### 2.3 event: unified event envelope
+### 2.4 event: unified event envelope
 
 `core/itfs/event` defines:
 
@@ -127,7 +242,7 @@ type IdentityController interface {
 - `EventPattern` / `PublishPattern`: exact, `*`, `Prefix.*`, and source/target constraints.
 - Pattern matching and containment (`EventPatternCovers`) live in `core/kit/helper`, so bus, mailbox, and ACL validation share the same semantics.
 
-### 2.4 WorkerSideChannel
+### 2.5 WorkerSideChannel
 
 `core/itfs/bus.WorkerSideChannel` is the transport abstraction between a worker and the bus:
 
