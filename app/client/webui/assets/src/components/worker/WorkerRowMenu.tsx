@@ -31,10 +31,6 @@ interface WorkerRowMenuProps {
   // Open this worker in a specific pane of an open split.
   onOpenLeft?: () => void
   onOpenRight?: () => void
-  // Open this worker's detail view in a split pane instead of a conversation.
-  onOpenDetailSplit?: () => void
-  onOpenDetailLeft?: () => void
-  onOpenDetailRight?: () => void
   // Deep-links the detail panel's Readme tab (same entry the talk badge menu has).
   onReadme?: () => void
   // Deep-links the detail panel's Context tab (usage + model/provider). Passed
@@ -75,7 +71,7 @@ interface MenuEntry {
 // the same thing in both places. Closes on outside click / Escape; while open,
 // ↑/↓ or j/k move the active row and Enter runs it (the sidebar's `m` shortcut
 // opens it keyboard-first).
-export default function WorkerRowMenu({ x, y, anchor = 'point', pinned, asleep, mentionable, onMention, onDetail, onOpenSplit, onOpenLeft, onOpenRight, onOpenDetailSplit, onOpenDetailLeft, onOpenDetailRight, onReadme, onContext, onRename, temporary, onToggleTemporary, onTogglePin, onMoveTop, onToggleSleep, title, onClose }: WorkerRowMenuProps) {
+export default function WorkerRowMenu({ x, y, anchor = 'point', pinned, asleep, mentionable, onMention, onDetail, onOpenSplit, onOpenLeft, onOpenRight, onReadme, onContext, onRename, temporary, onToggleTemporary, onTogglePin, onMoveTop, onToggleSleep, title, onClose }: WorkerRowMenuProps) {
   const { colors } = useTheme()
   const { t } = useI18n()
   const isMobile = useIsMobile()
@@ -89,9 +85,6 @@ export default function WorkerRowMenu({ x, y, anchor = 'point', pinned, asleep, 
   if (onOpenSplit) entries.push({ key: 'openSplit', label: t('badge.menu.openSplit'), run: onOpenSplit })
   if (onOpenLeft) entries.push({ key: 'openLeft', label: t('badge.menu.openLeft'), run: onOpenLeft })
   if (onOpenRight) entries.push({ key: 'openRight', label: t('badge.menu.openRight'), run: onOpenRight })
-  if (onOpenDetailSplit) entries.push({ key: 'openDetailSplit', label: t('badge.menu.openDetailSplit'), run: onOpenDetailSplit })
-  if (onOpenDetailLeft) entries.push({ key: 'openDetailLeft', label: t('badge.menu.openDetailLeft'), run: onOpenDetailLeft })
-  if (onOpenDetailRight) entries.push({ key: 'openDetailRight', label: t('badge.menu.openDetailRight'), run: onOpenDetailRight })
   if (onReadme) entries.push({ key: 'readme', label: t('badge.menu.readme'), run: onReadme })
   if (onContext) entries.push({ key: 'context', label: t('badge.menu.context'), run: onContext })
   if (onRename) entries.push({ key: 'rename', label: t('sidebar.rename'), run: onRename })

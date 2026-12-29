@@ -54,7 +54,7 @@ import CredentialPromptModal from './views/CredentialPromptModal'
 import { parseWorkerJson } from './components/worker/workerJson'
 import { approvalsFromElicitations } from './components/elicitation/utils'
 import type { ElicitationAnswer } from './components/elicitation/ElicitationCard'
-import { isTalkPartnerType, isWorkerWorking, TALK_PARTNER_TYPES, USER_WORKER_ID, RESPONSE_ONLY_TYPES, type ElicitationEntry, type ElicitationListResult, type ContextInfo, type EventPayload, type InputContent, type ProjectInfo, type OnboardingState, type StagedAttachment, type ViewMode, type ViewSettings, type ViewSettingKey, type WatchEntry, type WorkerDetailTab, type WorkerInfo } from './types'
+import { isReasonFamilyType, isTalkPartnerType, isWorkerWorking, TALK_PARTNER_TYPES, USER_WORKER_ID, RESPONSE_ONLY_TYPES, type ElicitationEntry, type ElicitationListResult, type ContextInfo, type EventPayload, type InputContent, type ProjectInfo, type OnboardingState, type StagedAttachment, type ViewMode, type ViewSettings, type ViewSettingKey, type WatchEntry, type WorkerDetailTab, type WorkerInfo } from './types'
 
 // How many history events the WebUI pages back per /api/events/before call
 // (both the initial watermark backfill and the load-more pagination).
@@ -282,18 +282,25 @@ function loadUnreadWorkers(): Set<string> {
 const SPLIT_KEY = 'niq-talk-split'
 // The width the single talk view had before the split took the full row.
 const SINGLE_WIDTH_KEY = 'niq-talk-single-width'
-// A pane in a split normally holds a talk conversation, but it can also host a
-// worker's detail view. The talk selection for that pane stays underneath, so
-// closing the detail returns to the conversation that was there before.
+// A pane is one of two peer views: a talk conversation or a worker detail.
+// Opening a detail in a pane replaces whatever talk view was there; talk state
+// (selected workers, composer, view settings) lives in the existing per-pane
+// slices and is dropped when the pane switches to detail.
 interface PaneDetail { workerId: string; tab?: WorkerDetailTab }
+type PaneContent =
+  | { kind: 'talk' }
+  | ({ kind: 'detail' } & PaneDetail)
+// Persisted per-pane content is the same union, with the talk selection carried
+// inside the talk branch. Older payloads stored bare worker id arrays.
+type SavedPane =
+  | { kind: 'talk'; workers: string[] }
+  | ({ kind: 'detail' } & PaneDetail)
 interface SavedSplit {
   split: boolean
   activePane: 0 | 1
-  left: string[]
-  right: string[]
+  left: SavedPane
+  right: SavedPane
   ratio: number
-  leftDetail: PaneDetail | null
-  rightDetail: PaneDetail | null
 }
 function normalizePaneDetail(v: unknown): PaneDetail | null {
   if (!v || typeof v !== 'object') return null
@@ -304,6 +311,35 @@ function normalizePaneDetail(v: unknown): PaneDetail | null {
     ...(typeof raw.tab === 'string' && raw.tab ? { tab: raw.tab as WorkerDetailTab } : {}),
   }
 }
+function normalizeSavedPane(v: unknown): SavedPane {
+  if (Array.isArray(v)) {
+    return { kind: 'talk', workers: v.filter((x): x is string => typeof x === 'string') }
+  }
+  if (v && typeof v === 'object') {
+    const raw = v as { kind?: unknown; workers?: unknown }
+    if (raw.kind === 'detail') {
+      const detail = normalizePaneDetail(raw)
+      if (detail) return { kind: 'detail', ...detail }
+    }
+    if (Array.isArray(raw.workers)) {
+      return { kind: 'talk', workers: raw.workers.filter((x): x is string => typeof x === 'string') }
+    }
+  }
+  return { kind: 'talk', workers: [] }
+}
+function paneContentFromSaved(p: SavedPane): PaneContent {
+  return p.kind === 'detail'
+    ? { kind: 'detail', workerId: p.workerId, ...(p.tab ? { tab: p.tab } : {}) }
+    : { kind: 'talk' }
+}
+function talkWorkersFromSaved(p: SavedPane): string[] {
+  return p.kind === 'talk' ? p.workers : []
+}
+function savedPaneFor(content: PaneContent, workers: Set<string>): SavedPane {
+  return content.kind === 'detail'
+    ? { kind: 'detail', workerId: content.workerId, ...(content.tab ? { tab: content.tab } : {}) }
+    : { kind: 'talk', workers: [...workers] }
+}
 // The share of the row the left pane takes. Clamped the same way the divider
 // drag clamps it, so a stored or picked ratio can never starve a pane.
 const SPLIT_RATIO_MIN = 0.2
@@ -312,26 +348,27 @@ function clampSplitRatio(v: number | undefined): number {
   if (v === undefined || !Number.isFinite(v)) return 0.5
   return Math.min(SPLIT_RATIO_MAX, Math.max(SPLIT_RATIO_MIN, v))
 }
-// The split arrangement (on/off, ratio, active pane and each pane's selected
-// workers) is project-local: worker ids only exist in one project, and the
-// localStorage origin is shared by every /p/<id>/ page. The unkeyed legacy key
-// is ignored for the same reason as the worker filter: it carries no project.
+// The split arrangement (on/off, ratio, active pane and each pane's content) is
+// project-local: worker ids only exist in one project, and the localStorage
+// origin is shared by every /p/<id>/ page. The unkeyed legacy key is ignored
+// for the same reason as the worker filter: it carries no project.
 function loadSplitState(projectBase: string): SavedSplit {
-  const empty: SavedSplit = { split: false, activePane: 0, left: [], right: [], ratio: 0.5, leftDetail: null, rightDetail: null }
+  const empty: SavedSplit = {
+    split: false, activePane: 0,
+    left: { kind: 'talk', workers: [] }, right: { kind: 'talk', workers: [] },
+    ratio: 0.5,
+  }
   if (!projectBase) return empty
   try {
     const raw = getProjectStorage(SPLIT_KEY, projectBase)
     if (!raw) return empty
-    const v = JSON.parse(raw) as Partial<SavedSplit>
-    const split = v.split === true
+    const v = JSON.parse(raw) as Partial<SavedSplit> & { left?: unknown; right?: unknown }
     return {
-      split,
+      split: v.split === true,
       activePane: v.activePane === 1 ? 1 : 0,
-      left: Array.isArray(v.left) ? v.left.filter((x): x is string => typeof x === 'string') : [],
-      right: Array.isArray(v.right) ? v.right.filter((x): x is string => typeof x === 'string') : [],
+      left: normalizeSavedPane(v.left),
+      right: normalizeSavedPane(v.right),
       ratio: clampSplitRatio(v.ratio),
-      leftDetail: split ? normalizePaneDetail(v.leftDetail) : null,
-      rightDetail: split ? normalizePaneDetail(v.rightDetail) : null,
     }
   } catch { return empty }
 }
@@ -703,23 +740,22 @@ export default function App() {
   // on the ACTIVE pane (see talkWorkers below), and the stream subscribes to
   // the union so neither pane loses its events.
   const [initialSplit] = useState<SavedSplit>(() => loadSplitState(projectBase))
+  const [paneContents, setPaneContents] = useState<[PaneContent, PaneContent]>(() => [
+    paneContentFromSaved(initialSplit.left),
+    initialSplit.split ? paneContentFromSaved(initialSplit.right) : { kind: 'talk' },
+  ])
   const [leftWorkers, setLeftWorkers] = useState<Set<string>>(() => {
     const saved = initialSplit
     // A remembered split restores both panes exactly. The URL only mirrors the
     // ACTIVE pane (?talk=), so using it here would overwrite the left pane with
-    // the right pane's filter after a reload.
-    if (saved.split) return new Set(saved.left)
+    // the right pane's filter after a reload. A detail pane has no talk scope.
+    if (saved.left.kind === 'detail') return new Set()
+    if (saved.split) return new Set(talkWorkersFromSaved(saved.left))
     const fromUrl = readTalkWorkersFromUrl()
-    return fromUrl.size > 0 ? fromUrl : new Set(saved.left)
+    return fromUrl.size > 0 ? fromUrl : new Set(talkWorkersFromSaved(saved.left))
   })
-  const [rightWorkers, setRightWorkers] = useState<Set<string>>(() => new Set(initialSplit.right))
-  // Each split pane may overlay its talk conversation with a worker detail.
-  // Talk selection/composer stays underneath, so closing the detail restores
-  // the conversation without losing its state.
-  const [paneDetails, setPaneDetails] = useState<[PaneDetail | null, PaneDetail | null]>(() => [
-    initialSplit.split ? initialSplit.leftDetail : null,
-    initialSplit.split ? initialSplit.rightDetail : null,
-  ])
+  const [rightWorkers, setRightWorkers] = useState<Set<string>>(() =>
+    new Set(initialSplit.split ? talkWorkersFromSaved(initialSplit.right) : []))
   const [split, setSplit] = useState(() => initialSplit.split)
   const [activePane, setActivePane] = useState<0 | 1>(() => initialSplit.activePane)
   // The reading position the single left pane hands to the remounted left
@@ -760,9 +796,12 @@ export default function App() {
   // The split as it is on screen: the two-pane layout is a desktop affordance,
   // and every routing decision below follows the same condition.
   const splitShown = split && !isMobile
-  // The worker detail shown in the active split pane, if that pane is in
-  // detail mode. Only the talk view renders split panes.
-  const activeDetail = splitShown && view === 'talk' ? paneDetails[activePane] : null
+  // The worker detail shown in the active pane, if that pane is a detail view.
+  // Details can also be promoted into the single pane after closing the other
+  // split pane; only the talk view renders panes at all.
+  const activePaneIndex: 0 | 1 = splitShown ? activePane : 0
+  const activeContent = paneContents[activePaneIndex]
+  const activeDetail = view === 'talk' && activeContent.kind === 'detail' ? activeContent : null
   // Share of the row the left pane takes. The divider drag and the divider's
   // context menu write it; remembered with the rest of the arrangement.
   const [splitRatio, setSplitRatio] = useState(() => initialSplit.ratio)
@@ -780,10 +819,11 @@ export default function App() {
   useEffect(() => {
     if (!projectBase || splitSaveProjectRef.current !== projectBase) return
     saveSplitState({
-      split, activePane, left: [...leftWorkers], right: [...rightWorkers], ratio: splitRatio,
-      leftDetail: paneDetails[0], rightDetail: paneDetails[1],
+      split, activePane, ratio: splitRatio,
+      left: savedPaneFor(paneContents[0], leftWorkers),
+      right: savedPaneFor(paneContents[1], rightWorkers),
     }, projectBase)
-  }, [split, activePane, leftWorkers, rightWorkers, splitRatio, paneDetails, projectBase])
+  }, [split, activePane, leftWorkers, rightWorkers, splitRatio, paneContents, projectBase])
   // One composer per pane (see ComposerState). The sidebar and @-mentions act on
   // the ACTIVE pane, so the aliases below follow it; each pane's TalkInput is
   // wired to its own entry explicitly.
@@ -887,14 +927,33 @@ export default function App() {
     if (paneRef.current.split && paneRef.current.activePane === 1) setRightWorkers(next)
     else setLeftWorkers(next)
   }, [])
-  const setPaneDetail = useCallback((pi: 0 | 1, detail: PaneDetail | null) => {
-    setPaneDetails(prev => {
+  const setPaneContent = useCallback((pi: 0 | 1, next: PaneContent) => {
+    setPaneContents(prev => {
       const cur = prev[pi]
-      if (!detail && !cur) return prev
-      if (detail && cur && cur.workerId === detail.workerId && cur.tab === detail.tab) return prev
-      return pi === 0 ? [detail, prev[1]] : [prev[0], detail]
+      if (next.kind === 'talk') {
+        if (cur.kind === 'talk') return prev
+        return pi === 0 ? [{ kind: 'talk' }, prev[1]] : [prev[0], { kind: 'talk' }]
+      }
+      if (cur.kind === 'detail' && cur.workerId === next.workerId && cur.tab === next.tab) return prev
+      return pi === 0 ? [next, prev[1]] : [prev[0], next]
     })
+    if (next.kind === 'detail') {
+      // A detail replaces the pane's talk view: drop its selection and draft
+      // instead of keeping them hidden underneath.
+      if (pi === 0) setLeftWorkers(new Set())
+      else setRightWorkers(new Set())
+      setComposers(prev => {
+        const empty = emptyComposer()
+        return pi === 0 ? [empty, prev[1]] : [prev[0], empty]
+      })
+      setTargetPromptPane(prev => (prev === pi ? null : prev))
+    }
   }, [])
+  const setPaneDetail = useCallback((pi: 0 | 1, detail: PaneDetail | null) => {
+    setPaneContent(pi, detail
+      ? { kind: 'detail', workerId: detail.workerId, ...(detail.tab ? { tab: detail.tab } : {}) }
+      : { kind: 'talk' })
+  }, [setPaneContent])
   const patchComposer = useCallback((pane: 0 | 1, patch: Partial<ComposerState>) => {
     setComposers((prev) => {
       const next: [ComposerState, ComposerState] = [{ ...prev[0] }, { ...prev[1] }]
@@ -1503,7 +1562,7 @@ export default function App() {
     } else {
       // A detail covering the active pane would hide the conversation we are
       // about to open; close it so the reply is actually visible.
-      if (activeDetail) setPaneDetail(activePane, null)
+      if (activeDetail) setPaneDetail(activePaneIndex, null)
       selectOnlyWorker(workerId)
     }
     clearWorkerUnread(workerId)
@@ -1613,9 +1672,17 @@ export default function App() {
   // roster response lands.
   useEffect(() => {
     if (!workersReady) return
-    setPaneDetails(prev => {
-      const next = prev.map(d => (d && !workers.some(w => w.id === d.workerId) ? null : d)) as [PaneDetail | null, PaneDetail | null]
-      return next[0] === prev[0] && next[1] === prev[1] ? prev : next
+    setPaneContents(prev => {
+      let changed = false
+      const next = prev.map(c => {
+        if (c.kind !== 'detail') return c
+        const w = workers.find(x => x.id === c.workerId)
+        // Reason workers open in the modal overlay, not as a split view.
+        if (w && !isReasonFamilyType(w.type)) return c
+        changed = true
+        return { kind: 'talk' } as PaneContent
+      }) as [PaneContent, PaneContent]
+      return changed ? next : prev
     })
   }, [workers, workersReady])
 
@@ -1799,12 +1866,15 @@ export default function App() {
     // previous project's panes/worker selection over. An empty saved state
     // naturally returns the new project to a single, unselected talk view.
     const saved = loadSplitState(projectBase)
-    const nextLeft = new Set(saved.left)
-    const nextRight = new Set(saved.right)
+    const nextLeft = new Set(talkWorkersFromSaved(saved.left))
+    const nextRight = new Set(saved.split ? talkWorkersFromSaved(saved.right) : [])
     const nextActive: 0 | 1 = saved.activePane
     setLeftWorkers(nextLeft)
     setRightWorkers(nextRight)
-    setPaneDetails(saved.split ? [saved.leftDetail, saved.rightDetail] : [null, null])
+    setPaneContents([
+      paneContentFromSaved(saved.left),
+      saved.split ? paneContentFromSaved(saved.right) : { kind: 'talk' },
+    ])
     setSplit(saved.split)
     setActivePane(nextActive)
     setSplitRatio(saved.ratio)
@@ -2031,9 +2101,20 @@ export default function App() {
   // lands directly on it — the badge menu's Readme entry uses that.
   const openWorkerDetail = useCallback((id: string, tab?: WorkerDetailTab) => {
     clearWorkerUnread(id)
+    const worker = workers.find((w) => w.id === id)
+    // When a split is on screen (or the active single pane already shows a
+    // detail), a special worker's detail replaces that pane's view instead of
+    // opening the modal overlay. Reason workers stay on the modal: the pane
+    // detail surface is for the worker-specific UIs that follow (e.g. a
+    // workspace file viewer / diff).
+    if (view === 'talk' && worker && !isReasonFamilyType(worker.type) && (splitShown || activeDetail)) {
+      setDetailOverlayId(null)
+      setPaneDetail(activePaneIndex, { workerId: id, tab })
+      return
+    }
     setDetailOverlayTab(tab ?? null)
     setDetailOverlayId(id)
-  }, [clearWorkerUnread])
+  }, [clearWorkerUnread, workers, view, splitShown, activeDetail, activePaneIndex, setPaneDetail])
 
   // Watch the clipboard when the window regains focus: a copied worker
   // declaration (workers.json or a third-party README JSON) is offered as a
@@ -2393,11 +2474,12 @@ export default function App() {
     const ids = new Set<string>()
     if (detailOverlayId) ids.add(detailOverlayId)
     if (view === 'workers' && selectedWorkerId) ids.add(selectedWorkerId)
-    if (splitShown && view === 'talk') {
-      for (const d of paneDetails) if (d) ids.add(d.workerId)
+    if (view === 'talk') {
+      const panes = splitShown ? paneContents : [paneContents[0]]
+      for (const content of panes) if (content.kind === 'detail') ids.add(content.workerId)
     }
     return [...ids]
-  }, [detailOverlayId, view, selectedWorkerId, splitShown, paneDetails])
+  }, [detailOverlayId, view, selectedWorkerId, splitShown, paneContents])
   const detailIdsKey = detailIds.join('\n')
   useEffect(() => {
     const ids = detailIdsKey ? detailIds : []
@@ -2548,9 +2630,11 @@ export default function App() {
     if (raw) single = normalizeTalkWidth(Number(raw))
     if (single !== null) setTalkWidthFor(0, single)
     setSplit(false)
-    // Detail panes belong to the split; dropping back to one pane closes them
-    // and leaves the surviving talk conversation in place.
-    setPaneDetails([null, null])
+    // The left pane survives as the single view (talk or detail); the right
+    // pane's content and its talk state are dropped.
+    setPaneContents(prev => [prev[0], { kind: 'talk' }])
+    setRightWorkers(new Set())
+    setComposers(([a]) => [a, emptyComposer()])
   }, [])
   const toggleSplit = () => { if (split) leaveSplit(); else enterSplit() }
   // The sidebar's focused worker row (reported by Sidebar) and whether the
@@ -2610,10 +2694,9 @@ export default function App() {
     focusPane(pi)
     selectView('talk')
   }, [split, openWorkerInSplit, focusPane, selectView, setPaneDetail])
-  // Open a worker's detail view in a split pane. From the single view this
-  // enters split and puts the detail in the new right pane (the existing
-  // conversation stays on the left); already split, the "open in split"
-  // fallback fills the pane that is not active, matching openWorkerInSplit.
+  // Open a worker's detail view directly in a split pane, used by the
+  // workspace group header's Cmd/Ctrl-held hint. From the single view this
+  // enters the split with the detail in the new right pane.
   const openWorkerDetailInSplit = useCallback((id: string, tab?: WorkerDetailTab) => {
     clearWorkerUnread(id)
     if (!split) {
@@ -2636,16 +2719,12 @@ export default function App() {
     focusPane(pi)
     selectView('talk')
   }, [split, openWorkerDetailInSplit, clearWorkerUnread, focusPane, selectView, setPaneDetail])
-  const closePaneDetail = useCallback((pi: 0 | 1) => {
-    setPaneDetail(pi, null)
-  }, [setPaneDetail])
-  // While the active split pane shows a detail, clicking a sidebar worker
-  // swaps that detail to the clicked worker instead of mutating the hidden
-  // conversation underneath.
+  // While the active pane shows a detail, clicking a sidebar worker swaps that
+  // detail to the clicked worker instead of mutating a hidden talk selection.
   const selectActiveDetailWorker = useCallback((id: string) => {
     clearWorkerUnread(id)
-    if (activeDetail) setPaneDetail(activePane, { workerId: id })
-  }, [activeDetail, activePane, clearWorkerUnread, setPaneDetail])
+    if (activeDetail) setPaneDetail(activePaneIndex, { workerId: id })
+  }, [activeDetail, activePaneIndex, clearWorkerUnread, setPaneDetail])
   // Per-pane composer wiring, kept stable across live timeline events so the
   // memoized TalkInput skips re-rendering when only the conversation stream
   // advanced. Only selection/roster changes rebuild it (the reason-worker pick
@@ -2705,15 +2784,15 @@ export default function App() {
   }, [leftScrollRestore, splitShown])
 
   // Closing a split window keeps the other pane and promotes it to the single
-  // full-width view (Vim's :close / :only). Closing the left pane moves the
-  // right pane's conversation, composer and view settings into the single view.
+  // full-width view (Vim's :close / :only). The promoted pane can be a talk
+  // conversation or a worker detail; the closed pane's content is discarded
+  // rather than kept hidden underneath.
   const promotePaneToSingle = useCallback((keep: 0 | 1) => {
     if (!split) { focusPane(0); return }
-    if (keep === 0) {
-      setRightWorkers(new Set())
-      setComposers(([a]) => [a, emptyComposer()])
-    } else {
-      setLeftWorkers(new Set(rightWorkers))
+    if (keep === 1) {
+      const kept = paneContents[1]
+      setPaneContents(prev => [prev[1], { kind: 'talk' }])
+      setLeftWorkers(kept.kind === 'talk' ? new Set(rightWorkers) : new Set())
       setRightWorkers(new Set())
       setComposers(([, b]) => [b, emptyComposer()])
       setPaneViewSettings(([a, b]) => {
@@ -2725,9 +2804,21 @@ export default function App() {
     }
     setTargetPromptPane(null)
     setRatioMenu(null)
+    // leaveSplit drops the right pane and keeps the left content, so run it
+    // after moving the kept right content into slot 0.
     leaveSplit()
     focusPane(0)
-  }, [split, rightWorkers, leaveSplit, focusPane])
+  }, [split, paneContents, rightWorkers, leaveSplit, focusPane])
+  // Closing a detail view closes its pane like any other split window; with no
+  // other pane (single view) it returns that pane to a fresh talk view. The
+  // replaced conversation is never restored.
+  const closePaneDetail = useCallback((pi: 0 | 1) => {
+    if (splitShown) {
+      promotePaneToSingle(pi === 0 ? 1 : 0)
+    } else {
+      setPaneContent(0, { kind: 'talk' })
+    }
+  }, [splitShown, promotePaneToSingle, setPaneContent])
   const closeCurrentWindow = useCallback(() => {
     if (focusOwner === 'sidebar') {
       if (sidebarFocusable) setSidebarHidden(true)
@@ -2756,7 +2847,7 @@ export default function App() {
     const nextWorkers = permutePair<Set<string>>([leftWorkers, rightWorkers], perm)
     setLeftWorkers(nextWorkers[0])
     setRightWorkers(nextWorkers[1])
-    setPaneDetails((prev) => permutePair(prev, perm))
+    setPaneContents((prev) => permutePair(prev, perm))
     setComposers((prev) => permutePair(prev, perm))
     // Settings belong to the pane's content, so they travel with it.
     setPaneViewSettings((prev) => {
@@ -2909,7 +3000,7 @@ export default function App() {
   // Enter in the palette: make the chosen worker the active conversation.
   const switchToWorker = useCallback((id: string) => {
     clearWorkerUnread(id)
-    if (activeDetail) setPaneDetail(activePane, null)
+    if (activeDetail) setPaneDetail(activePaneIndex, null)
     selectOnlyWorker(id)
     selectView('talk')
     setPaletteOpen(false)
@@ -3177,8 +3268,7 @@ export default function App() {
   )
   }
 
-  // One split pane's detail surface. Kept separate from the talk pane so a
-  // detail can replace any pane without touching its underlying conversation;
+  // One pane's detail surface. A pane shows either this or the talk view;
   // WorkerDetail's own fillHeight mode makes it a full-height pane surface
   // instead of a dialog. Worker-type extensions are supplied by WorkerDetail
   // (see workerDetailExtensions.ts).
@@ -3203,7 +3293,7 @@ export default function App() {
             onClose={() => closePaneDetail(pi)}
             archived={archived}
             onToggleArchived={toggleArchived}
-            onDeleted={() => { setPaneDetail(pi, null); refreshWorkers() }}
+            onDeleted={() => { closePaneDetail(pi); refreshWorkers() }}
             onRefresh={refreshWorkers}
             onOpenEvents={openWorkerEvents}
             busPort={context.bus_port}
@@ -3535,10 +3625,11 @@ export default function App() {
                       }}
                     >
                       <div style={{ flex: 1, minWidth: 0, minHeight: 0, position: 'relative' }}>
-                        {talkPane('pane-' + pi, pi === 0 ? leftWorkers : rightWorkers, !paneDetails[pi], activePane === pi && !paneDetails[pi], pi)}
-                        {paneDetails[pi] && detailPane(pi, paneDetails[pi]!)}
+                        {paneContents[pi].kind === 'detail'
+                          ? detailPane(pi, paneContents[pi]!)
+                          : talkPane('pane-' + pi, pi === 0 ? leftWorkers : rightWorkers, true, activePane === pi, pi)}
                       </div>
-                      {!paneDetails[pi] && composerFor(pi)}
+                      {paneContents[pi].kind === 'talk' && composerFor(pi)}
                     </div>
                   </Fragment>
                 ))}
@@ -3554,14 +3645,20 @@ export default function App() {
                     switching back restores its scroll position, open runs and
                     full-screen reader instead of remounting. Multi mode keeps
                     the one combined view. */}
-                <div style={{ flex: 1, minWidth: 0, minHeight: 0, position: 'relative' }}>
-                  {[...talkViewIds].sort().map((id) => {
-                    const scoped = id ? new Set([id]) : talkWorkers
-                    const shown = id === talkViewIds[0]
-                    return talkPane(id || 'all', scoped, shown, shown, 0)
-                  })}
-                </div>
-                {composerFor(pane)}
+                {paneContents[0].kind === 'detail' ? (
+                  detailPane(0, paneContents[0]!)
+                ) : (
+                  <>
+                    <div style={{ flex: 1, minWidth: 0, minHeight: 0, position: 'relative' }}>
+                      {[...talkViewIds].sort().map((id) => {
+                        const scoped = id ? new Set([id]) : talkWorkers
+                        const shown = id === talkViewIds[0]
+                        return talkPane(id || 'all', scoped, shown, shown, 0)
+                      })}
+                    </div>
+                    {composerFor(pane)}
+                  </>
+                )}
               </>
             )}
           </div>

@@ -173,8 +173,8 @@ interface SidebarProps {
   // single view; already split, the hint offers the left and right panes.
   onOpenInSplit?: (id: string) => void
   onOpenInPane?: (id: string, pane: 0 | 1) => void
-  // Open a worker's detail in the split (single view -> new right pane) or in
-  // a named pane when the split is already open.
+  // Open a workspace's detail directly in a split pane (used by the
+  // Cmd/Ctrl-held group-header hint, alongside the talk split actions).
   onOpenDetailInSplit?: (id: string) => void
   onOpenDetailInPane?: (id: string, pane: 0 | 1) => void
   // Worker shown by the active split pane while that pane is in detail mode.
@@ -2301,24 +2301,6 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
     </>
   )
 
-  // The modifier hint that replaces a row's trailing controls while cmd/Ctrl
-  // is held: the row then opens its detail dialog (or, for a worker row in the
-  // single view, the split) on click.
-  // height matches the slot it replaces, so swapping controls for the hint
-  // never changes the row's height: 24 for the group header's buttons, 18 for
-  // a worker row's trailing dots wrapper.
-  const detailHint = (height = DOTS_BTN, label = t('badge.menu.detail')) => (
-    <span
-      style={{
-        flexShrink: 0, marginLeft: 'auto', display: 'inline-flex', alignItems: 'center',
-        height, padding: '0 4px', whiteSpace: 'nowrap',
-        color: colors.textDim, fontSize: fontSizes.sm, userSelect: 'none',
-      }}
-    >
-      {label}
-    </span>
-  )
-
   // The row's trailing dots. Hover-revealed, and clicking them opens the same
   // context menu as a right-click, so 查看详情 / 备注名 / 置顶 / 休眠 are
   // discoverable without knowing the gesture. The menu is anchored at the click
@@ -2887,7 +2869,47 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
           />
         </span>
         <span style={{ flex: 1 }} />
-        {showDetailHint ? detailHint() : g.detail && (
+        {showDetailHint ? (
+          <span style={{
+            position: 'relative', top: 1, zIndex: 1, flexShrink: 0,
+            display: 'inline-flex', alignItems: 'center', gap: 4,
+          }}>
+            {onOpenDetail && (
+              <span
+                role="button"
+                className="text-action"
+                title={t('badge.menu.detail')}
+                onClick={(e) => { e.stopPropagation(); onOpenDetail(g.id) }}
+                style={{ fontSize: fontSizes.sm, lineHeight: '18px', padding: '0 4px' }}
+              >
+                {t('badge.menu.detail')}
+              </span>
+            )}
+            {!splitShown && onOpenDetailInSplit && (
+              <span
+                role="button"
+                className="text-action"
+                title={t('sidebar.openSplitHint')}
+                onClick={(e) => { e.stopPropagation(); onOpenDetailInSplit(g.id) }}
+                style={{ fontSize: fontSizes.sm, lineHeight: '18px', padding: '0 4px' }}
+              >
+                {t('sidebar.openSplitHint')}
+              </span>
+            )}
+            {splitShown && onOpenDetailInPane && ([0, 1] as const).map((pi) => (
+              <span
+                key={pi}
+                role="button"
+                className="text-action"
+                title={t(pi === 0 ? 'badge.menu.openLeft' : 'badge.menu.openRight')}
+                onClick={(e) => { e.stopPropagation(); onOpenDetailInPane(g.id, pi) }}
+                style={{ fontSize: fontSizes.sm, lineHeight: '18px', padding: '0 4px' }}
+              >
+                {t(pi === 0 ? 'sidebar.pane.left' : 'sidebar.pane.right')}
+              </span>
+            ))}
+          </span>
+        ) : g.detail && (
           // A unit can be created straight from the workspace's row. The plus
           // follows the same reveal as the dots: the row is a caption, and the
           // controls stay out of the way until the pointer is on it. Its slot
@@ -3971,15 +3993,6 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
           y={unitMenu.y}
           items={unitMenu.workspace ? [
             ...(onOpenDetail ? [{ label: t('badge.menu.detail'), onSelect: () => onOpenDetail(unitMenu.workspace!) }] : []),
-            ...(!splitShown && onOpenDetailInSplit
-              ? [{ label: t('badge.menu.openDetailSplit'), onSelect: () => onOpenDetailInSplit(unitMenu.workspace!) }]
-              : []),
-            ...(splitShown && onOpenDetailInPane
-              ? [
-                  { label: t('badge.menu.openDetailLeft'), onSelect: () => onOpenDetailInPane(unitMenu.workspace!, 0) },
-                  { label: t('badge.menu.openDetailRight'), onSelect: () => onOpenDetailInPane(unitMenu.workspace!, 1) },
-                ]
-              : []),
             {
               label: t('sidebar.createMenu.unit'),
               // The dialog opens with this workspace group's worker ticked.
@@ -4054,9 +4067,6 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
           onOpenSplit={!splitShown && onOpenInSplit ? () => onOpenInSplit(rowMenu.id) : undefined}
           onOpenLeft={splitShown && onOpenInPane ? () => onOpenInPane(rowMenu.id, 0) : undefined}
           onOpenRight={splitShown && onOpenInPane ? () => onOpenInPane(rowMenu.id, 1) : undefined}
-          onOpenDetailSplit={!splitShown && onOpenDetailInSplit ? () => onOpenDetailInSplit(rowMenu.id) : undefined}
-          onOpenDetailLeft={splitShown && onOpenDetailInPane ? () => onOpenDetailInPane(rowMenu.id, 0) : undefined}
-          onOpenDetailRight={splitShown && onOpenDetailInPane ? () => onOpenDetailInPane(rowMenu.id, 1) : undefined}
           onReadme={onOpenDetail ? () => onOpenDetail(rowMenu.id, 'readme') : undefined}
           onContext={onOpenDetail && rowMenuHasContext ? () => onOpenDetail(rowMenu.id, 'context') : undefined}
           onRename={() => startRename(rowMenu.id, rowMenu.rowKey)}
