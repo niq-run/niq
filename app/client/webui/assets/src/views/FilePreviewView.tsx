@@ -377,13 +377,14 @@ export default function FilePreviewView({ paneIndex, onClose, nav, focused = fal
         role="tablist"
         style={{
           display: 'flex', alignItems: 'stretch', gap: 2, flexShrink: 0,
-          padding: '0 8px 0 0', borderBottom: '1px solid ' + colors.border, background: colors.bg,
+          height: 36, boxSizing: 'border-box',
+          padding: '0 8px 0 0', boxShadow: 'inset 0 -1px 0 ' + colors.border, background: colors.bg,
         }}
       >
         <div
           ref={tabScrollRef}
           style={{
-            display: 'flex', alignItems: 'stretch', gap: 2, minWidth: 0,
+            display: 'flex', alignItems: 'stretch', gap: 2, minWidth: 0, height: '100%',
             flex: '0 1 auto', overflowX: 'auto', overflowY: 'hidden',
             scrollbarWidth: 'thin', overscrollBehaviorX: 'contain',
           }}
@@ -435,7 +436,8 @@ export default function FilePreviewView({ paneIndex, onClose, nav, focused = fal
                 className="btn-hover"
                 style={{
                   display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0, maxWidth: 220,
-                  flexShrink: 0, padding: '8px 10px', cursor: 'grab', userSelect: 'none',
+                  flexShrink: 0, height: '100%', boxSizing: 'border-box', padding: '0 10px',
+                  cursor: dragging ? 'grabbing' : 'grab', userSelect: 'none',
                   opacity: dragging ? 0.45 : 1,
                   color: on ? colors.text : colors.textDim,
                   borderBottom: '2px solid ' + (on ? colors.accent : 'transparent'),
@@ -444,8 +446,7 @@ export default function FilePreviewView({ paneIndex, onClose, nav, focused = fal
                     : drop === 'after'
                       ? `inset -2px 0 0 ${colors.accent}`
                       : undefined,
-                  marginBottom: -1, fontSize: fontSizes.sm, lineHeight: '18px',
-                  borderTopLeftRadius: 4, borderTopRightRadius: 4,
+                  fontSize: fontSizes.sm, lineHeight: '18px',
                 }}
               >
                 <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0, pointerEvents: 'none' }}>
