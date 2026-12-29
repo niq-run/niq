@@ -66,6 +66,7 @@ export const en = {
   'sidebar.workerSelector.workspaceBranch.hide': 'hide',
   'sidebar.workerSelector.workspaceBranch.copy': 'Copy branch {branch}',
   'sidebar.workerSelector.workspaceBranch.copied': 'Copied',
+  'sidebar.workerSelector.workspaceBranch.copyList': 'Copy branch list',
   'sidebar.workerSelector.sort.label': 'sort',
   'sidebar.workerSelector.sort.manual': 'manual',
   'sidebar.workerSelector.sort.active': 'last active',

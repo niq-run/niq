@@ -66,6 +66,7 @@ export const zh: Record<StringKey, string> = {
   'sidebar.workerSelector.workspaceBranch.hide': '隐藏',
   'sidebar.workerSelector.workspaceBranch.copy': '复制分支 {branch}',
   'sidebar.workerSelector.workspaceBranch.copied': '已复制',
+  'sidebar.workerSelector.workspaceBranch.copyList': '复制分支列表',
   'sidebar.workerSelector.sort.label': '排序',
   'sidebar.workerSelector.sort.manual': '手动',
   'sidebar.workerSelector.sort.active': '最后活跃',

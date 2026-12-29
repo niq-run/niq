@@ -6,28 +6,54 @@ import type { EventPayload } from '../types'
 import { sendWorkerEvent } from './api'
 import { awaitReply } from './awaitReply'
 
-// Prints the checked-out branch only. Non-git directories, detached HEAD, and
-// git failures exit non-zero with empty stdout; all of those mean "no branch".
-export const WORKSPACE_BRANCH_COMMAND = 'git symbolic-ref --short -q HEAD 2>/dev/null'
-
-function parseBashOutput(text: string): string {
-  const exit = /^Exit code:\s*(-?\d+)/.exec(text)
-  if (!exit || Number(exit[1]) !== 0) return ''
-  const stdout = /\nSTDOUT:\n([\s\S]*?)(?:\nSTDERR:\n|$)/.exec(text)
-  if (!stdout) return ''
-  return stdout[1].split('\n').map((line) => line.trim()).find(Boolean) ?? ''
+export interface WorkspaceBranchRepo {
+  // Subdirectory relative to the workspace's primary mount; '' when the
+  // primary mount itself is the git repository.
+  dir: string
+  branch: string
 }
 
-function parseReply(reply: EventPayload): string {
-  if (reply.type !== 'request.completed') return ''
+// Prints `<dir>\t<branch>`: the primary mount's branch when it is a git repo
+// (dir `.`), otherwise the branch of every immediate child directory that is
+// a git repo. Non-git directories, detached HEAD, and git failures produce no
+// line for that directory.
+export const WORKSPACE_BRANCH_COMMAND = [
+  'b=$(git symbolic-ref --short -q HEAD 2>/dev/null);',
+  'if [ -n "$b" ]; then printf ".\\t%s\\n" "$b"; else',
+  'for d in */; do [ -d "$d" ] || continue;',
+  'b=$(git -C "$d" symbolic-ref --short -q HEAD 2>/dev/null);',
+  '[ -n "$b" ] && printf "%s\\t%s\\n" "${d%/}" "$b";',
+  'done; fi',
+].join(' ')
+
+function parseBashOutput(text: string): WorkspaceBranchRepo[] {
+  const exit = /^Exit code:\s*(-?\d+)/.exec(text)
+  if (!exit || Number(exit[1]) !== 0) return []
+  const stdout = /\nSTDOUT:\n([\s\S]*?)(?:\nSTDERR:\n|$)/.exec(text)
+  if (!stdout) return []
+  const repos: WorkspaceBranchRepo[] = []
+  for (const line of stdout[1].split('\n')) {
+    const tab = line.indexOf('\t')
+    if (tab < 0) continue
+    const rawDir = line.slice(0, tab).trim()
+    const branch = line.slice(tab + 1).trim()
+    if (!rawDir || !branch) continue
+    repos.push({ dir: rawDir === '.' ? '' : rawDir, branch })
+  }
+  return repos
+}
+
+function parseReply(reply: EventPayload): WorkspaceBranchRepo[] | null {
+  if (reply.type !== 'request.completed') return null
   const body = reply.payload ?? {}
   const result = 'result' in body ? body.result : body
-  return typeof result === 'string' ? parseBashOutput(result) : ''
+  return typeof result === 'string' ? parseBashOutput(result) : []
 }
 
-// queryWorkspaceBranch returns the current branch, '' when the workspace has
-// no branch (non-git/detached/error), or null when no answer arrived in time.
-export async function queryWorkspaceBranch(workerId: string): Promise<string | null> {
+// queryWorkspaceBranches returns the repository branches found for a
+// workspace (primary repo or immediate child repos), [] when none exist, or
+// null when no answer arrived in time.
+export async function queryWorkspaceBranches(workerId: string): Promise<WorkspaceBranchRepo[] | null> {
   let reqId = ''
   try {
     reqId = await sendWorkerEvent(workerId, 'bash', {

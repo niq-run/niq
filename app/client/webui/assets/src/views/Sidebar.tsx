@@ -21,6 +21,7 @@ import { isEditableTarget, isMacOS } from '../shortcuts'
 import { useMetaKey } from '../hooks/useMetaKey'
 import { isMacDesktopApp } from '../services/desktop'
 import { copyText } from '../services/clipboard'
+import type { WorkspaceBranchRepo } from '../services/workspaceBranch'
 import { menuMoveDelta, menuScrollDelta, scrollMenuViewport } from '../keyboard/menuKeys'
 import { useFocusOwner } from '../keyboard/focus'
 import { pushEscape } from '../components/ui/escapeStack'
@@ -75,9 +76,9 @@ interface SidebarProps {
   filterWorkers: Set<string>
   onToggleFilterWorker: (id: string) => void
   workers: WorkerInfo[]
-  // Workspace worker id -> current git branch, queried by the WebUI from the
+  // Workspace worker id -> git branches, queried by the WebUI from the
   // workspace worker's bash tool over the existing bus event endpoint.
-  workspaceBranches?: Record<string, string>
+  workspaceBranches?: Record<string, WorkspaceBranchRepo[]>
   talkWorkers: Set<string>
   onToggleWorker: (id: string) => void
   // Single-select mode replaces the selection with this worker instead of
@@ -822,7 +823,8 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
   // Hover hint for the branch copy pill: same floating tip surface as the
   // avatar badge, portalled so the sidebar's scroll clip cannot cut it off.
   const [branchTip, setBranchTip] = useState<{
-    id: string; branch: string; left?: number; right?: number; top?: number; bottom?: number
+    id: string; branch?: string; repos?: WorkspaceBranchRepo[]
+    left?: number; right?: number; top?: number; bottom?: number
   } | null>(null)
   const [branchTipMounted, setBranchTipMounted] = useState(false)
   const [branchTipVisible, setBranchTipVisible] = useState(false)
@@ -852,12 +854,18 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
       window.removeEventListener('resize', close)
     }
   }, [branchTip])
-  const showBranchTip = (e: ReactMouseEvent<HTMLSpanElement>, id: string, branch: string) => {
+  const showBranchTip = (
+    e: ReactMouseEvent<HTMLSpanElement>,
+    id: string,
+    branch: string | undefined,
+    repos: WorkspaceBranchRepo[] | undefined,
+  ) => {
     const r = e.currentTarget.getBoundingClientRect()
     const rightHalf = r.left + r.width / 2 > window.innerWidth / 2
-    const below = r.bottom + 6 + 26 <= window.innerHeight
+    const tipHeight = repos?.length ? repos.length * 19 + 12 : 26
+    const below = r.bottom + 6 + tipHeight <= window.innerHeight
     setBranchTip({
-      id, branch,
+      id, branch, repos,
       ...(rightHalf ? { right: window.innerWidth - r.right } : { left: r.left }),
       ...(below ? { top: r.bottom + 6 } : { bottom: window.innerHeight - r.top + 6 }),
     })
@@ -1601,8 +1609,11 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
       // Whether the header can open the workspace worker's detail dialog (only
       // a real workspace has one).
       detail: boolean
-      // The workspace worker's current git branch, shown on its group header.
+      // The primary mount's git branch, shown beside the git icon.
       branch?: string
+      // Child directories that are git repos when the primary mount is not;
+      // listed in the single icon's hover layer.
+      subBranches?: WorkspaceBranchRepo[]
     }[] = []
 
     if (kind === 'workspace') {
@@ -1628,8 +1639,14 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
         // The header reads the workspace worker even in the talk view, where the
         // workspace itself is not a selectable row; label wins over the id.
         const head = workers.find(r => r.type === 'workspace' && r.id === id) ?? rows.find(r => r.type === 'workspace')
-        const branch = head && workerFilter.showWorkspaceBranch !== false ? workspaceBranches[head.id] : undefined
-        out.push({ id, label: head?.label || id, rows, detail: !!head && !!onOpenDetail, branch: branch || undefined })
+        const repos = head && workerFilter.showWorkspaceBranch !== false ? (workspaceBranches[head.id] ?? []) : []
+        const primary = repos.find(r => r.dir === '')
+        const subBranches = primary ? [] : repos.filter(r => r.dir !== '')
+        out.push({
+          id, label: head?.label || id, rows, detail: !!head && !!onOpenDetail,
+          branch: primary?.branch,
+          subBranches: subBranches.length ? subBranches : undefined,
+        })
       }
       if (unbound.length > 0) {
         out.push({ id: UNBOUND_GROUP_ID, label: t('sidebar.workerSelector.groupBy.unbound'), rows: unbound, detail: false })
@@ -2670,7 +2687,7 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
   // usual row band and reveals an outlined chevron after the title, plus the
   // dots at the right, which open the group's own menu (a workspace also has
   // its detail dialog there).
-  const workspaceGroupHeader = (g: { id: string; label: string; rows: WorkerInfo[]; detail: boolean; branch?: string }) => {
+  const workspaceGroupHeader = (g: { id: string; label: string; rows: WorkerInfo[]; detail: boolean; branch?: string; subBranches?: WorkspaceBranchRepo[] }) => {
     // The menu can outlive the pointer leaving the row: keep the row looking
     // active (band + dots) while the group's own menu is open.
     const hovered = !dragActive && (hoverId === 'ws:' + g.id || unitMenu?.workspace === g.id)
@@ -2733,24 +2750,28 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
         }}
       >
         <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>{g.label}</span>
-        {g.branch && (
+        {(g.branch || g.subBranches?.length) && (
           <span
             role="button"
             className="workspace-branch-copy"
-            aria-label={t('sidebar.workerSelector.workspaceBranch.copy', { branch: g.branch })}
-            onMouseEnter={(e) => showBranchTip(e, g.id, g.branch!)}
+            aria-label={g.branch
+              ? t('sidebar.workerSelector.workspaceBranch.copy', { branch: g.branch })
+              : t('sidebar.workerSelector.workspaceBranch.copyList')}
+            onMouseEnter={(e) => showBranchTip(e, g.id, g.branch, g.subBranches)}
             onMouseLeave={() => setBranchTip((cur) => (cur?.id === g.id ? null : cur))}
             onMouseDown={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation()
-              copyWorkspaceBranch(g.id, g.branch!)
+              const payload = g.branch ?? (g.subBranches ?? []).map(r => `${r.dir}\t${r.branch}`).join('\n')
+              copyWorkspaceBranch(g.id, payload)
             }}
             style={{
-              flexShrink: 1, minWidth: 0, maxWidth: '45%',
+              flexShrink: g.branch ? 1 : 0,
+              minWidth: 0,
+              ...(g.branch ? { maxWidth: '45%' } : { padding: 2, margin: -2 }),
               display: 'inline-flex', alignItems: 'center', gap: 3,
               color: withAlphaColor(colors.textDimmed, 0.65), fontSize: fontSizes.xs,
-              lineHeight: 1, cursor: 'pointer',
-              overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+              lineHeight: 1, cursor: 'pointer', whiteSpace: 'nowrap',
             }}
           >
             <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" style={{ flexShrink: 0, display: 'block' }}>
@@ -2765,7 +2786,9 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
                 </>
               )}
             </svg>
-            <span className="workspace-branch-copy-label" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0, paddingBottom: 2, marginBottom: -2 }}>{g.branch}</span>
+            {g.branch && (
+              <span className="workspace-branch-copy-label" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0, paddingBottom: 2, marginBottom: -2 }}>{g.branch}</span>
+            )}
             {branchTip?.id === g.id && branchTipMounted && createPortal(
               <span
                 aria-hidden
@@ -2774,7 +2797,11 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
                   ...(branchTip.left != null ? { left: branchTip.left } : { right: branchTip.right }),
                   ...(branchTip.top != null ? { top: branchTip.top } : { bottom: branchTip.bottom }),
                   zIndex: 500,
-                  padding: '3px 8px', borderRadius: 4, whiteSpace: 'nowrap', pointerEvents: 'none',
+                  padding: branchTip.repos?.length ? '5px 9px' : '3px 8px',
+                  borderRadius: 4, pointerEvents: 'none',
+                  ...(branchTip.repos?.length
+                    ? { display: 'flex', flexDirection: 'column', gap: 3 }
+                    : { whiteSpace: 'nowrap' }),
                   background: colors.overlayBg, border: '1px solid ' + colors.border,
                   boxShadow: 'var(--niq-popup-shadow)',
                   color: colors.textDim, fontSize: fontSizes.xs, fontWeight: 'normal',
@@ -2783,9 +2810,14 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
                   transition: 'opacity 0.15s ease',
                 }}
               >
-                {copiedBranchId === g.id
+                {branchTip.repos?.length ? branchTip.repos.map(repo => (
+                  <span key={repo.dir} style={{ display: 'flex', gap: 12, justifyContent: 'space-between', whiteSpace: 'nowrap' }}>
+                    <span style={{ color: colors.textDimmed }}>{repo.dir}</span>
+                    <span>{repo.branch}</span>
+                  </span>
+                )) : (copiedBranchId === g.id
                   ? t('sidebar.workerSelector.workspaceBranch.copied')
-                  : t('sidebar.workerSelector.workspaceBranch.copy', { branch: g.branch })}
+                  : t('sidebar.workerSelector.workspaceBranch.copy', { branch: g.branch ?? '' }))}
               </span>,
               document.body,
             )}
