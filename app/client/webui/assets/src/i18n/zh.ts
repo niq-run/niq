@@ -1701,7 +1701,7 @@ export const zh: Record<StringKey, string> = {
   'emptyPane.hint': '选择下面的视图，或聚焦此分屏后点击左侧的工作单元。',
   'emptyPane.talk': '对话视图',
   'emptyPane.files': '文件预览',
-  'emptyPane.detail': 'Worker 详情',
-  'emptyPane.detailPick': '选择工作单元',
-  'emptyPane.noWorkers': '没有可在分屏显示详情的工作单元',
+  'emptyPane.detail': '工作区',
+  'emptyPane.detailPick': '选择工作区',
+  'emptyPane.noWorkers': '没有可用的工作区',
 }

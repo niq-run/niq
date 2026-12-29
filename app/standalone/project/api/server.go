@@ -179,6 +179,12 @@ func New(el *eventbusapi.EventLog, engine *eventbus.Engine, catalog worker.Manif
 	// its absolute path, for the input to reference as a file attachment.
 	mux.HandleFunc("POST /api/upload", s.handleUpload)
 
+	// Local file preview: the browser cannot fetch file:// itself, so the local
+	// gateway/project server reads an absolute text path for the file preview
+	// view. The desktop shell also has a native command; this is its browser and
+	// older-shell fallback.
+	mux.HandleFunc("GET /api/local-file", s.handleLocalFile)
+
 	// Workers: list all registered workers with identity, connection and
 	// host-managed lifecycle state.
 	mux.HandleFunc("GET /api/workers", s.handleWorkers)
@@ -887,6 +893,58 @@ func (s *Server) handleInput(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusAccepted)
+}
+
+// maxLocalPreviewBytes caps GET /api/local-file so a huge file cannot be
+// slurped into a browser tab. Text/markdown/html previews are small in practice.
+const maxLocalPreviewBytes = 8 << 20
+
+// handleLocalFile serves GET /api/local-file?path=/abs/file: read one text file
+// on the machine serving the local gateway for the file:// preview protocol.
+func (s *Server) handleLocalFile(w http.ResponseWriter, r *http.Request) {
+	raw := strings.TrimSpace(r.URL.Query().Get("path"))
+	if raw == "" {
+		http.Error(w, "path is required", http.StatusBadRequest)
+		return
+	}
+	if raw == "~" || strings.HasPrefix(raw, "~/") {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			http.Error(w, "resolve home: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if raw == "~" {
+			raw = home
+		} else {
+			raw = filepath.Join(home, raw[2:])
+		}
+	}
+	path := filepath.Clean(raw)
+	if !filepath.IsAbs(path) {
+		http.Error(w, "path must be absolute", http.StatusBadRequest)
+		return
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	if info.IsDir() {
+		http.Error(w, "path is a directory", http.StatusBadRequest)
+		return
+	}
+	if info.Size() > maxLocalPreviewBytes {
+		http.Error(w, "file is too large to preview", http.StatusRequestEntityTooLarge)
+		return
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write(data)
 }
 
 // handleUpload serves POST /api/upload: one multipart file ("file" field) is

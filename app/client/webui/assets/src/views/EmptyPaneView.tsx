@@ -20,7 +20,7 @@ export default function EmptyPaneView({ paneIndex, workers, onChooseTalk, onChoo
   const { t } = useI18n()
   const [pickingWorker, setPickingWorker] = useState(false)
   const detailWorkers = workers
-    .filter((w) => w.type !== 'reason')
+    .filter((w) => w.type === 'workspace')
     .slice()
     .sort((a, b) => (a.label || a.id).localeCompare(b.label || b.id))
 
@@ -86,9 +86,6 @@ export default function EmptyPaneView({ paneIndex, workers, onChooseTalk, onChoo
               </span>
               <span style={{ marginLeft: 'auto', flexShrink: 0, fontSize: fontSizes.xs, color: colors.textDimmed }}>
                 {worker.id}
-              </span>
-              <span style={{ flexShrink: 0, fontSize: fontSizes.xs, color: colors.textDimmed }}>
-                [{worker.type}]
               </span>
             </div>
           ))}

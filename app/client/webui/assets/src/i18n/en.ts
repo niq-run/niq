@@ -1715,7 +1715,7 @@ export const en = {
   'emptyPane.hint': 'Pick a view below, or click a worker in the sidebar while this pane is focused.',
   'emptyPane.talk': 'Talk view',
   'emptyPane.files': 'File preview',
-  'emptyPane.detail': 'Worker details',
-  'emptyPane.detailPick': 'Choose a worker',
-  'emptyPane.noWorkers': 'No workers available for a split detail view',
+  'emptyPane.detail': 'Workspace',
+  'emptyPane.detailPick': 'Choose a workspace',
+  'emptyPane.noWorkers': 'No workspaces available',
 } as const

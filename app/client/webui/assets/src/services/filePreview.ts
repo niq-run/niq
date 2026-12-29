@@ -7,7 +7,7 @@
 //                                    path inside one of its mounts)
 // The pane view itself is generic; this module only resolves addresses to text.
 import type { EventPayload } from '../types'
-import { sendWorkerEvent } from './api'
+import { getApiBase, sendWorkerEvent } from './api'
 import { awaitReply } from './awaitReply'
 import { isDesktopShell, readDesktopLocalFile } from './desktop'
 
@@ -143,15 +143,17 @@ export async function readFilePreview(url: string): Promise<string> {
   if (source.protocol === 'file') {
     if (isDesktopShell()) {
       const local = await readDesktopLocalFile(source.path)
-      if (local) {
-        if ('error' in local) throw new Error(local.error)
-        return local.content
-      }
+      if (local && 'content' in local) return local.content
+      // An older shell without the native command (or a native error) falls
+      // through to the local gateway endpoint below, which reads the same file.
     }
-    // Browser fallback: normally blocked by file:// CORS, but a permissive
-    // webview or test fetch shim can satisfy it.
-    const res = await fetch(source.url)
-    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    // A browser cannot fetch file:// directly. The local project server serves
+    // /api/local-file for it (the control-plane/project origin is local too).
+    const res = await fetch(`${getApiBase()}/api/local-file?path=${encodeURIComponent(source.path)}`)
+    if (!res.ok) {
+      const msg = (await res.text()).trim()
+      throw new Error(msg || `HTTP ${res.status}`)
+    }
     return res.text()
   }
   if (!source.workerId) throw new Error('workspace worker is required')
