@@ -158,13 +158,14 @@ export default async function run({ check, log }) {
       const seps = [...list.querySelectorAll(':scope > [data-group-separator]')]
       return {
         groups: wrappers.length,
+        listRect: (() => { const r = list.getBoundingClientRect(); return { left: r.left, right: r.right, width: r.width } })(),
         seps: seps.map((el) => {
           const cs = getComputedStyle(el)
           const r = el.getBoundingClientRect()
           return {
             h: r.height, w: r.width, top: r.top, bottom: r.bottom,
-            left: r.left, ml: cs.marginLeft, mr: cs.marginRight,
-            bg: cs.backgroundImage, pointerEvents: cs.pointerEvents,
+            left: r.left, right: r.right, ml: cs.marginLeft, mr: cs.marginRight,
+            bg: cs.backgroundImage, inlineBg: el.style.background, pointerEvents: cs.pointerEvents,
           }
         }),
         firstBottom: wrappers[0]?.getBoundingClientRect().bottom,
@@ -174,8 +175,12 @@ export default async function run({ check, log }) {
     log('group separators:', JSON.stringify(separators))
     check(separators.seps.length === Math.max(0, separators.groups - 1),
       'a separator is rendered between adjacent groups only', { groups: separators.groups, seps: separators.seps.length })
-    check(separators.seps.every((sep) => sep.h === 1 && sep.bg.includes('linear-gradient') && sep.pointerEvents === 'none' && Number.parseFloat(sep.ml) > 0),
-      'group separators are a faint inset line that does not intercept pointer events', separators.seps)
+    check(separators.seps.every((sep) => sep.h === 1 && sep.bg.includes('linear-gradient') && sep.pointerEvents === 'none'),
+      'group separators are a faint line that does not intercept pointer events', separators.seps)
+    check(separators.seps.every((sep) => sep.left === separators.listRect.left && sep.right === separators.listRect.right && Number.parseFloat(sep.ml) === 0),
+      'group separator spans the full list width', { listRect: separators.listRect, seps: separators.seps })
+    check(separators.seps.every((sep) => sep.inlineBg.includes('transparent 0') && sep.inlineBg.includes('20px') && sep.inlineBg.includes('calc(100% - 20px)') && sep.inlineBg.includes('transparent 100%')),
+      'solid stretch of the separator aligns with the item text column before fading at the edges', separators.seps)
     check(separators.seps.length > 0 && separators.seps[0].top >= separators.firstBottom && separators.seps[0].bottom <= separators.secondTop,
       'the separator sits between the neighbouring group blocks', separators)
 

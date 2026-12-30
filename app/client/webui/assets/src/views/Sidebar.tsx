@@ -3052,8 +3052,10 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
       style={{
         height: 1,
         flexShrink: 0,
-        margin: `2px ${contentPadX}px`,
-        background: `linear-gradient(to right, transparent, ${withAlphaColor(colors.border, 0.55)} 15%, ${withAlphaColor(colors.border, 0.55)} 85%, transparent)`,
+        margin: '2px 0',
+        // Full-width line whose solid stretch matches the item text column;
+        // only the insets fade out toward the sidebar edges.
+        background: `linear-gradient(to right, transparent 0, ${withAlphaColor(colors.border, 0.55)} ${contentPadX}px, ${withAlphaColor(colors.border, 0.55)} calc(100% - ${contentPadX}px), transparent 100%)`,
         pointerEvents: 'none',
       }}
     />
