@@ -808,8 +808,10 @@ input[type='checkbox']:disabled {
    While active, a soft accent tint breathes inside the circle; the arrow
    itself stays still and nothing pulses or bounces. */
 .scroll-bottom-btn .scroll-bottom-arrow { display: block; position: relative; z-index: 1; }
-.scroll-bottom-primary,
-.scroll-bottom-split { border-radius: 0 !important; }
+.scroll-bottom-primary { border-radius: 0 !important; }
+/* The split label fills the whole capsule when expanded, so its own hover
+   fill and focus ring must follow the rounded ends. */
+.scroll-bottom-split { border-radius: 18px !important; }
 .scroll-bottom-btn.is-active .scroll-bottom-primary::before {
   content: '';
   position: absolute;

@@ -72,10 +72,10 @@ export default function ScrollToBottomButton({ onClick, onSplitOpen, splitOpenLa
         // from the middle instead of shifting to the right.
         position: 'absolute', bottom, left: '50%', transform: 'translateX(-50%)',
         width: 'max-content', height: 36, boxSizing: 'border-box',
-        // Closed circle or expanded capsule, both ends stay fully rounded; the
-        // clip keeps the hover fill inside the capsule instead of squaring off
-        // the right end.
-        borderRadius: 18, overflow: 'hidden',
+        // Closed circle or expanded capsule, both ends stay fully rounded. Do
+        // not clip the root: the unread dot sits on the ring's outer edge and
+        // must stay visible; the split button clips its own hover fill instead.
+        borderRadius: 18,
         border: '1px solid ' + (active ? colors.accent : colors.border),
         background: colors.bg,
         boxShadow: '0 2px 8px rgba(0,0,0,0.25)', zIndex: 5,
@@ -116,7 +116,6 @@ export default function ScrollToBottomButton({ onClick, onSplitOpen, splitOpenLa
           transition: 'width 180ms ease, flex-basis 180ms ease, opacity 120ms ease',
         }}
       >
-        {unread && <span className="scroll-bottom-unread" aria-hidden="true" />}
         {/* Drawn arrow — glyph baselines sit off-center in the mono font. */}
         <svg className="scroll-bottom-arrow" width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
           <path d="M7 2v9M3.2 7.6 7 11.4 10.8 7.6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
@@ -152,6 +151,7 @@ export default function ScrollToBottomButton({ onClick, onSplitOpen, splitOpenLa
           {splitOpenLabel}
         </button>
       )}
+      {unread && !expanded && <span className="scroll-bottom-unread" aria-hidden="true" />}
     </div>
   )
 }
