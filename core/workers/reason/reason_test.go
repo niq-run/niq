@@ -762,6 +762,16 @@ func TestSoftBudgetInjectsReminder(t *testing.T) {
 	if len(msgs) != 1 || !strings.Contains(msgs[0].Content[0].Text, "91%") {
 		t.Fatalf("expected one budget reminder, got %+v", msgs)
 	}
+	reminder := msgs[0].Content[0].Text
+	for _, want := range []string{
+		"MUST call the context_compress tool now",
+		"Do not reply with a plain-text acknowledgement and stop",
+		"text-only reply does not reduce context",
+	} {
+		if !strings.Contains(reminder, want) {
+			t.Fatalf("soft-budget reminder missing %q: %q", want, reminder)
+		}
+	}
 
 	// Same side of the threshold: no duplicate reminder.
 	w.handleContextBudget(context.Background(), llm.Message{Usage: &llm.Usage{InputTokens: 950, OutputTokens: 5}})

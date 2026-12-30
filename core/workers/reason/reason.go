@@ -875,13 +875,14 @@ func (w *BaseReasonWorker) handleContextBudget(ctx context.Context, msg llm.Mess
 		w.transcript.Apply(transcript.InputPatch{Messages: []llm.Message{{
 			Role: llm.RoleUser,
 			Content: []llm.ContentBlock{{Type: llm.ContentText,
-				Text: fmt.Sprintf("[system] Context usage is at %d%% of the model window (%d/%d tokens). "+
-					"Consider calling the context_compress tool to summarize older history before continuing.",
+				Text: fmt.Sprintf("[system] Context usage is at %d%% of the model window (%d/%d tokens), at or above the compaction threshold. "+
+					"You MUST call the context_compress tool now before doing anything else. "+
+					"Do not reply with a plain-text acknowledgement and stop: a text-only reply does not reduce context and ends the turn. "+
+					"Call context_compress with {} (or {\"directive\":\"...\"} to specify what the summary must preserve), then continue after compaction completes.",
 					int(ratio*100), w.lastUsageTokens, w.contextWindow)}},
 		}}})
-		// The reminder is a gentle insert: queue it so the model actually gets a
-		// round to act on it (a text-only round would otherwise end right here
-		// with the reminder unseen).
+		// Queue a round so the model has a chance to act on the reminder (a
+		// text-only round would otherwise end right here with the reminder unseen).
 		w.enqueue()
 	case ratio < w.budgetSoft:
 		w.budgetReminded = false
