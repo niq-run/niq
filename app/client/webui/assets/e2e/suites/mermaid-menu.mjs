@@ -213,6 +213,18 @@ async function testFullscreen(page, check, log) {
       check(!!again && again.corner === 'bottom-left' && cornerMatches(again, 'bottom-left'), 'chosen corner persists when full-screen reopens', again)
     }
   }
+
+  // macOS desktop shell: the native traffic lights overlay the window's
+  // top-left, so a window-level top-left toolbar starts after them.
+  if (await page.js(`/Mac/i.test(navigator.platform)`)) {
+    await page.js(`window.__TAURI_INTERNALS__ = { invoke: async () => null }`)
+    const selected = await selectCorner('左上角')
+    const desktop = await page.js(CORNER_STATE)
+    log('desktop window top-left controls:', JSON.stringify(desktop && desktop.box))
+    check(selected && !!desktop && desktop.corner === 'top-left' && desktop.box.l === 90 && desktop.box.t === 18,
+      'desktop app window-level top-left controls clear the native traffic lights', desktop && desktop.box)
+    await page.js(`delete window.__TAURI_INTERNALS__`)
+  }
 }
 
 async function testMobile({ check, log }) {

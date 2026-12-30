@@ -65,6 +65,10 @@ const CORNER_POSITIONS: Record<ControlsCorner, CSSProperties> = {
   'bottom-left': { bottom: 18, left: 24 },
   'bottom-right': { bottom: 62, right: 24 },
 }
+// The macOS desktop shell overlays the native traffic lights on the window's
+// top-left; a window-level top-left toolbar starts after them, matching the
+// main header's inset instead of sitting under the red/yellow/green buttons.
+const MAC_TRAFFIC_LIGHT_INSET = 90
 const MONO_FONT = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
 
 type DiagramAction = 'copy-source' | 'copy-png' | 'export-png' | 'export-svg' | 'export-html'
@@ -665,6 +669,11 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
   // Theme variables live on the wrapper so both the inline SVG and the
   // full-screen portal inherit them; changing theme repaints without a remount.
   const themeVars = peleThemeVars(colors) as unknown as CSSProperties
+  const fullControlsStyle: CSSProperties = (
+    controlsCorner === 'top-left' && isMacDesktopApp() && fsPlacement?.windowLevel
+      ? { ...CORNER_POSITIONS[controlsCorner], left: MAC_TRAFFIC_LIGHT_INSET }
+      : CORNER_POSITIONS[controlsCorner]
+  )
   // Full-screen controls carry a solid canvas fill; .seg-tint paints the hover
   // tint over it, so the diagram behind never shows through a button.
   const fullButtonBg = colors.bg
@@ -927,7 +936,7 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
             data-tauri-drag-region="false"
             data-mermaid-fullscreen-controls={controlsCorner}
             style={{
-              position: 'absolute', ...CORNER_POSITIONS[controlsCorner], zIndex: 701,
+              position: 'absolute', ...fullControlsStyle, zIndex: 701,
               display: 'flex', alignItems: 'center', gap: 8,
               ...themeVars,
             }}

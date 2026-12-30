@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import {useTheme, fontSizes, useFontScale, useFullscreenFontScale, useSetFullscreenFontScale, useFullscreenWidth, useSetFullscreenWidth, POPUP_RADIUS } from '../../theme'
 import { useI18n } from '../../i18n'
@@ -160,10 +160,14 @@ function FullscreenResponse({ text, dark, colors, t, mode, onClose, onQuickSend,
   const layerRef = useRef<HTMLDivElement>(null)
   const [layerEl, setLayerEl] = useState<HTMLDivElement | null>(null)
   useLayoutEffect(() => { setLayerEl(layerRef.current) }, [])
+  const layerContext = useMemo(
+    () => layerEl ? { el: layerEl, windowLevel: !placement?.contained } : null,
+    [layerEl, placement?.contained],
+  )
 
   if (!placement) return null
   return (
-    <FullscreenLayerContext.Provider value={layerEl}>
+    <FullscreenLayerContext.Provider value={layerContext}>
       <FullscreenReader
         placement={placement}
         width={width}

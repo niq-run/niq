@@ -13,8 +13,15 @@ export type FullscreenMode = 'app' | 'pane'
 // the talk panes, where pane-level falls back to app-level.
 export const PaneIndexContext = createContext<number | null>(null)
 
-// The root element of the fullscreen reply currently on top of this subtree.
-export const FullscreenLayerContext = createContext<HTMLElement | null>(null)
+export interface FullscreenLayer {
+  el: HTMLElement
+  // True when the layer itself spans the whole app window (app-level), so a
+  // nested full screen mounts inside it still has the window's top-left corner.
+  windowLevel: boolean
+}
+
+// The fullscreen reply currently on top of this subtree, if any.
+export const FullscreenLayerContext = createContext<FullscreenLayer | null>(null)
 
 export function usePaneIndex(): number | null {
   return useContext(PaneIndexContext)
@@ -26,6 +33,10 @@ export interface FullscreenPlacement {
   // shell or a full-screen reply layer) instead of fixed over the viewport.
   contained: boolean
   pane: number
+  // True when the layer's own top-left corner is the window's top-left corner.
+  // App-level is always window-level; a pane-level layer nested in an
+  // app-level full-screen reply keeps covering the whole window.
+  windowLevel: boolean
 }
 
 export function useFullscreenPlacement(mode: FullscreenMode): FullscreenPlacement | null {
@@ -34,11 +45,11 @@ export function useFullscreenPlacement(mode: FullscreenMode): FullscreenPlacemen
   if (typeof document === 'undefined') return null
   const paneIndex = pane ?? 0
   if (mode === 'pane' && pane !== null) {
-    if (layer) return { target: layer, contained: true, pane: paneIndex }
+    if (layer) return { target: layer.el, contained: true, pane: paneIndex, windowLevel: layer.windowLevel }
     const shell = document.querySelector<HTMLElement>(`[data-pane-shell="${pane}"]`)
-    if (shell) return { target: shell, contained: true, pane: paneIndex }
+    if (shell) return { target: shell, contained: true, pane: paneIndex, windowLevel: false }
   }
-  return { target: document.body, contained: false, pane: paneIndex }
+  return { target: document.body, contained: false, pane: paneIndex, windowLevel: true }
 }
 
 // The modifier+Shift/click mode for a click event. Plain clicks and the bare
