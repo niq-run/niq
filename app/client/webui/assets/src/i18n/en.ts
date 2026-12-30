@@ -705,6 +705,8 @@ export const en = {
   'talk.processGroup.other': '{n} other',
   'talk.processGroup.expand': 'expand',
   'talk.processGroup.collapse': 'collapse',
+  'talk.inputMessage.expand': 'expand message',
+  'talk.inputMessage.collapse': 'collapse message',
   'talk.approvalBanner': '{n} approvals waiting',
   'talk.approvalPopover.openAll': 'Open all approvals',
   'talk.charsPreserved': '{n} chars preserved',

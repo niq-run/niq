@@ -1,13 +1,13 @@
 // Reply block's "full screen in other split pane" option: the reply action
-// collapses into a fullscreen button whose dropdown offers the pane modes
-// (the other-pane mode only exists in split view). Selecting it overlays the
-// other pane temporarily without changing that pane's underlying content
-// (DOM, cards, scroll), and closing reveals it untouched.
+// collapses into a fullscreen button whose dropdown offers the pane modes.
+// In split view the other-pane mode overlays the other pane temporarily
+// without changing its content; in single view choosing it opens the split
+// first and hosts the reader there, leaving the newly opened pane intact.
 import {
   BASE, WORKER, openBrowserPage, openTalk, prepareApp, pressEscape,
 } from '../lib/harness.mjs'
 
-export const meta = { name: 'other-pane-fullscreen', description: 'reply fullscreen dropdown offers other-pane mode that overlays the other split pane temporarily without changing its content' }
+export const meta = { name: 'other-pane-fullscreen', description: 'reply fullscreen dropdown offers other-pane mode in single and split view, opening the split when needed without changing the other pane content' }
 
 const OPTION = '在另一个分屏中全屏'
 const PANE_OPTION = '分屏内全屏'
@@ -44,7 +44,7 @@ export default async function run({ check, log }) {
     })()`)
     if (clicked) {
       await page.wait(120)
-      await page.waitFor(`!document.querySelector('[data-popup-menu]')`, 2000).catch(() => {})
+      await page.waitFor(`!document.querySelector('[data-popup-menu]')`, 2000).catch(() => { })
     }
     return clicked
   }
@@ -64,10 +64,56 @@ export default async function run({ check, log }) {
     check(await openFullscreenMenu(0), 'opened the reply fullscreen dropdown in single view')
     const singleMenu = await menuLabels()
     log('single menu:', JSON.stringify(singleMenu))
-    check(singleMenu.length === 1 && singleMenu[0] === PANE_OPTION && !singleMenu.includes(OPTION), 'single-view fullscreen dropdown only offers split-pane full screen', singleMenu)
-    await pressEscape(page)
-    await page.wait(150)
+    check(singleMenu.length === 2 && singleMenu.includes(PANE_OPTION) && singleMenu.includes(OPTION), 'single-view fullscreen dropdown offers both split-pane and other-pane full screen', singleMenu)
 
+    // Single view: picking the other-pane mode opens the split first and hosts
+    // the reader in the newly opened pane, leaving that pane's own content in
+    // place behind it.
+    const pickedSingle = await clickMenuItem(OPTION)
+    check(pickedSingle, 'picked other-pane fullscreen from the single-view dropdown')
+    await page.waitFor(`document.querySelectorAll('[data-pane-shell]').length === 2 && !!document.querySelector('[role="dialog"][data-fullscreen-mode="other"]')`, 5000)
+    await page.wait(300)
+
+    const openedFromSingle = await page.js(`(() => {
+      const d = document.querySelector('[role="dialog"][data-fullscreen-mode="other"]')
+      const s0 = document.querySelector('[data-pane-shell="0"]')
+      const s1 = document.querySelector('[data-pane-shell="1"]')
+      const r0 = s0.getBoundingClientRect(), r1 = s1.getBoundingClientRect(), rd = d.getBoundingClientRect()
+      return {
+        shells: document.querySelectorAll('[data-pane-shell]').length,
+        hostPane: d.closest('[data-pane-shell]')?.getAttribute('data-pane-shell'),
+        mode: d.getAttribute('data-fullscreen-mode'),
+        containedInOther: Math.abs(rd.left - r1.left) <= 1 && Math.abs(rd.top - r1.top) <= 1 && Math.abs(rd.width - r1.width) <= 1 && Math.abs(rd.height - r1.height) <= 1,
+        sourceStillMounted: !!s0.querySelector('.talk-scroll'),
+        readerBody: !!d.querySelector('.md-fullscreen'),
+        otherHasEmptyPane: !!s1.querySelector('[data-empty-pane][data-pane-index="1"]'),
+        otherHasTalkContent: !!s1.querySelector('.talk-scroll'),
+      }
+    })()`)
+    log('opened from single:', JSON.stringify(openedFromSingle))
+    check(openedFromSingle.shells === 2 && openedFromSingle.hostPane === '1' && openedFromSingle.mode === 'other', 'single-view other-pane action opens the split and hosts the reader inside the new pane', openedFromSingle)
+    check(openedFromSingle.containedInOther && openedFromSingle.readerBody, 'reader fills the new pane and renders the reply', { contained: openedFromSingle.containedInOther, body: openedFromSingle.readerBody })
+    check(openedFromSingle.sourceStillMounted && openedFromSingle.otherHasEmptyPane && !openedFromSingle.otherHasTalkContent, 'the newly opened pane keeps its own empty-chooser content untouched behind the reader', openedFromSingle)
+
+    const closeSingleReader = await page.js(`(() => {
+      const d = document.querySelector('[role="dialog"][data-fullscreen-mode="other"]')
+      const b = d && [...d.querySelectorAll('[role="button"]')].find(x => (x.getAttribute('title') || '').includes('退出全屏'))
+      if (!b) return false
+      b.click()
+      return true
+    })()`)
+    check(closeSingleReader, 'clicked the reader close control opened from single view')
+    await page.waitFor(`!document.querySelector('[role="dialog"][data-fullscreen-mode="other"]')`, 3000)
+    const afterSingleClose = await page.js(`({
+      shells: document.querySelectorAll('[data-pane-shell]').length,
+      emptyPane: !!document.querySelector('[data-pane-shell="1"] [data-empty-pane][data-pane-index="1"]'),
+      sourceTalk: !!document.querySelector('[data-pane-shell="0"] .talk-scroll'),
+      dialogs: document.querySelectorAll('[role="dialog"][data-fullscreen-mode]').length,
+    })`)
+    log('after single close:', JSON.stringify(afterSingleClose))
+    check(afterSingleClose.shells === 2 && afterSingleClose.emptyPane && afterSingleClose.sourceTalk && afterSingleClose.dialogs === 0, 'closing the reader leaves the auto-opened split open with its panes restored', afterSingleClose)
+
+    // Split view with conversations in both panes.
     const split = {
       split: true, activePane: 0, ratio: 0.5,
       left: { kind: 'talk', workers: [WORKER] },

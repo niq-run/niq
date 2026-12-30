@@ -13,7 +13,7 @@ import { useIsMobile } from '../../hooks/useIsMobile'
 import Modal from '../ui/Modal'
 import type { UsageAnchor } from './ContextUsagePanel'
 import StreamingText from './StreamingText'
-import { FullscreenLayerContext, fullscreenClickMode, fullscreenShortcutMode, useFullscreenPlacement, usePaneIndex, useSplitShown, type FullscreenMode } from './fullscreen'
+import { FullscreenLayerContext, fullscreenClickMode, fullscreenShortcutMode, useFullscreenPlacement, useOtherPaneFullscreen, usePaneIndex, useSplitShown, type FullscreenMode } from './fullscreen'
 import FullscreenReader from '../ui/FullscreenReader'
 import { copyText } from '../../services/clipboard'
 import type { EventPayload } from '../../types'
@@ -206,7 +206,8 @@ function FullscreenResponse({ text, dark, colors, t, mode, onClose, onQuickSend,
 // affordance at its bottom-left. Right-clicking (or long-pressing) the card
 // opens a menu with the same copy action, so the whole response can be taken
 // without hand-selecting the rendered text.
-function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, viewShown = true, onScrollToTop, onQuickSend, retryWorkerId, failure = false, streaming = false, streamKey, stickyTop = 0 }: {
+function ResponseCard({ evtId, text, timestamp, dark, colors, t, durationMs, ttftMs, viewShown = true, onScrollToTop, onQuickSend, retryWorkerId, failure = false, streaming = false, streamKey, stickyTop = 0 }: {
+  evtId: string
   text: string
   // A terminal failure block (stop_reason=error) omits the reading actions
   // (copy / back to top / full screen): it is an error notice, not a reply.
@@ -269,13 +270,25 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
   const [full, setFull] = useState<FullscreenMode | null>(null)
   const splitShown = useSplitShown()
   const paneIndex = usePaneIndex()
-  // Reading in the other split pane is a temporary overlay hosted there; it is
-  // only offered when there actually is another pane, and leaving the split
-  // puts the card back in single view instead of keeping a detached portal.
-  const canOtherPane = splitShown && paneIndex !== null
+  const otherPane = useOtherPaneFullscreen()
+  // Reading in the other split pane is a temporary overlay hosted there. In a
+  // single desktop pane the action first opens the split, then claims the
+  // pending request after the pane tree remounts; leaving the split puts the
+  // card back in single view instead of keeping a detached portal.
+  const canOtherPane = !isMobile && paneIndex !== null && otherPane !== null
   useEffect(() => {
     if (!splitShown && full === 'other') setFull(null)
   }, [splitShown, full])
+  useEffect(() => {
+    if (!otherPane || !splitShown || !viewShown || full !== null || paneIndex !== 0) return
+    if (otherPane.pendingEvtId !== evtId) return
+    setFull('other')
+    otherPane.consume(evtId)
+  }, [otherPane, splitShown, viewShown, full, paneIndex, evtId])
+  const openOtherPaneFullscreen = () => {
+    if (splitShown) setFull('other')
+    else otherPane?.open(evtId)
+  }
   const timer = useRef<number | undefined>(undefined)
   const fontScale = useFontScale()
   // Cmd+hover paints the answer card as a click target and Cmd+click opens it in
@@ -427,7 +440,7 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
                   menuTitle={t('fullscreen.menu')}
                   items={[
                     { label: t('fullscreen.pane'), onSelect: () => setFull('pane') },
-                    ...(canOtherPane ? [{ label: t('fullscreen.otherPane'), onSelect: () => setFull('other') }] : []),
+                    ...(canOtherPane ? [{ label: t('fullscreen.otherPane'), onSelect: openOtherPaneFullscreen }] : []),
                   ]}
                   menuDataAttr="data-response-fullscreen-menu"
                   onPrimary={(e) => setFull(fullscreenClickMode(e))}
@@ -504,7 +517,10 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
               ? t('response.copySelection')
               : t('response.copy')}
           onCopy={() => copy(menu.link ?? menu.selection ?? text)}
-          onFullscreen={(mode) => setFull(mode)}
+          onFullscreen={(mode) => {
+            if (mode === 'other') openOtherPaneFullscreen()
+            else setFull(mode)
+          }}
           showOtherPane={canOtherPane}
           onScrollToTop={onScrollToTop}
           onClose={() => setMenu(null)} t={t} colors={colors}
@@ -750,7 +766,7 @@ export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvt
             <TurnChip turnUsage={turnUsage} colors={colors} t={t} />
           </div>
         )}
-        <ResponseCard text={text} timestamp={showTimestamp ? evt.timestamp : undefined} durationMs={showTimestamp ? round?.durationMs : undefined} ttftMs={round?.ttftMs} dark={dark} colors={colors} t={t} viewShown={viewShown} onScrollToTop={onScrollToTop} onQuickSend={onQuickSend} retryWorkerId={retryable ? evt.worker_id : undefined} failure={failed} streaming={streaming} streamKey={streamKey} stickyTop={stickyTop} />
+        <ResponseCard evtId={evt.id} text={text} timestamp={showTimestamp ? evt.timestamp : undefined} durationMs={showTimestamp ? round?.durationMs : undefined} ttftMs={round?.ttftMs} dark={dark} colors={colors} t={t} viewShown={viewShown} onScrollToTop={onScrollToTop} onQuickSend={onQuickSend} retryWorkerId={retryable ? evt.worker_id : undefined} failure={failed} streaming={streaming} streamKey={streamKey} stickyTop={stickyTop} />
       </div>
     )
   }
@@ -848,7 +864,7 @@ export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvt
       />
 
       {/* Response card */}
-      <ResponseCard text={text} timestamp={showTimestamp ? evt.timestamp : undefined} durationMs={showTimestamp ? round?.durationMs : undefined} ttftMs={round?.ttftMs} dark={dark} colors={colors} t={t} viewShown={viewShown} onScrollToTop={onScrollToTop} onQuickSend={onQuickSend} retryWorkerId={retryable ? evt.worker_id : undefined} failure={failed} streaming={streaming} streamKey={streamKey} stickyTop={stickyTop} />
+      <ResponseCard evtId={evt.id} text={text} timestamp={showTimestamp ? evt.timestamp : undefined} durationMs={showTimestamp ? round?.durationMs : undefined} ttftMs={round?.ttftMs} dark={dark} colors={colors} t={t} viewShown={viewShown} onScrollToTop={onScrollToTop} onQuickSend={onQuickSend} retryWorkerId={retryable ? evt.worker_id : undefined} failure={failed} streaming={streaming} streamKey={streamKey} stickyTop={stickyTop} />
 
       {tipAt && shownQuotedText && createPortal(
         <div

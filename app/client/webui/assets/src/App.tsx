@@ -31,7 +31,7 @@ import { isEditableTarget, isMacPlatform, isMacOS } from './shortcuts'
 import { mentionsIn, mentionPlaceholders, mergeTargets, latestRoundUsages, TURN_USAGE_EVENT_TYPES } from './components/talk/talk-utils'
 import ApprovalsView from './views/ApprovalsView'
 import TalkInput from './components/talk/TalkInput'
-import { PaneIndexContext, SplitShownContext } from './components/talk/fullscreen'
+import { OtherPaneFullscreenContext, PaneIndexContext, SplitShownContext } from './components/talk/fullscreen'
 import { FilePreviewOpenContext, type OpenFilePreviewOptions } from './components/talk/filePreviewContext'
 import { QuickSendDraftContext } from './components/talk/QuickSend'
 import ResizablePanel from './components/ui/ResizablePanel'
@@ -830,6 +830,9 @@ export default function App() {
   // The reading position the single left pane hands to the remounted left
   // pane when a split opens from the jump-to-bottom button's split action.
   const [leftScrollRestore, setLeftScrollRestore] = useState<ScrollRestore | null>(null)
+  // Reply id whose temporary other-pane full screen is opening from the single
+  // pane: the split remounts the translated pane 0, which claims this request.
+  const [pendingOtherFullscreenEvtId, setPendingOtherFullscreenEvtId] = useState<string | null>(null)
   // Per-pane force-pin pulses (split action when already split).
   const [pinToLatestSignals, setPinToLatestSignals] = useState<[number, number]>([0, 0])
   // The single owner of normal-mode keyboard input: the sidebar selector or
@@ -2735,6 +2738,7 @@ export default function App() {
     setPaneHistories(prev => [prev[0], emptyPaneHistory()])
   }, [paneViewSettings, setPaneContent])
   const leaveSplit = useCallback(() => {
+    setPendingOtherFullscreenEvtId(null)
     let single: number | null = null
     const raw = getProjectStorage(SINGLE_WIDTH_KEY)
     if (raw) single = normalizeTalkWidth(Number(raw))
@@ -2748,6 +2752,31 @@ export default function App() {
     setComposers(([a]) => [a, emptyComposer()])
   }, [])
   const toggleSplit = () => { if (split) leaveSplit(); else enterSplit() }
+  // The reply fullscreen "other pane" action exists in single view too: it
+  // opens the split, carries the request across the remount, and lets the
+  // newly mounted left pane host the reader inside the newly opened right pane.
+  const openReplyInOtherPane = useCallback((evtId: string) => {
+    if (isMobile) return
+    setPendingOtherFullscreenEvtId(evtId)
+    if (!splitShown) enterSplit()
+  }, [isMobile, splitShown, enterSplit])
+  const consumePendingOtherFullscreen = useCallback((evtId: string) => {
+    setPendingOtherFullscreenEvtId((prev) => (prev === evtId ? null : prev))
+  }, [])
+  const otherPaneFullscreenBridge = useMemo(() => ({
+    pendingEvtId: pendingOtherFullscreenEvtId,
+    open: openReplyInOtherPane,
+    consume: consumePendingOtherFullscreen,
+  }), [pendingOtherFullscreenEvtId, openReplyInOtherPane, consumePendingOtherFullscreen])
+  // If the split remount never claims the request (the reply disappeared or
+  // another navigation won), drop it so it cannot surprise a later split.
+  useEffect(() => {
+    if (pendingOtherFullscreenEvtId === null) return
+    const id = window.setTimeout(() => {
+      setPendingOtherFullscreenEvtId((prev) => (prev === pendingOtherFullscreenEvtId ? null : prev))
+    }, 2000)
+    return () => window.clearTimeout(id)
+  }, [pendingOtherFullscreenEvtId])
   // The sidebar's focused worker row (reported by Sidebar) and whether the
   // sidebar selector can own keyboard focus at all.
   const sidebarFocusWorkerRef = useRef<string | null>(null)
@@ -3700,6 +3729,7 @@ export default function App() {
         // as before.
         ) : view === 'talk' ? (
           <SplitShownContext.Provider value={splitShown}>
+          <OtherPaneFullscreenContext.Provider value={otherPaneFullscreenBridge}>
           <div key={splitShown ? 'talk-split' : workerSelectMode === 'single' ? 'talk-single' : 'talk'} data-pane-shell={splitShown ? undefined : 0} style={{ position: 'relative', flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
             {splitShown ? (
               <SplitLayout
@@ -3753,6 +3783,7 @@ export default function App() {
               </>
             )}
           </div>
+          </OtherPaneFullscreenContext.Provider>
           </SplitShownContext.Provider>
         ) : view === 'approvals' ? (
           <div key="approvals" className="fade-in" style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>

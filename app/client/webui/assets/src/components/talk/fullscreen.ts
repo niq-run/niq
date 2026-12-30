@@ -13,13 +13,26 @@ export type FullscreenMode = 'app' | 'pane' | 'other'
 // the talk panes, where pane-level falls back to app-level.
 export const PaneIndexContext = createContext<number | null>(null)
 
-// True while the two-pane split is on screen. The reply action for reading in
-// the other pane only exists there: a single pane has no "other" pane to host
-// a temporary full screen.
+// True while the two-pane split is on screen.
 export const SplitShownContext = createContext(false)
 
 export function useSplitShown(): boolean {
   return useContext(SplitShownContext)
+}
+
+// Opening a reply in the other pane from a single-pane view first has to open
+// the split. The single view unmounts when that happens, so the request is
+// carried here by event id until the remounted pane hosts the reader.
+export interface OtherPaneFullscreenBridge {
+  pendingEvtId: string | null
+  open: (evtId: string) => void
+  consume: (evtId: string) => void
+}
+
+export const OtherPaneFullscreenContext = createContext<OtherPaneFullscreenBridge | null>(null)
+
+export function useOtherPaneFullscreen(): OtherPaneFullscreenBridge | null {
+  return useContext(OtherPaneFullscreenContext)
 }
 
 export interface FullscreenLayer {

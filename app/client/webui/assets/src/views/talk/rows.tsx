@@ -2,13 +2,14 @@
 // WorkerBadge (speaker label) and the RowCtx carrying the colors/l10n/lookups/
 // callbacks they read. TalkView computes the cheap per-row facts (alignment +
 // whether to show the avatar) and hands each event to the matching row.
-import { memo, useEffect, useState, type CSSProperties, type ReactNode } from 'react'
+import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import remarkFilePaths from '../../components/talk/remarkFilePaths'
 import { fontSizes } from '../../theme'
 import { makeMdComponents, filePreviewUrlTransform } from '../../components/talk/MarkdownComponents'
 import CollapsibleCode from '../../components/ui/CollapsibleCode'
+import TextButton from '../../components/ui/TextButton'
 import ThinkingBlock from '../../components/talk/ThinkingBlock'
 import ResponseBlock from '../../components/talk/ResponseBlock'
 import RetryButton from '../../components/talk/RetryButton'
@@ -90,7 +91,7 @@ const THUMB_H = 140
 type TranscriptImage = { src: string; name?: string; size?: number }
 type TranscriptFile = { name?: string; path: string; size?: number }
 
-function InputMessageBody({ content, dark, colors, t, mentions, imageByNo, fileByNo }: {
+function InputMessageBody({ content, dark, colors, t, mentions, imageByNo, fileByNo, collapsed = false }: {
   content: string
   dark: boolean
   colors: RowCtx['colors']
@@ -98,6 +99,7 @@ function InputMessageBody({ content, dark, colors, t, mentions, imageByNo, fileB
   mentions: RowCtx['mentionSpellings']
   imageByNo: Record<number, TranscriptImage>
   fileByNo: Record<number, TranscriptFile>
+  collapsed?: boolean
 }) {
   const md = makeMdComponents(dark, colors)
   const parts = parsePlaceholders(content, mentions)
@@ -109,7 +111,7 @@ function InputMessageBody({ content, dark, colors, t, mentions, imageByNo, fileB
     // system-reminder caption (which is inline-flex), matching Markdown's <p>.
     // A roomier line-height (plus each chip's own vertical margin) leaves
     // clear breathing room between wrapped lines that carry chips.
-    <div style={{ display: 'block', wordBreak: 'break-word', lineHeight: 1.85 }}>
+    <div style={{ display: 'block', wordBreak: 'break-word', lineHeight: collapsed ? 1.5 : 1.85 }}>
       {parts.map((p, i) => {
         if (p.type === 'text') {
           return <span key={i} style={{ whiteSpace: 'pre-wrap' }}>{p.text}</span>
@@ -200,10 +202,32 @@ function InputRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; alig
   const { colors, t } = ctx
   // The rendered message body comes from the structured "content" array.
   const parsed = inputContent(evt)
+  const { reminder, content } = splitSystemReminder(parsed.text)
+  // Long human messages keep one-line bubbles: the body clamps to a single
+  // line with a soft right fade and offers an explicit expand/collapse toggle
+  // only when the content actually overflows the line.
+  const [expanded, setExpanded] = useState(false)
+  const [overflowing, setOverflowing] = useState(false)
+  const bodyRef = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (expanded) return
+    const el = bodyRef.current
+    if (!el) return
+    // One wrapped line can be a couple of px taller than the clamped box (an
+    // inline chip's lift/border), while a second text line roughly doubles it.
+    const measure = () => setOverflowing(el.scrollHeight > el.clientHeight * 1.5)
+    measure()
+    const ro = new ResizeObserver(measure)
+    ro.observe(el)
+    // The clamp keeps el's own height fixed while collapsed, so observe the
+    // full body too: a width change that rewraps the message to/from one line
+    // must still re-measure even though el stays 1.5em tall.
+    if (el.firstElementChild) ro.observe(el.firstElementChild)
+    return () => ro.disconnect()
+  }, [content, expanded, ctx.fontScale])
   // Which image the full-screen viewer is showing, if any, plus the clicked
   // thumbnail's rect so the viewer can zoom out of that exact frame.
   const [zoom, setZoom] = useState<{ index: number; origin?: { left: number; top: number; width: number; height: number } } | null>(null)
-  const { reminder, content } = splitSystemReminder(parsed.text)
   const rawMode = (evt.payload?.input_mode as string) || 'append'
   const modeKey = rawMode === 'interrupt' ? 'interrupt' : rawMode === 'schedule' ? 'schedule' : 'append'
   // Recipients: the single target the pre-multi-target bus stamped, or (for a
@@ -303,7 +327,40 @@ function InputRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; alig
         </div>
         <div className="md-content">
           {reminder && <SystemReminderBlock reminder={reminder} />}
-          {content ? <InputMessageBody content={content} dark={ctx.dark} colors={colors} t={t} mentions={ctx.mentionSpellings} imageByNo={imageByNo} fileByNo={fileByNo} /> : null}
+          {content ? (
+            <>
+              <div
+                ref={bodyRef}
+                data-input-message-body=""
+                data-collapsed={!expanded && overflowing ? '' : undefined}
+                style={{
+                  maxHeight: expanded ? undefined : '1.5em',
+                  overflow: 'hidden',
+                  ...(!expanded && overflowing ? {
+                    WebkitMaskImage: 'linear-gradient(to right, #000 calc(100% - 28px), transparent)',
+                    maskImage: 'linear-gradient(to right, #000 calc(100% - 28px), transparent)',
+                  } : {}),
+                }}
+              >
+                <InputMessageBody content={content} dark={ctx.dark} colors={colors} t={t} mentions={ctx.mentionSpellings} imageByNo={imageByNo} fileByNo={fileByNo} collapsed={!expanded} />
+              </div>
+              {(overflowing || expanded) && (
+                <span data-input-message-toggle="" style={{ display: 'inline-flex', marginTop: 2 }}>
+                  <TextButton
+                    size="xs"
+                    tone="dim"
+                    title={expanded ? t('talk.inputMessage.collapse') : t('talk.inputMessage.expand')}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      setExpanded((v) => !v)
+                    }}
+                  >
+                    {expanded ? t('talk.inputMessage.collapse') : t('talk.inputMessage.expand')}
+                  </TextButton>
+                </span>
+              )}
+            </>
+          ) : null}
         </div>
         {parsed.attachments.length > 0 && (
           <div style={{ marginTop: 6 }}>
