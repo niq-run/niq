@@ -13,7 +13,7 @@ import { useIsMobile } from '../../hooks/useIsMobile'
 import Modal from '../ui/Modal'
 import type { UsageAnchor } from './ContextUsagePanel'
 import StreamingText from './StreamingText'
-import { FullscreenLayerContext, fullscreenClickMode, fullscreenShortcutMode, useFullscreenPlacement, useOtherPaneFullscreen, usePaneIndex, useSplitShown, type FullscreenMode } from './fullscreen'
+import { fullscreenClickMode, fullscreenShortcutMode, useFullscreenPlacement, useOtherPaneFullscreenControl, type FullscreenMode } from './fullscreen'
 import FullscreenReader from '../ui/FullscreenReader'
 import { copyText } from '../../services/clipboard'
 import type { EventPayload } from '../../types'
@@ -155,50 +155,36 @@ function FullscreenResponse({ text, dark, colors, t, mode, onClose, onQuickSend,
   const setScale = useSetFullscreenFontScale()
   const setWidth = useSetFullscreenWidth()
   const placement = useFullscreenPlacement(mode)
-  // The layer host is published to descendants (a diagram opened inside the
-  // reader) so its own full screen mounts on top of this layer instead of
-  // disappearing behind it.
-  const layerRef = useRef<HTMLDivElement>(null)
-  const [layerEl, setLayerEl] = useState<HTMLDivElement | null>(null)
-  useLayoutEffect(() => { setLayerEl(layerRef.current) }, [])
-  const layerContext = useMemo(
-    () => layerEl ? { el: layerEl, windowLevel: !placement?.contained } : null,
-    [layerEl, placement?.contained],
-  )
-
   if (!placement) return null
   return (
-    <FullscreenLayerContext.Provider value={layerContext}>
-      <FullscreenReader
-        placement={placement}
-        width={width}
-        scale={fontScale}
-        onScaleChange={setScale ?? undefined}
-        onWidthChange={setWidth ?? undefined}
-        exitTitle={t('response.fullscreen.exit')}
-        onClose={onClose}
-        rootRef={layerRef}
-        dataFontZoom
-        fullscreenMode={mode}
-        pane={placement.pane}
-        corner={<FullscreenCorner onSend={onQuickSend} onClose={onClose} position={placement.contained ? 'absolute' : 'fixed'} />}
-      >
-        {({ className, style }) => (
-          <QuickSendContext.Provider value={onQuickSend}>
-            <StreamingText
-              text={text}
-              streaming={streaming}
-              staticInitial
-              dark={dark}
-              colors={colors}
-              className={className}
-              style={style}
-              streamKey={streamKey}
-            />
-          </QuickSendContext.Provider>
-        )}
-      </FullscreenReader>
-    </FullscreenLayerContext.Provider>
+    <FullscreenReader
+      placement={placement}
+      width={width}
+      scale={fontScale}
+      onScaleChange={setScale ?? undefined}
+      onWidthChange={setWidth ?? undefined}
+      exitTitle={t('response.fullscreen.exit')}
+      onClose={onClose}
+      dataFontZoom
+      fullscreenMode={mode}
+      pane={placement.pane}
+      corner={<FullscreenCorner onSend={onQuickSend} onClose={onClose} position={placement.contained ? 'absolute' : 'fixed'} />}
+    >
+      {({ className, style }) => (
+        <QuickSendContext.Provider value={onQuickSend}>
+          <StreamingText
+            text={text}
+            streaming={streaming}
+            staticInitial
+            dark={dark}
+            colors={colors}
+            className={className}
+            style={style}
+            streamKey={streamKey}
+          />
+        </QuickSendContext.Provider>
+      )}
+    </FullscreenReader>
   )
 }
 
@@ -268,27 +254,16 @@ function ResponseCard({ evtId, text, timestamp, dark, colors, t, durationMs, ttf
   // mode is chosen when opening: app-level by default, pane-level from the
   // explicit header option or Cmd/Ctrl+Shift+click.
   const [full, setFull] = useState<FullscreenMode | null>(null)
-  const splitShown = useSplitShown()
-  const paneIndex = usePaneIndex()
-  const otherPane = useOtherPaneFullscreen()
   // Reading in the other split pane is a temporary overlay hosted there. In a
   // single desktop pane the action first opens the split, then claims the
   // pending request after the pane tree remounts; leaving the split puts the
   // card back in single view instead of keeping a detached portal.
-  const canOtherPane = !isMobile && paneIndex !== null && otherPane !== null
-  useEffect(() => {
-    if (!splitShown && full === 'other') setFull(null)
-  }, [splitShown, full])
-  useEffect(() => {
-    if (!otherPane || !splitShown || !viewShown || full !== null || paneIndex !== 0) return
-    if (otherPane.pendingEvtId !== evtId) return
-    setFull('other')
-    otherPane.consume(evtId)
-  }, [otherPane, splitShown, viewShown, full, paneIndex, evtId])
-  const openOtherPaneFullscreen = () => {
-    if (splitShown) setFull('other')
-    else otherPane?.open(evtId)
-  }
+  const { canOtherPane, openOtherPaneFullscreen } = useOtherPaneFullscreenControl({
+    key: 'response:' + evtId,
+    full,
+    setFull,
+    viewShown,
+  })
   const timer = useRef<number | undefined>(undefined)
   const fontScale = useFontScale()
   // Cmd+hover paints the answer card as a click target and Cmd+click opens it in

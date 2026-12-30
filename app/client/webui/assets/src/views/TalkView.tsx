@@ -14,6 +14,7 @@ import { useFocusOwner } from '../keyboard/focus'
 import TalkRows from './talk/TalkRows'
 import ScrollToBottomButton from './talk/ScrollToBottomButton'
 import { FullscreenLiveContext } from '../components/talk/fullscreenLive'
+import { ViewShownContext } from '../components/talk/fullscreen'
 import LoadingDots from '../components/ui/LoadingDots'
 import PopupMenu from '../components/ui/PopupMenu'
 import { computeStreamingTraces, computeToolPartials, type StreamTrace } from './talk/streaming'
@@ -813,6 +814,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
   const showEmpty = !hasBlocks && streamingTraces.length === 0
 
   return (
+    <ViewShownContext.Provider value={visible}>
     <>
       {header}
       {awaitingWorker ? (
@@ -1046,5 +1048,6 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
       </>
       )}
     </>
+    </ViewShownContext.Provider>
   )
 }

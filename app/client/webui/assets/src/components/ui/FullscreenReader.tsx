@@ -5,7 +5,7 @@
 // dismissal, and (for replies) the bottom corner slot. Callers supply only the
 // reading body via the render-prop, so every full-screen surface stays visually
 // and behaviorally in sync.
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode, type Ref, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type Ref, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { fontSizes, POPUP_RADIUS, useTheme, withAlphaColor } from '../../theme'
 import { useI18n } from '../../i18n'
@@ -13,6 +13,7 @@ import { pushEscape } from './escapeStack'
 import FontSizeChoices from '../theme/FontSizeChoices'
 import WidthChoices from '../theme/WidthChoices'
 import { isMacDesktopApp } from '../../services/desktop'
+import { FullscreenLayerContext } from '../talk/fullscreen'
 
 export interface FullscreenReaderPlacement {
   target: Element
@@ -150,6 +151,15 @@ export default function FullscreenReader({
 
   const root = useRef<HTMLDivElement>(null)
   const resolvedRef: Ref<HTMLDivElement> = rootRef ?? root
+  // Publish the layer host to descendants: a table or diagram opened inside
+  // this reader mounts inside the layer (above its content), and knows whether
+  // the layer is app-level (window-wide) or contained in a pane.
+  const [layerEl, setLayerEl] = useState<HTMLDivElement | null>(null)
+  useLayoutEffect(() => { setLayerEl(resolvedRef.current) }, [resolvedRef.current, placement?.target])
+  const layerContext = useMemo(
+    () => layerEl ? { el: layerEl, windowLevel: !placement?.contained } : null,
+    [layerEl, placement?.contained],
+  )
 
   if (!placement) return null
   const contentStyle: CSSProperties = {
@@ -162,6 +172,7 @@ export default function FullscreenReader({
   }
 
   return createPortal(
+    <FullscreenLayerContext.Provider value={layerContext}>
     <div
       ref={resolvedRef}
       role="dialog"
@@ -245,7 +256,8 @@ export default function FullscreenReader({
         </span>
       </div>
       {corner}
-    </div>,
+    </div>
+    </FullscreenLayerContext.Provider>,
     placement.target,
   )
 }

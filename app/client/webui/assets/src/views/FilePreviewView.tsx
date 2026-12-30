@@ -9,6 +9,7 @@ import ViewHeader from '../components/shell/ViewHeader'
 import PaneViewTitle, { type PaneViewSwitch } from '../components/shell/PaneViewTitle'
 import LoadingDots from '../components/ui/LoadingDots'
 import FullscreenReader from '../components/ui/FullscreenReader'
+import TextButton from '../components/ui/TextButton'
 import { CONTROL_H, TextInput, controlButtonStyles } from '../components/ui/Form'
 import FontSizePopover from '../components/theme/FontSizePopover'
 import { FONT_SCALE_MAX, FONT_SCALE_MIN } from '../components/theme/FontSizeChoices'
@@ -17,6 +18,9 @@ import { useI18n } from '../i18n'
 import { makeMdComponents, filePreviewUrlTransform } from '../components/talk/MarkdownComponents'
 import { FilePreviewOpenContext } from '../components/talk/filePreviewContext'
 import remarkFilePaths from '../components/talk/remarkFilePaths'
+import MenuButton from '../components/talk/MenuButton'
+import { fullscreenClickMode, useFullscreenPlacement, useOtherPaneFullscreenControl, type FullscreenMode } from '../components/talk/fullscreen'
+import { useIsMobile } from '../hooks/useIsMobile'
 import {
   closeFilePreviewTab, filePreviewTabTitle, newFilePreviewTab, openFilePreviewTab, reorderFilePreviewTab,
   setActiveFilePreviewTab, setFilePreviewRenderType, useFilePreviewState, type FilePreviewTab,
@@ -74,6 +78,7 @@ function loadMdFullscreenWidth(): number {
 export default function FilePreviewView({ paneIndex, onClose, nav, focused = false, viewSwitch }: FilePreviewViewProps) {
   const { dark, colors } = useTheme()
   const { t } = useI18n()
+  const isMobile = useIsMobile()
   const { tabs, activeId } = useFilePreviewState()
   const active = tabs.find((tab) => tab.id === activeId) ?? tabs[0]
   const [draft, setDraft] = useState('')
@@ -81,7 +86,16 @@ export default function FilePreviewView({ paneIndex, onClose, nav, focused = fal
   const [nonces, setNonces] = useState<Record<string, number>>({})
   const [loaded, setLoaded] = useState<Record<string, LoadedFile>>({})
   const [mdFontScale, setMdFontScale] = useState<number>(loadMdFontScale)
-  const [fullscreen, setFullscreen] = useState(false)
+  const [fullscreen, setFullscreen] = useState<FullscreenMode | null>(null)
+  const fullscreenPlacement = useFullscreenPlacement(fullscreen ?? 'app')
+  // The active tab id is stable across the single -> split remount, so an
+  // other-pane fullscreen opened from a single pane finds the same tab again.
+  const previewFullscreenKey = active && active.url && active.renderType === 'markdown' ? 'file:' + active.id : null
+  const { canOtherPane, openOtherPaneFullscreen } = useOtherPaneFullscreenControl({
+    key: previewFullscreenKey,
+    full: fullscreen,
+    setFull: setFullscreen,
+  })
   const [mdFullWidth, setMdFullWidth] = useState<number>(loadMdFullscreenWidth)
   const [dragTabId, setDragTabId] = useState<string | null>(null)
   const [dropTarget, setDropTarget] = useState<{ id: string; side: 'before' | 'after' } | null>(null)
@@ -109,8 +123,10 @@ export default function FilePreviewView({ paneIndex, onClose, nav, focused = fal
   // full-screen reader instead of stranding it over another tab.
   useEffect(() => {
     if (!fullscreen) return
-    if (!active || !active.url || active.renderType !== 'markdown' || activeLoaded?.status !== 'ready') {
-      setFullscreen(false)
+    // Loading is allowed to finish (an other-pane request remounts this view
+    // and re-reads the file); an unavailable/error/other-kind tab exits.
+    if (!active || !active.url || active.renderType !== 'markdown' || activeLoaded?.status === 'error') {
+      setFullscreen(null)
     }
   }, [fullscreen, active?.id, active?.url, active?.renderType, activeLoaded?.status])
 
@@ -515,15 +531,34 @@ export default function FilePreviewView({ paneIndex, onClose, nav, focused = fal
           </span>
           {active.renderType === 'markdown' && activeLoaded?.status === 'ready' && (
             <span
-              role="button"
-              className="text-action"
-              aria-label={t('filePreview.fullscreen')}
-              title={t('filePreview.fullscreen')}
               data-file-preview-fullscreen=""
-              onClick={() => setFullscreen(true)}
-              style={{ flexShrink: 0, fontSize: fontSizes.xs }}
+              style={{ flexShrink: 0, display: 'inline-flex', alignItems: 'center' }}
             >
-              {t('filePreview.fullscreen')}
+              {isMobile ? (
+                <TextButton
+                  size="xs"
+                  tone="dim"
+                  title={t('filePreview.fullscreen')}
+                  onClick={(e) => { e.stopPropagation(); setFullscreen(fullscreenClickMode(e)) }}
+                >
+                  {t('filePreview.fullscreen')}
+                </TextButton>
+              ) : (
+                <MenuButton
+                  colors={colors}
+                  variant="split"
+                  textStyle
+                  label={t('filePreview.fullscreen')}
+                  title={t('filePreview.fullscreen')}
+                  menuTitle={t('fullscreen.menu')}
+                  items={[
+                    { label: t('fullscreen.pane'), onSelect: () => setFullscreen('pane') },
+                    ...(canOtherPane ? [{ label: t('fullscreen.otherPane'), onSelect: openOtherPaneFullscreen }] : []),
+                  ]}
+                  menuDataAttr="data-file-preview-fullscreen-menu"
+                  onPrimary={(e) => setFullscreen(fullscreenClickMode(e))}
+                />
+              )}
             </span>
           )}
           {active.renderType === 'markdown' && (
@@ -561,17 +596,17 @@ export default function FilePreviewView({ paneIndex, onClose, nav, focused = fal
         {active && active.url ? renderContent(active, activeLoaded) : renderAddressPrompt()}
       </div>
 
-      {fullscreenContent !== null && active && (
+      {fullscreenContent !== null && active && fullscreenPlacement && (
         <FullscreenReader
-          placement={{ target: document.body, contained: false, pane: paneIndex }}
+          placement={fullscreenPlacement}
           width={mdFullWidth}
           scale={mdFontScale}
           onScaleChange={setMdFontScale}
           onWidthChange={setMdFullWidth}
           fontSizeHint={t('filePreview.fontSize.hint')}
           exitTitle={t('filePreview.fullscreen.exit')}
-          onClose={() => setFullscreen(false)}
-          fullscreenMode="app"
+          onClose={() => setFullscreen(null)}
+          fullscreenMode={fullscreen ?? 'app'}
           pane={paneIndex}
         >
           {({ className, style }) => (

@@ -830,9 +830,15 @@ export default function App() {
   // The reading position the single left pane hands to the remounted left
   // pane when a split opens from the jump-to-bottom button's split action.
   const [leftScrollRestore, setLeftScrollRestore] = useState<ScrollRestore | null>(null)
-  // Reply id whose temporary other-pane full screen is opening from the single
-  // pane: the split remounts the translated pane 0, which claims this request.
-  const [pendingOtherFullscreenEvtId, setPendingOtherFullscreenEvtId] = useState<string | null>(null)
+  // Key of the fullscreen surface (reply, table, diagram or file preview)
+  // opening temporarily in the other pane from the single view: the split
+  // remounts pane 0, which claims this request by the same key.
+  const [pendingOtherFullscreenKey, setPendingOtherFullscreenKeyState] = useState<string | null>(null)
+  const pendingOtherFullscreenKeyRef = useRef<string | null>(null)
+  const setPendingOtherFullscreenKey = useCallback((key: string | null) => {
+    pendingOtherFullscreenKeyRef.current = key
+    setPendingOtherFullscreenKeyState(key)
+  }, [])
   // Per-pane force-pin pulses (split action when already split).
   const [pinToLatestSignals, setPinToLatestSignals] = useState<[number, number]>([0, 0])
   // The single owner of normal-mode keyboard input: the sidebar selector or
@@ -2738,7 +2744,7 @@ export default function App() {
     setPaneHistories(prev => [prev[0], emptyPaneHistory()])
   }, [paneViewSettings, setPaneContent])
   const leaveSplit = useCallback(() => {
-    setPendingOtherFullscreenEvtId(null)
+    setPendingOtherFullscreenKey(null)
     let single: number | null = null
     const raw = getProjectStorage(SINGLE_WIDTH_KEY)
     if (raw) single = normalizeTalkWidth(Number(raw))
@@ -2750,33 +2756,35 @@ export default function App() {
     setPaneHistories(prev => [prev[0], emptyPaneHistory()])
     setRightWorkers(new Set())
     setComposers(([a]) => [a, emptyComposer()])
-  }, [])
+  }, [setPendingOtherFullscreenKey])
   const toggleSplit = () => { if (split) leaveSplit(); else enterSplit() }
-  // The reply fullscreen "other pane" action exists in single view too: it
-  // opens the split, carries the request across the remount, and lets the
-  // newly mounted left pane host the reader inside the newly opened right pane.
-  const openReplyInOtherPane = useCallback((evtId: string) => {
+  // The fullscreen "other pane" action exists in single view too: it opens
+  // the split, carries the request across the remount, and lets the newly
+  // mounted left pane host the surface inside the newly opened right pane.
+  const openInOtherPane = useCallback((key: string) => {
     if (isMobile) return
-    setPendingOtherFullscreenEvtId(evtId)
+    setPendingOtherFullscreenKey(key)
     if (!splitShown) enterSplit()
-  }, [isMobile, splitShown, enterSplit])
-  const consumePendingOtherFullscreen = useCallback((evtId: string) => {
-    setPendingOtherFullscreenEvtId((prev) => (prev === evtId ? null : prev))
-  }, [])
+  }, [isMobile, splitShown, enterSplit, setPendingOtherFullscreenKey])
+  const consumePendingOtherFullscreen = useCallback((key: string) => {
+    if (pendingOtherFullscreenKeyRef.current !== key) return false
+    setPendingOtherFullscreenKey(null)
+    return true
+  }, [setPendingOtherFullscreenKey])
   const otherPaneFullscreenBridge = useMemo(() => ({
-    pendingEvtId: pendingOtherFullscreenEvtId,
-    open: openReplyInOtherPane,
+    pendingKey: pendingOtherFullscreenKey,
+    open: openInOtherPane,
     consume: consumePendingOtherFullscreen,
-  }), [pendingOtherFullscreenEvtId, openReplyInOtherPane, consumePendingOtherFullscreen])
-  // If the split remount never claims the request (the reply disappeared or
+  }), [pendingOtherFullscreenKey, openInOtherPane, consumePendingOtherFullscreen])
+  // If the split remount never claims the request (the surface disappeared or
   // another navigation won), drop it so it cannot surprise a later split.
   useEffect(() => {
-    if (pendingOtherFullscreenEvtId === null) return
+    if (pendingOtherFullscreenKey === null) return
     const id = window.setTimeout(() => {
-      setPendingOtherFullscreenEvtId((prev) => (prev === pendingOtherFullscreenEvtId ? null : prev))
+      if (pendingOtherFullscreenKeyRef.current === pendingOtherFullscreenKey) setPendingOtherFullscreenKey(null)
     }, 2000)
     return () => window.clearTimeout(id)
-  }, [pendingOtherFullscreenEvtId])
+  }, [pendingOtherFullscreenKey, setPendingOtherFullscreenKey])
   // The sidebar's focused worker row (reported by Sidebar) and whether the
   // sidebar selector can own keyboard focus at all.
   const sidebarFocusWorkerRef = useRef<string | null>(null)

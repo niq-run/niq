@@ -1,17 +1,17 @@
 // MarkdownTable wraps GFM tables with a small toolbar (copy to clipboard,
-// app-level or split-pane full screen), a horizontal scroll surface, and
+// app-level, split-pane or other-pane full screen), a horizontal scroll surface, and
 // column-width handles on each header cell's right edge. Widths stay auto
 // (the table's natural layout) until the first drag, then all columns are
 // snapshotted to pixels and the table switches to fixed layout so dragging one
 // column changes only that column while the total width follows it.
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { fontSizes, useTheme, type Palette } from '../../theme'
 import { useI18n } from '../../i18n'
 import { pushEscape } from '../ui/escapeStack'
 import MenuButton from './MenuButton'
 import FullscreenCorner from './FullscreenCorner'
-import { fullscreenClickMode, fullscreenShortcutMode, useFullscreenPlacement, type FullscreenMode } from './fullscreen'
+import { fullscreenClickMode, fullscreenKey, fullscreenShortcutMode, useFullscreenPlacement, useOtherPaneFullscreenControl, type FullscreenMode } from './fullscreen'
 import { copyText } from '../../services/clipboard'
 import { copyTableAsPng } from './tableExport'
 import { isMacDesktopApp } from '../../services/desktop'
@@ -194,6 +194,29 @@ export default function MarkdownTable({ children }: { children?: ReactNode }) {
   const [fullMode, setFullMode] = useState<FullscreenMode | null>(null)
   const full = fullMode !== null
   const placement = useFullscreenPlacement(fullMode ?? 'app')
+  // A table has no event id of its own; identify it by its rendered content so
+  // a single-view "other pane" request can be claimed after the split remounts
+  // the conversation. The signature is read from the mounted table because the
+  // children are React elements rather than a stable string.
+  const [fullKey, setFullKey] = useState<string | null>(null)
+  useLayoutEffect(() => {
+    const table = blockRef.current?.querySelector('table') as HTMLTableElement | null
+    if (!table) { setFullKey(null); return }
+    const signature = Array.from(table.rows).map(row =>
+      Array.from(row.cells).map(cell => (cell.textContent || '').replace(/\s+/g, ' ').trim()).join('\t'),
+    ).join('\n')
+    const next = fullscreenKey('table', `${table.rows[0]?.cells.length ?? 0}:${signature}`)
+    setFullKey(prev => (prev === next ? prev : next))
+  }, [children])
+  const { canOtherPane, openOtherPaneFullscreen } = useOtherPaneFullscreenControl({
+    key: fullKey,
+    full: fullMode,
+    setFull: setFullMode,
+  })
+  const fullscreenItems = [
+    { label: t('fullscreen.pane'), onSelect: () => setFullMode('pane') },
+    ...(canOtherPane ? [{ label: t('fullscreen.otherPane'), onSelect: openOtherPaneFullscreen }] : []),
+  ]
   const [copyState, setCopyState] = useState<'idle' | 'working' | 'done' | 'error'>('idle')
   const [pngState, setPngState] = useState<'idle' | 'working' | 'done' | 'error'>('idle')
 
@@ -299,7 +322,7 @@ export default function MarkdownTable({ children }: { children?: ReactNode }) {
             label={t('table.fullscreen')}
             title={t('table.fullscreen')}
             menuTitle={t('fullscreen.menu')}
-            items={[{ label: t('fullscreen.pane'), onSelect: () => setFullMode('pane') }]}
+            items={fullscreenItems}
             menuDataAttr="data-fullscreen-menu"
             menuZIndex={full ? 800 : 300}
             onPrimary={(e) => setFullMode(fullscreenClickMode(e))}

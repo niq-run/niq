@@ -15,9 +15,9 @@
 // zoom implementation. Every diagram starts contain-fitted to its canvas — as
 // wide or as tall as the viewport allows, whichever fills first, with no
 // scrollbars — and 复位 returns to that default fit after manual adjustments.
-// Full screen has two levels (app-level or split-pane-level), selectable from
+// Full screen has app-level, split-pane and other-pane modes, selectable from
 // the dropdown beside the toolbar button or via Cmd/Ctrl(+Shift)+click.
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import type { MathResolver, Mounted, Zoom } from 'pele'
 import { fontSizes, useTheme, type Palette } from '../../theme'
@@ -27,7 +27,7 @@ import { copyText } from '../../services/clipboard'
 import { copySvgAsPng, downloadDiagramHtml, downloadDiagramPng, downloadDiagramSvg } from './diagramExport'
 import { useMetaKey } from '../../hooks/useMetaKey'
 import { getProjectStorage, setProjectStorage, useProjectScope } from '../../services/projectStorage'
-import { FullscreenMode, fullscreenClickMode, fullscreenShortcutMode, useFullscreenPlacement } from './fullscreen'
+import { FullscreenMode, fullscreenClickMode, fullscreenKey, fullscreenShortcutMode, useFullscreenPlacement, useOtherPaneFullscreenControl } from './fullscreen'
 import { isMacDesktopApp } from '../../services/desktop'
 import MenuButton from './MenuButton'
 import FullscreenCorner from './FullscreenCorner'
@@ -400,6 +400,18 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
   const [fullMode, setFullMode] = useState<FullscreenMode | null>(null)
   const full = fullMode !== null
   const fsPlacement = useFullscreenPlacement(fullMode ?? 'app')
+  // Diagrams have no event id of their own; their source is a stable content
+  // key across the single -> split remount that claims an other-pane request.
+  const fullKey = useMemo(() => fullscreenKey('mermaid', code), [code])
+  const { canOtherPane, openOtherPaneFullscreen } = useOtherPaneFullscreenControl({
+    key: fullKey,
+    full: fullMode,
+    setFull: setFullMode,
+  })
+  const fullscreenItems = [
+    { label: t('fullscreen.pane'), onSelect: () => setFullMode('pane') },
+    ...(canOtherPane ? [{ label: t('fullscreen.otherPane'), onSelect: openOtherPaneFullscreen }] : []),
+  ]
   const [zoomRatio, setZoomRatio] = useState(1)
   const [wheelZoom, setWheelZoom] = useState(() => getProjectStorage(WHEEL_ZOOM_KEY, projectScope) === '1')
   const [controlsCorner, setControlsCorner] = useState<ControlsCorner>(() => readControlsCorner(projectScope))
@@ -848,7 +860,7 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
             label={t('mermaid.fullscreen')}
             title={t('mermaid.fullscreen')}
             menuTitle={t('fullscreen.menu')}
-            items={[{ label: t('fullscreen.pane'), onSelect: () => setFullMode('pane') }]}
+            items={fullscreenItems}
             style={{ marginLeft: 'auto' }}
             menuDataAttr="data-fullscreen-menu"
             menuZIndex={full ? 800 : 300}
