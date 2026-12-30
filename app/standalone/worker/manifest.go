@@ -212,7 +212,7 @@ func SpawnConfig(d Manifest) coreworker.WorkerConfig {
 
 // Spec lowers a declaration into a full lifecycle spec, including the launch
 // fields a managed-process worker needs. Env is derived from Params by the
-// backend, not stored here.
+// lifecycle controller, not stored here.
 func Spec(d Manifest) coreworker.WorkerSpec {
 	return coreworker.WorkerSpec{
 		WorkerConfig: SpawnConfig(d),

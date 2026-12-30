@@ -296,7 +296,7 @@ func TestCreateInProcessDeclaresResolvedID(t *testing.T) {
 }
 
 // TestCreateRejectsUnreadParams verifies the type's spawn contract still guards
-// the boundary through the backend.
+// the boundary through the controllers.
 func TestCreateRejectsUnreadParams(t *testing.T) {
 	rig := newTestRig(t)
 	_, err := rig.create(context.Background(), coreworker.WorkerSpec{
@@ -314,7 +314,7 @@ func TestCreateRejectsUnreadParams(t *testing.T) {
 }
 
 // TestLifecycleInProcess walks create → suspend → resume → restart → destroy
-// through the backend, asserting the declaration and the live state stay in
+// through the controllers, asserting the declaration and the live state stay in
 // step.
 func TestLifecycleInProcess(t *testing.T) {
 	rig := newTestRig(t)

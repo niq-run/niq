@@ -87,7 +87,7 @@ func New(cfg Config) *ControlPlane {
 	}
 	manager := lifecycle.New(lifecycle.Config{Store: cfg.StateStore, Build: cp.build})
 	cp.manager = manager
-	cp.local = newLocalState(backendConfig{
+	cp.local = newLocalState(localConfig{
 		ProjectID:  cfg.ProjectID,
 		Manager:    manager,
 		Types:      types,

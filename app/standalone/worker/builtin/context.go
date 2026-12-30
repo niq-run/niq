@@ -23,7 +23,7 @@ import (
 // connect the worker; the manager lets a worker whose durable state changed ask
 // for a checkpoint; the rest are the inputs a particular type builds against
 // (provider config, the programs root, the event store) and the lifecycle
-// backend the host worker drives.
+// controller the host worker drives.
 type BuildContext struct {
 	// ProjectID scopes built-in workers to the project being assembled. It is
 	// used to derive a globally stable observability session identity

@@ -7,7 +7,7 @@
 // worker package. Callers lower a Manifest into the two input types below
 // (Spec for supervision, IdentitySpec for provisioning), so this package can be
 // tested with real child processes and a fake credential store, and the
-// lifecycle backend remains its only orchestrator.
+// lifecycle controller remains its only orchestrator.
 package process
 
 import "github.com/niq-run/niq/core/itfs/event"
