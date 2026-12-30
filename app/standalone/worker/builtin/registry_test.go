@@ -54,17 +54,17 @@ func TestRegisterTypeInjectsSharedCapabilities(t *testing.T) {
 	}
 
 	reg := NewRegistry()
-	reg.RegisterType("probe", nil, ctx, func(_ BuildContext, cfg coreworker.WorkerConfig) (coreworker.SpawnSpec, error) {
+	reg.RegisterType("probe", nil, ctx, func(_ BuildContext, cfg coreworker.WorkerManifest) (coreworker.SpawnSpec, error) {
 		id := cfg.ID
 		return coreworker.SpawnSpec{
-			Config: cfg,
+			Manifest: cfg,
 			Build: func(ch corebus.WorkerSideChannel) coreworker.ManagedWorker {
 				return &probeWorker{BaseWorker: baseworker.NewBaseWorker(id, ch)}
 			},
 		}, nil
 	})
 
-	spec, err := reg.Build(coreworker.WorkerConfig{ID: "p1", Type: "probe"})
+	spec, err := reg.Build(coreworker.WorkerManifest{ID: "p1", Type: "probe"})
 	if err != nil {
 		t.Fatalf("build: %v", err)
 	}

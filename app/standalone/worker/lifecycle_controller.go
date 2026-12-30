@@ -58,7 +58,7 @@ func (b *lifecycleController) resume(ctx context.Context, id string) error {
 		if b.manager.Has(id) {
 			return b.manager.Resume(ctx, id)
 		}
-		_, err := b.manager.Create(ctx, SpawnConfig(*m))
+		_, err := b.manager.Create(ctx, *m)
 		return err
 	}
 }
@@ -217,7 +217,7 @@ func (b *lifecycleController) Restart(ctx context.Context, id string) error {
 	case coreworker.PlacementUnmanagedProcess:
 		return fmt.Errorf("worker %s runs outside this host and cannot be restarted", id)
 	default:
-		return b.manager.Restart(ctx, SpawnConfig(*m))
+		return b.manager.Restart(ctx, *m)
 	}
 }
 
@@ -248,18 +248,6 @@ func (b *lifecycleController) Destroy(_ context.Context, id string) error {
 		b.logf("[worker %s] destroyed runtime %s", b.projectID, id)
 	}
 	return nil
-}
-
-// identityFromSpec lowers a spawn request into the provisioning input. The
-// request's ACL is only a seed; provisioning never overwrites a stored grant.
-func identityFromSpec(spec coreworker.WorkerSpec) process.IdentitySpec {
-	return process.IdentitySpec{
-		ID:            spec.ID,
-		Type:          spec.Type,
-		Subscriptions: spec.SubscribeAllow,
-		Publish:       spec.PublishAllow,
-		AcceptFrom:    spec.AcceptFrom,
-	}
 }
 
 // identityFromManifest is the resume/restart input: no ACL (the durable record

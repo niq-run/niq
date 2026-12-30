@@ -77,7 +77,7 @@ func (ctx BuildContext) inject(spec coreworker.SpawnSpec) coreworker.SpawnSpec {
 	if build == nil {
 		return spec
 	}
-	id := spec.Config.ID
+	id := spec.Manifest.ID
 	creds := ctx.Resolver()
 	active := ctx.ActivitySink(id)
 	durable := ctx.DurableSink(id)

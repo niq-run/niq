@@ -201,7 +201,7 @@ func newTestRig(t *testing.T, protect ...string) *testRig {
 
 	// A worker type whose builder derives the id from params.name, mirroring
 	// how workspace derives an id from its path.
-	cp.RegisterBuilder("fake", func(cfg coreworker.WorkerConfig) (coreworker.SpawnSpec, error) {
+	cp.RegisterBuilder("fake", func(cfg coreworker.WorkerManifest) (coreworker.SpawnSpec, error) {
 		if cfg.ID == "" {
 			name, _ := cfg.Params["name"].(string)
 			cfg.ID = "derived-" + name
@@ -220,7 +220,7 @@ func newTestRig(t *testing.T, protect ...string) *testRig {
 		build := func(ch corebus.WorkerSideChannel) coreworker.ManagedWorker {
 			return &fakeWorker{BaseWorker: baseworker.NewBaseWorker(id, ch)}
 		}
-		return coreworker.SpawnSpec{Config: cfg, Connect: connect, Build: build}, nil
+		return coreworker.SpawnSpec{Manifest: cfg, Connect: connect, Build: build}, nil
 	}, builtin.CheckSpawnParams("fake", []builtin.ParamSpec{{Name: "name"}, {Name: "note"}}))
 
 	return &testRig{cp: cp, manifest: cp.manifestCtl, lifecycle: cp.lifecycleCtl, local: cp.local, manager: cp.Manager(), supervisor: sup, manifests: manifests, registry: registry, bus: bus, listener: listener}
@@ -228,8 +228,8 @@ func newTestRig(t *testing.T, protect ...string) *testRig {
 
 // create declares and activates in one step, matching the old combined spawn
 // used by these tests.
-func (r *testRig) create(ctx context.Context, spec coreworker.WorkerSpec) (coreworker.WorkerInfo, error) {
-	info, err := r.cp.ManifestController().Create(ctx, spec)
+func (r *testRig) create(ctx context.Context, spec coreworker.WorkerManifest) (coreworker.WorkerInfo, error) {
+	info, err := r.cp.ManifestController().Create(ctx, spec, coreworker.CreateOptions{})
 	if err != nil {
 		return coreworker.WorkerInfo{}, err
 	}
@@ -274,8 +274,8 @@ func (r *testRig) destroy(ctx context.Context, id string) error {
 // produced, not the empty id the caller passed.
 func TestCreateInProcessDeclaresResolvedID(t *testing.T) {
 	rig := newTestRig(t)
-	info, err := rig.create(context.Background(), coreworker.WorkerSpec{
-		WorkerConfig: coreworker.WorkerConfig{Type: "fake", Params: map[string]any{"name": "alpha"}},
+	info, err := rig.create(context.Background(), coreworker.WorkerManifest{
+		Type: "fake", Params: map[string]any{"name": "alpha"},
 	})
 	if err != nil {
 		t.Fatalf("Create: %v", err)
@@ -299,8 +299,8 @@ func TestCreateInProcessDeclaresResolvedID(t *testing.T) {
 // the boundary through the controllers.
 func TestCreateRejectsUnreadParams(t *testing.T) {
 	rig := newTestRig(t)
-	_, err := rig.create(context.Background(), coreworker.WorkerSpec{
-		WorkerConfig: coreworker.WorkerConfig{ID: "w1", Type: "fake", Params: map[string]any{"prompt": "x"}},
+	_, err := rig.create(context.Background(), coreworker.WorkerManifest{
+		ID: "w1", Type: "fake", Params: map[string]any{"prompt": "x"},
 	})
 	if err == nil {
 		t.Fatal("Create accepted a parameter the type does not read")
@@ -319,8 +319,8 @@ func TestCreateRejectsUnreadParams(t *testing.T) {
 func TestLifecycleInProcess(t *testing.T) {
 	rig := newTestRig(t)
 	ctx := context.Background()
-	if _, err := rig.create(ctx, coreworker.WorkerSpec{
-		WorkerConfig: coreworker.WorkerConfig{ID: "w1", Type: "fake"},
+	if _, err := rig.create(ctx, coreworker.WorkerManifest{
+		ID: "w1", Type: "fake",
 	}); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -378,10 +378,10 @@ func TestCreateManagedProcess(t *testing.T) {
 	ctx := context.Background()
 	marker := filepath.Join(t.TempDir(), "runs.log")
 
-	info, err := rig.create(ctx, coreworker.WorkerSpec{
-		WorkerConfig: coreworker.WorkerConfig{ID: "proc", Type: "mcp"},
-		Placement:    coreworker.PlacementManagedProcess,
-		Command:      []string{"/bin/sh", "-c", "echo run >> " + marker + "; sleep 60"},
+	info, err := rig.create(ctx, coreworker.WorkerManifest{
+		ID: "proc", Type: "mcp",
+		Placement: coreworker.PlacementManagedProcess,
+		Command:   []string{"/bin/sh", "-c", "echo run >> " + marker + "; sleep 60"},
 	})
 	if err != nil {
 		t.Fatalf("Create: %v", err)
@@ -433,9 +433,9 @@ func TestCreateManagedProcess(t *testing.T) {
 // provisioned with a PERSISTED credential, and that nothing is launched.
 func TestCreateUnmanagedProcess(t *testing.T) {
 	rig := newTestRig(t)
-	info, err := rig.create(context.Background(), coreworker.WorkerSpec{
-		WorkerConfig: coreworker.WorkerConfig{ID: "remote", Type: "mcp"},
-		Placement:    coreworker.PlacementUnmanagedProcess,
+	info, err := rig.create(context.Background(), coreworker.WorkerManifest{
+		ID: "remote", Type: "mcp",
+		Placement: coreworker.PlacementUnmanagedProcess,
 	})
 	if err != nil {
 		t.Fatalf("Create: %v", err)
@@ -471,13 +471,75 @@ func TestCreateUnmanagedProcess(t *testing.T) {
 	}
 }
 
+// TestCreateSeedsIdentityFromOptions verifies creation-only identity data is
+// written before the declaration and stays authoritative across activation.
+func TestCreateSeedsIdentityFromOptions(t *testing.T) {
+	rig := newTestRig(t)
+	ctx := context.Background()
+	pub := []event.PublishPattern{event.NewPublishPattern("custom.*")}
+	sub := []event.EventPattern{event.NewPattern("worker.discover")}
+	if _, err := rig.manifest.Create(ctx, coreworker.WorkerManifest{ID: "w1", Type: "fake"}, coreworker.CreateOptions{
+		Identity: coreworker.IdentitySeed{
+			PublishAllow:   pub,
+			SubscribeAllow: sub,
+			AcceptFrom:     []string{"host"},
+		},
+	}); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	idt, ok := rig.bus.Lookup("w1")
+	if !ok || len(idt.PublishAllow) != 1 || idt.PublishAllow[0].Type != "custom.*" || idt.AcceptFrom[0] != "host" {
+		t.Fatalf("seeded identity = %+v (ok=%v)", idt, ok)
+	}
+	if _, err := rig.lifecycle.EnsureActive(ctx, "w1", coreworker.WakeReason{Kind: coreworker.WakeControl}); err != nil {
+		t.Fatalf("EnsureActive: %v", err)
+	}
+	runtime, ok := rig.registry.Lookup("w1")
+	if !ok || len(runtime.PublishAllow) != 1 || runtime.PublishAllow[0].Type != "custom.*" {
+		t.Fatalf("runtime identity overwrote the seed: %+v (ok=%v)", runtime, ok)
+	}
+}
+
+// TestCreateEphemeralUsesOptionsIdentity verifies an ephemeral worker writes no
+// manifest and keeps its identity and credential only in memory.
+func TestCreateEphemeralUsesOptionsIdentity(t *testing.T) {
+	rig := newTestRig(t)
+	ctx := context.Background()
+	pub := []event.PublishPattern{event.NewPublishPattern("custom.*")}
+	info, err := rig.manifest.Create(ctx, coreworker.WorkerManifest{
+		ID: "eph", Type: "mcp", Placement: coreworker.PlacementUnmanagedProcess,
+	}, coreworker.CreateOptions{
+		Identity:  coreworker.IdentitySeed{PublishAllow: pub},
+		Ephemeral: true,
+	})
+	if err != nil {
+		t.Fatalf("Create ephemeral: %v", err)
+	}
+	if info.State != "running" || info.Placement != coreworker.PlacementUnmanagedProcess {
+		t.Fatalf("ephemeral info = %+v", info)
+	}
+	if _, ok, _ := rig.manifests.Get("eph"); ok {
+		t.Fatal("ephemeral worker persisted a manifest")
+	}
+	if _, ok := rig.bus.Lookup("eph"); ok {
+		t.Fatal("ephemeral worker persisted a durable identity")
+	}
+	if tok, ok := rig.bus.Credential("eph"); !ok || tok == "" {
+		t.Fatal("ephemeral worker has no in-memory credential")
+	}
+	runtime, ok := rig.registry.Lookup("eph")
+	if !ok || !runtime.Remote || len(runtime.PublishAllow) != 1 || runtime.PublishAllow[0].Type != "custom.*" {
+		t.Fatalf("ephemeral runtime identity = %+v (ok=%v)", runtime, ok)
+	}
+}
+
 // TestCreateRequiresCommandForProcess verifies the launch spec is checked before
 // anything is persisted.
 func TestCreateRequiresCommandForProcess(t *testing.T) {
 	rig := newTestRig(t)
-	_, err := rig.create(context.Background(), coreworker.WorkerSpec{
-		WorkerConfig: coreworker.WorkerConfig{ID: "p", Type: "mcp"},
-		Placement:    coreworker.PlacementManagedProcess,
+	_, err := rig.create(context.Background(), coreworker.WorkerManifest{
+		ID: "p", Type: "mcp",
+		Placement: coreworker.PlacementManagedProcess,
 	})
 	if err == nil {
 		t.Fatal("managed-process create accepted an empty command")
@@ -491,11 +553,11 @@ func TestCreateRequiresCommandForProcess(t *testing.T) {
 // workers, which is what the start button is rendered from.
 func TestListReportsStoppedAndRunning(t *testing.T) {
 	rig := newTestRig(t)
-	if err := rig.manifests.Add(&Manifest{Definition: Definition{ID: "idle", Type: "fake"}}); err != nil {
+	if err := rig.manifests.Add(&Manifest{ID: "idle", Type: "fake"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := rig.create(context.Background(), coreworker.WorkerSpec{
-		WorkerConfig: coreworker.WorkerConfig{ID: "live", Type: "fake"},
+	if _, err := rig.create(context.Background(), coreworker.WorkerManifest{
+		ID: "live", Type: "fake",
 	}); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -528,9 +590,9 @@ func waitForFile(t *testing.T, path string) {
 // ignored: there is no channel to pass them to a self-started worker.
 func TestCreateUnmanagedProcessRejectsParams(t *testing.T) {
 	rig := newTestRig(t)
-	_, err := rig.create(context.Background(), coreworker.WorkerSpec{
-		WorkerConfig: coreworker.WorkerConfig{ID: "remote", Type: "mcp", Params: map[string]any{"K": "V"}},
-		Placement:    coreworker.PlacementUnmanagedProcess,
+	_, err := rig.create(context.Background(), coreworker.WorkerManifest{
+		ID: "remote", Type: "mcp", Params: map[string]any{"K": "V"},
+		Placement: coreworker.PlacementUnmanagedProcess,
 	})
 	if err == nil {
 		t.Fatal("unmanaged-process create accepted params")
@@ -545,9 +607,9 @@ func TestCreateUnmanagedProcessRejectsParams(t *testing.T) {
 func TestManagedProcessParamsBecomeEnv(t *testing.T) {
 	rig := newTestRig(t)
 	d := Manifest{
-		Definition: Definition{ID: "p", Type: "probe", Params: map[string]any{"TOKEN": "env://SEP5_TOKEN", "ROOT": "/data"}},
-		Placement:  coreworker.PlacementManagedProcess,
-		Command:    []string{"x"},
+		ID: "p", Type: "probe", Params: map[string]any{"TOKEN": "env://SEP5_TOKEN", "ROOT": "/data"},
+		Placement: coreworker.PlacementManagedProcess,
+		Command:   []string{"x"},
 	}
 	t.Setenv("SEP5_TOKEN", "resolved")
 	env := rig.lifecycle.launchSpec(d, "cred").Env
@@ -565,23 +627,23 @@ func TestCreateValidatesIdentityAndMeta(t *testing.T) {
 	long := strings.Repeat("x", 65)
 	for _, tt := range []struct {
 		name string
-		spec coreworker.WorkerSpec
+		spec coreworker.WorkerManifest
 		want string
 	}{
-		{"missing type", coreworker.WorkerSpec{}, "type is required"},
-		{"id with whitespace", coreworker.WorkerSpec{
-			WorkerConfig: coreworker.WorkerConfig{ID: "a b", Type: "fake"},
+		{"missing type", coreworker.WorkerManifest{}, "type is required"},
+		{"id with whitespace", coreworker.WorkerManifest{
+			ID: "a b", Type: "fake",
 		}, "must not contain"},
-		{"id with a slash", coreworker.WorkerSpec{
-			WorkerConfig: coreworker.WorkerConfig{ID: "a/b", Type: "mcp"},
-			Placement:    coreworker.PlacementUnmanagedProcess,
+		{"id with a slash", coreworker.WorkerManifest{
+			ID: "a/b", Type: "mcp",
+			Placement: coreworker.PlacementUnmanagedProcess,
 		}, "must not contain"},
-		{"missing process id", coreworker.WorkerSpec{
-			WorkerConfig: coreworker.WorkerConfig{Type: "mcp"},
-			Placement:    coreworker.PlacementUnmanagedProcess,
+		{"missing process id", coreworker.WorkerManifest{
+			Type:      "mcp",
+			Placement: coreworker.PlacementUnmanagedProcess,
 		}, "id is required"},
-		{"bad label", coreworker.WorkerSpec{
-			WorkerConfig: coreworker.WorkerConfig{ID: "r1", Type: "fake", Label: long},
+		{"bad label", coreworker.WorkerManifest{
+			ID: "r1", Type: "fake", Label: long,
 		}, "label"},
 	} {
 		if _, err := rig.create(ctx, tt.spec); err == nil || !strings.Contains(err.Error(), tt.want) {
@@ -596,8 +658,8 @@ func TestCreateValidatesIdentityAndMeta(t *testing.T) {
 func TestCreateAcceptsUnicodeID(t *testing.T) {
 	rig := newTestRig(t)
 	const id = "泥鳅"
-	if _, err := rig.create(context.Background(), coreworker.WorkerSpec{
-		WorkerConfig: coreworker.WorkerConfig{ID: id, Type: "fake"},
+	if _, err := rig.create(context.Background(), coreworker.WorkerManifest{
+		ID: id, Type: "fake",
 	}); err != nil {
 		t.Fatalf("Create(%q): %v", id, err)
 	}
@@ -611,8 +673,8 @@ func TestCreateAcceptsUnicodeID(t *testing.T) {
 func TestUpdateEditsDeclarationOnly(t *testing.T) {
 	rig := newTestRig(t)
 	ctx := context.Background()
-	if _, err := rig.create(ctx, coreworker.WorkerSpec{
-		WorkerConfig: coreworker.WorkerConfig{ID: "w1", Type: "fake", Params: map[string]any{"name": "a"}},
+	if _, err := rig.create(ctx, coreworker.WorkerManifest{
+		ID: "w1", Type: "fake", Params: map[string]any{"name": "a"},
 	}); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -686,8 +748,8 @@ func TestUpdateEditsDeclarationOnly(t *testing.T) {
 func TestUpdateRejectsUnreadParams(t *testing.T) {
 	rig := newTestRig(t)
 	ctx := context.Background()
-	if _, err := rig.create(ctx, coreworker.WorkerSpec{
-		WorkerConfig: coreworker.WorkerConfig{ID: "w1", Type: "fake"},
+	if _, err := rig.create(ctx, coreworker.WorkerManifest{
+		ID: "w1", Type: "fake",
 	}); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -703,8 +765,8 @@ func TestUpdateRejectsUnreadParams(t *testing.T) {
 func TestArchiveRoundTrip(t *testing.T) {
 	rig := newTestRig(t)
 	ctx := context.Background()
-	if _, err := rig.create(ctx, coreworker.WorkerSpec{
-		WorkerConfig: coreworker.WorkerConfig{ID: "w1", Type: "fake"},
+	if _, err := rig.create(ctx, coreworker.WorkerManifest{
+		ID: "w1", Type: "fake",
 	}); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -772,8 +834,8 @@ func TestArchiveRefusesProtected(t *testing.T) {
 func TestArchiveIsIdempotent(t *testing.T) {
 	rig := newTestRig(t)
 	ctx := context.Background()
-	if _, err := rig.create(ctx, coreworker.WorkerSpec{
-		WorkerConfig: coreworker.WorkerConfig{ID: "w1", Type: "fake"},
+	if _, err := rig.create(ctx, coreworker.WorkerManifest{
+		ID: "w1", Type: "fake",
 	}); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -802,8 +864,8 @@ func TestArchiveIsIdempotent(t *testing.T) {
 // the same fully-resolved params a template-seeded worker has.
 func TestCreateResolvesProjectPlaceholder(t *testing.T) {
 	rig := newTestRig(t)
-	if _, err := rig.create(context.Background(), coreworker.WorkerSpec{
-		WorkerConfig: coreworker.WorkerConfig{ID: "w1", Type: "fake", Params: map[string]any{"name": "{project}-ws"}},
+	if _, err := rig.create(context.Background(), coreworker.WorkerManifest{
+		ID: "w1", Type: "fake", Params: map[string]any{"name": "{project}-ws"},
 	}); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -819,13 +881,13 @@ func TestCreateResolvesProjectPlaceholder(t *testing.T) {
 func TestListSplitsActiveAndArchived(t *testing.T) {
 	rig := newTestRig(t)
 	ctx := context.Background()
-	if _, err := rig.create(ctx, coreworker.WorkerSpec{
-		WorkerConfig: coreworker.WorkerConfig{ID: "w1", Type: "fake", Params: map[string]any{"name": "a"}, Label: "值班"},
+	if _, err := rig.create(ctx, coreworker.WorkerManifest{
+		ID: "w1", Type: "fake", Params: map[string]any{"name": "a"}, Label: "值班",
 	}); err != nil {
 		t.Fatalf("Create w1: %v", err)
 	}
-	if _, err := rig.create(ctx, coreworker.WorkerSpec{
-		WorkerConfig: coreworker.WorkerConfig{ID: "w2", Type: "fake"},
+	if _, err := rig.create(ctx, coreworker.WorkerManifest{
+		ID: "w2", Type: "fake",
 	}); err != nil {
 		t.Fatalf("Create w2: %v", err)
 	}
@@ -913,8 +975,8 @@ func TestControlPlaneStateFallsBackToLoadAll(t *testing.T) {
 func TestUpdateSubscribeReplacesAndNilKeeps(t *testing.T) {
 	rig := newTestRig(t)
 	ctx := context.Background()
-	if _, err := rig.create(ctx, coreworker.WorkerSpec{
-		WorkerConfig: coreworker.WorkerConfig{ID: "w1", Type: "fake"},
+	if _, err := rig.create(ctx, coreworker.WorkerManifest{
+		ID: "w1", Type: "fake",
 	}); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -953,8 +1015,8 @@ func TestUpdateSubscribeReplacesAndNilKeeps(t *testing.T) {
 func TestConfigPatcherMapsFieldsAndEnforcesSubscribeAllow(t *testing.T) {
 	rig := newTestRig(t)
 	ctx := context.Background()
-	if _, err := rig.create(ctx, coreworker.WorkerSpec{
-		WorkerConfig: coreworker.WorkerConfig{ID: "w1", Type: "fake", Params: map[string]any{"name": "one"}},
+	if _, err := rig.create(ctx, coreworker.WorkerManifest{
+		ID: "w1", Type: "fake", Params: map[string]any{"name": "one"},
 	}); err != nil {
 		t.Fatalf("create: %v", err)
 	}

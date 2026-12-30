@@ -49,7 +49,7 @@ type reasonFamilyIn struct {
 
 // resolveReasonFamily computes the shared inputs from a worker config. typ is
 // the worker type label used for validation messages and the bus identity.
-func resolveReasonFamily(ctx builtin.BuildContext, cfg coreworker.WorkerConfig, typ string) (*reasonFamilyIn, error) {
+func resolveReasonFamily(ctx builtin.BuildContext, cfg coreworker.WorkerManifest, typ string) (*reasonFamilyIn, error) {
 	id := cfg.ID
 	if id == "" {
 		return nil, fmt.Errorf("%s: id is required", typ)
@@ -74,16 +74,15 @@ func resolveReasonFamily(ctx builtin.BuildContext, cfg coreworker.WorkerConfig, 
 	// PublishAllow default stays "*": a reason-family worker forwards tool
 	// invocations to whichever peers it discovers, under the peers' own event
 	// types — an inherently dynamic set that cannot be enumerated statically.
-	pubAllow, subAllow := aclFor(cfg,
-		[]event.PublishPattern{event.NewPublishPattern("*")},
-		[]event.EventPattern{
-			event.NewPattern("worker.ready"),
-			event.NewPattern("worker.gone"),
-			event.NewPattern("worker.health"),
-			event.NewPattern("worker.abort"),
-			event.NewPattern("worker.retry"),
-			event.NewPattern("worker.input"),
-		})
+	pubAllow := []event.PublishPattern{event.NewPublishPattern("*")}
+	subAllow := []event.EventPattern{
+		event.NewPattern("worker.ready"),
+		event.NewPattern("worker.gone"),
+		event.NewPattern("worker.health"),
+		event.NewPattern("worker.abort"),
+		event.NewPattern("worker.retry"),
+		event.NewPattern("worker.input"),
+	}
 	programs := ParsePrograms(p, id)
 	events := parseEvents(p)
 

@@ -3,7 +3,7 @@
 //
 // It knows nothing about bus semantics or placements. It receives a Build
 // function (the type registry lives in the assembly layer) and turns a
-// serializable WorkerConfig into a SpawnSpec, then owns the instance, its
+// serializable WorkerManifest into a SpawnSpec, then owns the instance, its
 // connection, its goroutine and its snapshot. External effects are two explicit
 // ports: WorkerStore for runtime state, and the spawn hook for recording a
 // runtime-created worker.
@@ -27,10 +27,10 @@ import (
 	"github.com/niq-run/niq/core/itfs/worker"
 )
 
-// Builder constructs a SpawnSpec from a serializable WorkerConfig. It is
+// Builder constructs a SpawnSpec from a serializable WorkerManifest. It is
 // supplied by the assembly layer, which knows the concrete worker types and the
 // bus transport.
-type Builder func(cfg worker.WorkerConfig) (worker.SpawnSpec, error)
+type Builder func(cfg worker.WorkerManifest) (worker.SpawnSpec, error)
 
 // Config parameterizes a Controller.
 type Config struct {
@@ -61,7 +61,7 @@ type Controller struct {
 	build     Builder
 	store     WorkerStore     // optional; nil disables persistence
 	protected map[string]bool // protected worker ids: cannot be suspended/destroyed
-	onSpawn   func(cfg worker.WorkerConfig) error
+	onSpawn   func(cfg worker.WorkerManifest) error
 	mu        sync.Mutex
 	// locks serializes lifecycle operations per worker id, so create/suspend/
 	// resume/restart/destroy cannot interleave for the same worker.
@@ -79,7 +79,7 @@ func New(cfg Config) *Controller {
 }
 
 // buildSpec runs the injected builder, naming the wrapper clearly in errors.
-func (m *Controller) buildSpec(cfg worker.WorkerConfig) (worker.SpawnSpec, error) {
+func (m *Controller) buildSpec(cfg worker.WorkerManifest) (worker.SpawnSpec, error) {
 	if m.build == nil {
 		return worker.SpawnSpec{}, fmt.Errorf("lifecycle: no builder configured")
 	}
@@ -121,7 +121,7 @@ func (s *Controller) SetStore(store WorkerStore) {
 // declaring layer (project) uses it to persist the declaration of a worker
 // spawned at runtime, so it survives a restart. Recovery does not go through
 // it — declared workers are already on disk.
-func (s *Controller) SetSpawnHook(fn func(cfg worker.WorkerConfig) error) {
+func (s *Controller) SetSpawnHook(fn func(cfg worker.WorkerManifest) error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.onSpawn = fn
@@ -136,32 +136,32 @@ func (s *Controller) SetSpawnHook(fn func(cfg worker.WorkerConfig) error) {
 // input): a builder may derive the worker's id or complete its params, and that
 // resolved config — not the request — is the worker's identity on the bus and in
 // its declaration.
-func (s *Controller) Create(ctx context.Context, cfg worker.WorkerConfig) (worker.WorkerConfig, error) {
+func (s *Controller) Create(ctx context.Context, cfg worker.WorkerManifest) (worker.WorkerManifest, error) {
 	spec, err := s.buildSpec(cfg)
 	if err != nil {
-		return worker.WorkerConfig{}, err
+		return worker.WorkerManifest{}, err
 	}
 
 	l := s.idLock(spec.ID())
 	l.Lock()
 	defer l.Unlock()
 	if s.Has(spec.ID()) {
-		return worker.WorkerConfig{}, fmt.Errorf("lifecycle: worker %s already exists", spec.ID())
+		return worker.WorkerManifest{}, fmt.Errorf("lifecycle: worker %s already exists", spec.ID())
 	}
 	if err := s.spawn(ctx, spec); err != nil {
-		return worker.WorkerConfig{}, err
+		return worker.WorkerManifest{}, err
 	}
 	// The worker is running; let the declaring layer record it (a project
 	// appends it to workers.json). The declared config is the RESOLVED one, so a
 	// derived id is never lost. If declaring fails, roll the worker back rather
 	// than leave a live worker with no durable declaration.
 	if s.onSpawn != nil {
-		if err := s.onSpawn(spec.Config); err != nil {
+		if err := s.onSpawn(spec.Manifest); err != nil {
 			_ = s.destroyLocked(spec.ID())
-			return spec.Config, fmt.Errorf("lifecycle: declare %q: %w", spec.ID(), err)
+			return spec.Manifest, fmt.Errorf("lifecycle: declare %q: %w", spec.ID(), err)
 		}
 	}
-	return spec.Config, nil
+	return spec.Manifest, nil
 }
 
 // spawn connects, builds and starts a worker from a SpawnSpec, then records it.
@@ -212,7 +212,7 @@ func (s *Controller) spawn(ctx context.Context, spec worker.SpawnSpec) error {
 // making persisted state authoritative over any (template-sourced) definition.
 // When snapshot is non-empty it is applied before Start. Used by project
 // recovery; it records the worker as running and persists it again.
-func (s *Controller) RestoreAndRun(ctx context.Context, cfg worker.WorkerConfig, snapshot []byte) error {
+func (s *Controller) RestoreAndRun(ctx context.Context, cfg worker.WorkerManifest, snapshot []byte) error {
 	spec, err := s.buildSpec(cfg)
 	if err != nil {
 		return err
@@ -522,7 +522,7 @@ func (s *Controller) destroyLocked(id string) error {
 //
 // The id does not have to be live — an unknown id is simply started, which lets
 // callers use one path for "restart" and "start from declaration".
-func (s *Controller) Restart(ctx context.Context, cfg worker.WorkerConfig) error {
+func (s *Controller) Restart(ctx context.Context, cfg worker.WorkerManifest) error {
 	spec, err := s.buildSpec(cfg)
 	if err != nil {
 		return err
@@ -711,7 +711,7 @@ func (s *Controller) LoadAll() ([]StateRecord, error) {
 // The snapshot from the persisted record is retained on the entry so a later
 // Resume replays it (without it, a resumed worker would start empty).
 // The worker is available for a later manual Resume.
-func (s *Controller) RestoreSuspended(cfg worker.WorkerConfig, snapshot []byte) error {
+func (s *Controller) RestoreSuspended(cfg worker.WorkerManifest, snapshot []byte) error {
 	spec, err := s.buildSpec(cfg)
 	if err != nil {
 		return err
@@ -744,7 +744,7 @@ func (s *Controller) restoreSuspendedSpec(spec worker.SpawnSpec, snapshot []byte
 // snapshot and pull it on first use. protect lists ids that may never be
 // suspended, restarted or destroyed. It is the single startup entry point —
 // the assembly only builds the Controller and calls this.
-func (s *Controller) RecoverAll(ctx context.Context, workers []worker.WorkerConfig, protect []string) error {
+func (s *Controller) RecoverAll(ctx context.Context, workers []worker.WorkerManifest, protect []string) error {
 	// Build the specs first so we know which workers are lazy before touching
 	// the store; their large state files must not be read on startup.
 	specs := make([]worker.SpawnSpec, 0, len(workers))

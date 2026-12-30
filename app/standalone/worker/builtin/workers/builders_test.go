@@ -70,12 +70,12 @@ func TestParseMountsParamPathSugar(t *testing.T) {
 func TestBuildNIWSpecRequiresRemoteParams(t *testing.T) {
 	var empty builtin.BuildContext
 
-	if _, err := buildNIQSpec(empty, coreworker.WorkerConfig{ID: "peer"}); err == nil {
+	if _, err := buildNIQSpec(empty, coreworker.WorkerManifest{ID: "peer"}); err == nil {
 		t.Fatal("expected error for missing remote params, got nil")
 	}
 
 	// remote_worker_id alone (no URL) is still invalid.
-	if _, err := buildNIQSpec(empty, coreworker.WorkerConfig{
+	if _, err := buildNIQSpec(empty, coreworker.WorkerManifest{
 		ID:     "peer",
 		Params: map[string]any{"remote_worker_id": "far"},
 	}); err == nil {
@@ -84,7 +84,7 @@ func TestBuildNIWSpecRequiresRemoteParams(t *testing.T) {
 
 	// A recipient is NOT required at build time: it is only the seed — the live
 	// binding is a runtime property set via niq.recipient.* (like lark).
-	if _, err := buildNIQSpec(empty, coreworker.WorkerConfig{
+	if _, err := buildNIQSpec(empty, coreworker.WorkerManifest{
 		ID: "peer",
 		Params: map[string]any{
 			"remote_url":        "http://127.0.0.1:19763",
@@ -101,7 +101,7 @@ func TestBuildNIWSpecRequiresRemoteParams(t *testing.T) {
 // a zero BuildContext is fine — specConnect is not reached past this check).
 func TestBuildNIQSpecReadsParams(t *testing.T) {
 	var empty builtin.BuildContext
-	spec, err := buildNIQSpec(empty, coreworker.WorkerConfig{
+	spec, err := buildNIQSpec(empty, coreworker.WorkerManifest{
 		ID: "peer",
 		Params: map[string]any{
 			"remote_url":       "http://127.0.0.1:19763",
@@ -167,7 +167,7 @@ func TestSpawnParamsCoverEveryBuilder(t *testing.T) {
 func TestSpawnRejectsUnknownParams(t *testing.T) {
 	te := newTestEngine(t)
 
-	err := te.types.Validate(coreworker.WorkerConfig{
+	err := te.types.Validate(coreworker.WorkerManifest{
 		ID: "analyst", Type: "reason",
 		Params: map[string]any{"type": "reason", "id": "analyst", "prompt": "Triage issues."},
 	})
@@ -247,12 +247,12 @@ func TestWorkspaceSuspendResume(t *testing.T) {
 	te := newTestEngine(t)
 	ctx := context.Background()
 
-	if err := te.types.Validate(coreworker.WorkerConfig{
+	if err := te.types.Validate(coreworker.WorkerManifest{
 		Type: "workspace", Params: map[string]any{"mounts": []string{t.TempDir()}},
 	}); err != nil {
 		t.Fatalf("validate: %v", err)
 	}
-	if _, err := te.mgr.Create(ctx, coreworker.WorkerConfig{
+	if _, err := te.mgr.Create(ctx, coreworker.WorkerManifest{
 		Type: "workspace", Params: map[string]any{"mounts": []string{t.TempDir()}},
 	}); err != nil {
 		t.Fatalf("create: %v", err)
@@ -308,7 +308,7 @@ func TestReasonFamilyRejectsUnknownProvider(t *testing.T) {
 		{Name: "known", Type: "deepseek", APIKey: "k", Model: "m1"},
 	}}
 	bc := builtin.BuildContext{NewProviderBinding: testProviderManager(providers.Providers...).NewBinding}
-	_, err := resolveReasonFamily(bc, coreworker.WorkerConfig{
+	_, err := resolveReasonFamily(bc, coreworker.WorkerManifest{
 		ID:     "r1",
 		Params: map[string]any{"provider": "typo-name", "model": "m1"},
 	}, "reason")
@@ -316,7 +316,7 @@ func TestReasonFamilyRejectsUnknownProvider(t *testing.T) {
 		t.Fatalf("unknown provider: err = %v, want an 'unknown provider' error", err)
 	}
 
-	in, err := resolveReasonFamily(bc, coreworker.WorkerConfig{
+	in, err := resolveReasonFamily(bc, coreworker.WorkerManifest{
 		ID:     "r2",
 		Params: map[string]any{"provider": "known", "model": "m1"},
 	}, "reason")
@@ -355,7 +355,7 @@ func TestResolveReasonFamilyContextWindow(t *testing.T) {
 		Lifecycle:          backend,
 	}
 
-	in, err := resolveReasonFamily(bc, coreworker.WorkerConfig{
+	in, err := resolveReasonFamily(bc, coreworker.WorkerManifest{
 		ID: "r1",
 		Params: map[string]any{
 			"provider": "known", "model": "m1", "context_window": 65536,
@@ -391,7 +391,7 @@ func TestResolveReasonFamilyContextWindow(t *testing.T) {
 	}
 
 	for _, bad := range []any{1000, 0.5, "65536", -1} {
-		_, err := resolveReasonFamily(bc, coreworker.WorkerConfig{
+		_, err := resolveReasonFamily(bc, coreworker.WorkerManifest{
 			ID:     "r2",
 			Params: map[string]any{"provider": "known", "model": "m1", "context_window": bad},
 		}, "reason")
@@ -404,7 +404,7 @@ func TestResolveReasonFamilyContextWindow(t *testing.T) {
 		{"provider": "known", "model": "m1"},
 		{"provider": "known", "model": "m1", "context_window": 0},
 	} {
-		in, err := resolveReasonFamily(bc, coreworker.WorkerConfig{ID: "r3", Params: p}, "reason")
+		in, err := resolveReasonFamily(bc, coreworker.WorkerManifest{ID: "r3", Params: p}, "reason")
 		if err != nil || in.contextWindow != 0 {
 			t.Fatalf("params %#v: contextWindow=%d err=%v, want 0/nil", p, in.contextWindow, err)
 		}
@@ -427,22 +427,22 @@ func TestApproverParam(t *testing.T) {
 // rule: absent params.approver resolves to the user worker and is materialized
 // into the declaration; explicit empty stays disabled.
 func TestBuildMCPSpecDefaultsApprover(t *testing.T) {
-	spec, err := buildMCPSpec(builtin.BuildContext{}, coreworker.WorkerConfig{
+	spec, err := buildMCPSpec(builtin.BuildContext{}, coreworker.WorkerManifest{
 		ID: "mcp", Params: map[string]any{},
 	})
 	if err != nil {
 		t.Fatalf("buildMCPSpec: %v", err)
 	}
-	if got := spec.Config.Params["approver"]; got != builtin.DefaultUserWorkerID {
+	if got := spec.Manifest.Params["approver"]; got != builtin.DefaultUserWorkerID {
 		t.Fatalf("default mcp approver = %v, want %q", got, builtin.DefaultUserWorkerID)
 	}
-	disabled, err := buildMCPSpec(builtin.BuildContext{}, coreworker.WorkerConfig{
+	disabled, err := buildMCPSpec(builtin.BuildContext{}, coreworker.WorkerManifest{
 		ID: "mcp", Params: map[string]any{"approver": ""},
 	})
 	if err != nil {
 		t.Fatalf("buildMCPSpec disabled: %v", err)
 	}
-	if got := disabled.Config.Params["approver"]; got != "" {
+	if got := disabled.Manifest.Params["approver"]; got != "" {
 		t.Fatalf("disabled mcp approver = %v, want explicit empty", got)
 	}
 }

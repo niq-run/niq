@@ -294,22 +294,26 @@ func (w *HostWorker) handleSpawn(tc baseworker.ToolCall) (any, error) {
 		return "", err
 	}
 
-	spec := worker.WorkerSpec{
-		Placement:  placement,
-		Command:    command,
-		Cwd:        cwd,
-		AcceptFrom: acceptFrom,
-		Ephemeral:  ephemeral,
+	manifest := worker.WorkerManifest{
+		ID:          id,
+		Type:        typ,
+		Params:      params,
+		Label:       label,
+		Tags:        tags,
+		Description: desc,
+		Placement:   placement,
+		Command:     command,
+		Cwd:         cwd,
 	}
-	spec.ID = id
-	spec.Type = typ
-	spec.Params = params
-	spec.Label = label
-	spec.Tags = tags
-	spec.Description = desc
-	spec.PublishAllow = publish
-	spec.SubscribeAllow = subscribe
-	info, err := w.manifest.Create(context.Background(), spec)
+	opts := worker.CreateOptions{
+		Identity: worker.IdentitySeed{
+			PublishAllow:   publish,
+			SubscribeAllow: subscribe,
+			AcceptFrom:     acceptFrom,
+		},
+		Ephemeral: ephemeral,
+	}
+	info, err := w.manifest.Create(context.Background(), manifest, opts)
 	if err != nil {
 		return "", err
 	}

@@ -60,7 +60,7 @@ func (c *Runtime) post(ctx context.Context, endpoint, path string, in, out any) 
 }
 
 // Activate asks the runtime at endpoint to host workerID.
-func (c *Runtime) Activate(ctx context.Context, endpoint, workerID string, spec coreworker.WorkerSpec, epoch uint64) (coreworker.Activation, error) {
+func (c *Runtime) Activate(ctx context.Context, endpoint, workerID string, spec coreworker.WorkerManifest, epoch uint64) (coreworker.Activation, error) {
 	var out coreworker.Activation
 	err := c.post(ctx, endpoint, "/activate", runtimehost.ActivateRequest{WorkerID: workerID, Epoch: epoch, Spec: spec}, &out)
 	return out, err

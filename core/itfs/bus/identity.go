@@ -18,9 +18,11 @@ import (
 //
 // Identity is created offline by the control plane and persists independently
 // of any runtime connection. When a worker disconnects and reconnects, its
-// identity remains unchanged. Credentials are owned internally by the
-// IdentityController implementation and are deliberately not part of this
-// view.
+// identity remains unchanged. Credentials are deliberately not part of this
+// view: credential issuance/verification/revocation belongs to the ingress
+// gateway (standalone gateway; distributed bus-gateway). The current
+// IdentityController still exposes credential entry points as a migration
+// stopgap.
 //
 // The SubscribeAllow list determines which events the bus delivers
 // to this worker via Broadcast. The PublishAllow list determines

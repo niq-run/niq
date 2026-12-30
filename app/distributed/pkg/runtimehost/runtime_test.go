@@ -16,7 +16,7 @@ func TestActivationUsesMailboxWindow(t *testing.T) {
 	c := New(Config{
 		RuntimeID: "rt-1",
 		Endpoint:  "127.0.0.1:9001",
-		HandlerFor: func(string, coreworker.WorkerSpec) Handler {
+		HandlerFor: func(string, coreworker.WorkerManifest) Handler {
 			return HandlerFunc(func(_ context.Context, evt event.Event) {
 				received <- evt
 				if evt.Type == "first" {
@@ -28,7 +28,7 @@ func TestActivationUsesMailboxWindow(t *testing.T) {
 	})
 	defer c.Shutdown()
 
-	info, err := c.Activate(context.Background(), "w1", coreworker.WorkerSpec{WorkerConfig: coreworker.WorkerConfig{ID: "w1", Type: "reason"}}, 7)
+	info, err := c.Activate(context.Background(), "w1", coreworker.WorkerManifest{ID: "w1", Type: "reason"}, 7)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestActivationUsesMailboxWindow(t *testing.T) {
 func TestDeactivateAndIdempotentActivate(t *testing.T) {
 	c := New(Config{RuntimeID: "rt", Endpoint: "ep", Logf: func(string, ...any) {}})
 	defer c.Shutdown()
-	spec := coreworker.WorkerSpec{WorkerConfig: coreworker.WorkerConfig{ID: "w1", Type: "reason"}}
+	spec := coreworker.WorkerManifest{ID: "w1", Type: "reason"}
 	a, err := c.Activate(context.Background(), "w1", spec, 1)
 	if err != nil {
 		t.Fatal(err)

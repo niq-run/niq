@@ -18,16 +18,15 @@ func TestCreateRejectsMissingVaultReference(t *testing.T) {
 	rig := newTestRig(t)
 	rig.local.secrets = credentials.New(t.TempDir())
 
-	_, err := rig.manifest.Create(context.Background(), coreworker.WorkerSpec{
-		WorkerConfig: coreworker.WorkerConfig{
-			ID:   "w1",
-			Type: "fake",
-			Params: map[string]any{
-				"name": "alpha",
-				"note": "vault://missing",
-			},
+	_, err := rig.manifest.Create(context.Background(), coreworker.WorkerManifest{
+
+		ID:   "w1",
+		Type: "fake",
+		Params: map[string]any{
+			"name": "alpha",
+			"note": "vault://missing",
 		},
-	})
+	}, coreworker.CreateOptions{})
 	if err == nil || !strings.Contains(err.Error(), "no such credential") {
 		t.Fatalf("err = %v, want a missing-credential error", err)
 	}
@@ -42,16 +41,15 @@ func TestCreatePersistsReferencesAndLiteralsAsGiven(t *testing.T) {
 	}
 	rig.local.secrets = v
 
-	if _, err := rig.manifest.Create(context.Background(), coreworker.WorkerSpec{
-		WorkerConfig: coreworker.WorkerConfig{
-			ID:   "w2",
-			Type: "fake",
-			Params: map[string]any{
-				"name": "beta",
-				"note": "vault://present",
-			},
+	if _, err := rig.manifest.Create(context.Background(), coreworker.WorkerManifest{
+
+		ID:   "w2",
+		Type: "fake",
+		Params: map[string]any{
+			"name": "beta",
+			"note": "vault://present",
 		},
-	}); err != nil {
+	}, coreworker.CreateOptions{}); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
 	m, _, _ := rig.manifests.Get("w2")
@@ -61,13 +59,12 @@ func TestCreatePersistsReferencesAndLiteralsAsGiven(t *testing.T) {
 
 	// A literal is accepted and left alone (conversion to a reference is a UI
 	// action, not a write-path side effect).
-	if _, err := rig.manifest.Create(context.Background(), coreworker.WorkerSpec{
-		WorkerConfig: coreworker.WorkerConfig{
-			ID:     "w3",
-			Type:   "fake",
-			Params: map[string]any{"name": "gamma", "note": "sk-literal"},
-		},
-	}); err != nil {
+	if _, err := rig.manifest.Create(context.Background(), coreworker.WorkerManifest{
+
+		ID:     "w3",
+		Type:   "fake",
+		Params: map[string]any{"name": "gamma", "note": "sk-literal"},
+	}, coreworker.CreateOptions{}); err != nil {
 		t.Fatalf("Create with literal: %v", err)
 	}
 	m, _, _ = rig.manifests.Get("w3")
@@ -87,9 +84,9 @@ func TestUpdateRejectsMissingFileReference(t *testing.T) {
 	}
 	rig.local.secrets = credentials.New(filepath.Join(dir, "store"))
 
-	if _, err := rig.manifest.Create(context.Background(), coreworker.WorkerSpec{
-		WorkerConfig: coreworker.WorkerConfig{ID: "w4", Type: "fake", Params: map[string]any{"name": "delta"}},
-	}); err != nil {
+	if _, err := rig.manifest.Create(context.Background(), coreworker.WorkerManifest{
+		ID: "w4", Type: "fake", Params: map[string]any{"name": "delta"},
+	}, coreworker.CreateOptions{}); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
 	if _, err := rig.manifest.Update(context.Background(), "w4", coreworker.WorkerPatch{
@@ -120,21 +117,19 @@ func TestCreateValidatesNestedReferences(t *testing.T) {
 			map[string]any{"name": "gh", "headers": map[string]any{"Authorization": ref}},
 		}}
 	}
-	if _, err := rig.manifest.Create(context.Background(), coreworker.WorkerSpec{
-		WorkerConfig: coreworker.WorkerConfig{
-			ID: "w5", Type: "fake",
-			Params: map[string]any{"name": "eps", "note": nested("vault://missing")},
-		},
-	}); err == nil || !strings.Contains(err.Error(), "note.servers[0].headers.Authorization") {
+	if _, err := rig.manifest.Create(context.Background(), coreworker.WorkerManifest{
+
+		ID: "w5", Type: "fake",
+		Params: map[string]any{"name": "eps", "note": nested("vault://missing")},
+	}, coreworker.CreateOptions{}); err == nil || !strings.Contains(err.Error(), "note.servers[0].headers.Authorization") {
 		t.Fatalf("err = %v, want a path-specific missing-credential error", err)
 	}
 
-	if _, err := rig.manifest.Create(context.Background(), coreworker.WorkerSpec{
-		WorkerConfig: coreworker.WorkerConfig{
-			ID: "w6", Type: "fake",
-			Params: map[string]any{"name": "eps", "note": nested("vault://present")},
-		},
-	}); err != nil {
+	if _, err := rig.manifest.Create(context.Background(), coreworker.WorkerManifest{
+
+		ID: "w6", Type: "fake",
+		Params: map[string]any{"name": "eps", "note": nested("vault://present")},
+	}, coreworker.CreateOptions{}); err != nil {
 		t.Fatalf("Create with a present nested ref: %v", err)
 	}
 }

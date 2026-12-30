@@ -19,7 +19,7 @@ func TestEnsureLLMConfigured(t *testing.T) {
 		t.Fatalf("empty worker set should pass: %v", err)
 	}
 
-	reason := []worker.WorkerConfig{{ID: "niq", Type: "reason"}}
+	reason := []worker.WorkerManifest{{ID: "niq", Type: "reason"}}
 
 	// Reason worker declared, no provider → error naming the config file.
 	if err := EnsureLLMConfigured(empty, reason, cfgPath); err == nil {

@@ -81,7 +81,7 @@ func (b *testBuilder) register(typ string, fn Builder) {
 	b.builders[typ] = fn
 }
 
-func (b *testBuilder) Build(cfg worker.WorkerConfig) (worker.SpawnSpec, error) {
+func (b *testBuilder) Build(cfg worker.WorkerManifest) (worker.SpawnSpec, error) {
 	b.mu.Lock()
 	fn, ok := b.builders[cfg.Type]
 	b.mu.Unlock()
@@ -102,13 +102,13 @@ func newServiceWithStore(t *testing.T, _ string) (*Controller, *testBuilder) {
 // worker to the returned slice.
 func registerFakeBuilder(tb *testBuilder) *[]*fakeWorker {
 	built := []*fakeWorker{}
-	tb.register("fake", func(cfg worker.WorkerConfig) (worker.SpawnSpec, error) {
+	tb.register("fake", func(cfg worker.WorkerManifest) (worker.SpawnSpec, error) {
 		w := &fakeWorker{id: cfg.ID, snap: []byte("snap")}
 		built = append(built, w)
 		return worker.SpawnSpec{
-			Config:  cfg,
-			Connect: func() (corebus.WorkerSideChannel, error) { return fakeChannel{}, nil },
-			Build:   func(corebus.WorkerSideChannel) worker.ManagedWorker { return w },
+			Manifest: cfg,
+			Connect:  func() (corebus.WorkerSideChannel, error) { return fakeChannel{}, nil },
+			Build:    func(corebus.WorkerSideChannel) worker.ManagedWorker { return w },
 		}, nil
 	})
 	return &built
@@ -130,7 +130,7 @@ func TestRestoreAndRun(t *testing.T) {
 	built := registerFakeBuilder(tb)
 
 	snapshot := []byte("the-persisted-transcript")
-	cfg := worker.WorkerConfig{ID: "reason-worker", Type: "fake", Params: map[string]any{"p": 1}}
+	cfg := worker.WorkerManifest{ID: "reason-worker", Type: "fake", Params: map[string]any{"p": 1}}
 	if err := svc.RestoreAndRun(context.Background(), cfg, snapshot); err != nil {
 		t.Fatalf("RestoreAndRun: %v", err)
 	}
@@ -163,7 +163,7 @@ func TestRestoreAndRun(t *testing.T) {
 func TestRestoreAndRunNoSnapshot(t *testing.T) {
 	svc, tb := newServiceWithStore(t, t.TempDir())
 	built := registerFakeBuilder(tb)
-	if err := svc.RestoreAndRun(context.Background(), worker.WorkerConfig{ID: "x", Type: "fake"}, nil); err != nil {
+	if err := svc.RestoreAndRun(context.Background(), worker.WorkerManifest{ID: "x", Type: "fake"}, nil); err != nil {
 		t.Fatalf("RestoreAndRun: %v", err)
 	}
 	if (*built)[0].restored != nil {
@@ -188,7 +188,7 @@ func TestRecoverAllRespectsPersistedState(t *testing.T) {
 	store.SaveState("run-w", worker.StateRunning, []byte("snap-run"))
 	store.SaveState("susp-w", worker.StateSuspended, []byte("snap-susp"))
 
-	declared := []worker.WorkerConfig{
+	declared := []worker.WorkerManifest{
 		{ID: "run-w", Type: "fake", Params: map[string]any{"p": 1}},
 		{ID: "susp-w", Type: "fake"},
 	}
@@ -257,11 +257,11 @@ func TestRecoverAllLazySkipsSnapshotReads(t *testing.T) {
 	svc := New(Config{Build: tb.Build})
 	svc.SetStore(store)
 	built := registerFakeBuilder(tb)
-	tb.register("lazy", func(cfg worker.WorkerConfig) (worker.SpawnSpec, error) {
+	tb.register("lazy", func(cfg worker.WorkerManifest) (worker.SpawnSpec, error) {
 		w := &fakeWorker{id: cfg.ID, snap: []byte("fresh")}
 		*built = append(*built, w)
 		return worker.SpawnSpec{
-			Config:      cfg,
+			Manifest:    cfg,
 			LazyRestore: true,
 			Connect:     func() (corebus.WorkerSideChannel, error) { return fakeChannel{}, nil },
 			Build:       func(corebus.WorkerSideChannel) worker.ManagedWorker { return w },
@@ -272,7 +272,7 @@ func TestRecoverAllLazySkipsSnapshotReads(t *testing.T) {
 	store.recs["lazy-susp"] = StateRecord{ID: "lazy-susp", State: worker.StateSuspended, Snapshot: []byte("big-susp")}
 	store.recs["eager"] = StateRecord{ID: "eager", State: worker.StateRunning, Snapshot: []byte("eager-snap")}
 
-	declared := []worker.WorkerConfig{
+	declared := []worker.WorkerManifest{
 		{ID: "lazy-run", Type: "lazy"},
 		{ID: "lazy-susp", Type: "lazy"},
 		{ID: "eager", Type: "fake"},
@@ -345,9 +345,9 @@ func TestSnapshotAllSkipsUnrestoredLazyWorker(t *testing.T) {
 	svc := New(Config{Build: tb.Build})
 	svc.SetStore(store)
 	var built *lazyFakeWorker
-	tb.register("lazy", func(cfg worker.WorkerConfig) (worker.SpawnSpec, error) {
+	tb.register("lazy", func(cfg worker.WorkerManifest) (worker.SpawnSpec, error) {
 		return worker.SpawnSpec{
-			Config:      cfg,
+			Manifest:    cfg,
 			LazyRestore: true,
 			Connect:     func() (corebus.WorkerSideChannel, error) { return fakeChannel{}, nil },
 			Build: func(corebus.WorkerSideChannel) worker.ManagedWorker {
@@ -357,7 +357,7 @@ func TestSnapshotAllSkipsUnrestoredLazyWorker(t *testing.T) {
 		}, nil
 	})
 	store.recs["lazy"] = StateRecord{ID: "lazy", State: worker.StateRunning, Snapshot: []byte("big")}
-	if err := svc.RecoverAll(context.Background(), []worker.WorkerConfig{{ID: "lazy", Type: "lazy"}}, nil); err != nil {
+	if err := svc.RecoverAll(context.Background(), []worker.WorkerManifest{{ID: "lazy", Type: "lazy"}}, nil); err != nil {
 		t.Fatalf("RecoverAll: %v", err)
 	}
 	svc.SnapshotAll()
@@ -388,7 +388,7 @@ func TestProtectedWorkersCannotBeSuspendedOrDestroyed(t *testing.T) {
 	store.SaveState("essential-w", worker.StateRunning, nil)
 
 	if err := svc.RecoverAll(context.Background(),
-		[]worker.WorkerConfig{{ID: "essential-w", Type: "fake"}},
+		[]worker.WorkerManifest{{ID: "essential-w", Type: "fake"}},
 		[]string{"essential-w"},
 	); err != nil {
 		t.Fatalf("RecoverAll: %v", err)
@@ -401,7 +401,7 @@ func TestProtectedWorkersCannotBeSuspendedOrDestroyed(t *testing.T) {
 	}
 	// A non-essential worker is not protected.
 	store.SaveState("plain", worker.StateRunning, nil)
-	if _, err := svc.Create(context.Background(), worker.WorkerConfig{ID: "plain", Type: "fake"}); err != nil {
+	if _, err := svc.Create(context.Background(), worker.WorkerManifest{ID: "plain", Type: "fake"}); err != nil {
 		t.Fatalf("create plain: %v", err)
 	}
 	if err := svc.Suspend("plain"); err != nil {
@@ -420,7 +420,7 @@ func TestRestoreSuspendedKeepsSnapshot(t *testing.T) {
 
 	store.SaveState("w", worker.StateSuspended, []byte("snap-w"))
 
-	if err := svc.RecoverAll(context.Background(), []worker.WorkerConfig{{ID: "w", Type: "fake"}}, nil); err != nil {
+	if err := svc.RecoverAll(context.Background(), []worker.WorkerManifest{{ID: "w", Type: "fake"}}, nil); err != nil {
 		t.Fatalf("RecoverAll: %v", err)
 	}
 	if err := svc.Resume(context.Background(), "w"); err != nil {
@@ -440,7 +440,7 @@ func TestCheckpointPersistsRunningState(t *testing.T) {
 	svc, tb := newServiceWithStore(t, t.TempDir())
 	built := registerFakeBuilder(tb)
 
-	cfg := worker.WorkerConfig{ID: "reason-worker", Type: "fake"}
+	cfg := worker.WorkerManifest{ID: "reason-worker", Type: "fake"}
 	if _, err := svc.Create(context.Background(), cfg); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -472,7 +472,7 @@ func TestCheckpointRejectsNonRunning(t *testing.T) {
 	svc, tb := newServiceWithStore(t, t.TempDir())
 	registerFakeBuilder(tb)
 
-	if _, err := svc.Create(context.Background(), worker.WorkerConfig{ID: "w", Type: "fake"}); err != nil {
+	if _, err := svc.Create(context.Background(), worker.WorkerManifest{ID: "w", Type: "fake"}); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
 	if err := svc.Suspend("w"); err != nil {
@@ -495,7 +495,7 @@ func TestRestartWorkerKeepsState(t *testing.T) {
 	built := registerFakeBuilder(tb)
 	ctx := context.Background()
 
-	if _, err := svc.Create(ctx, worker.WorkerConfig{ID: "w", Type: "fake", Params: map[string]any{"v": "old"}}); err != nil {
+	if _, err := svc.Create(ctx, worker.WorkerManifest{ID: "w", Type: "fake", Params: map[string]any{"v": "old"}}); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
 	// Suspend so the store holds a snapshot and the worker is not running: a
@@ -508,7 +508,7 @@ func TestRestartWorkerKeepsState(t *testing.T) {
 		t.Fatalf("store after suspend = %+v, want a suspended snapshot", rec)
 	}
 
-	if err := svc.Restart(ctx, worker.WorkerConfig{ID: "w", Type: "fake", Params: map[string]any{"v": "new"}}); err != nil {
+	if err := svc.Restart(ctx, worker.WorkerManifest{ID: "w", Type: "fake", Params: map[string]any{"v": "new"}}); err != nil {
 		t.Fatalf("Restart: %v", err)
 	}
 
@@ -539,13 +539,13 @@ func TestRestartWorkerSnapshotsRunning(t *testing.T) {
 	built := registerFakeBuilder(tb)
 	ctx := context.Background()
 
-	if _, err := svc.Create(ctx, worker.WorkerConfig{ID: "w", Type: "fake"}); err != nil {
+	if _, err := svc.Create(ctx, worker.WorkerManifest{ID: "w", Type: "fake"}); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
 	// Newer state than the store holds (spawn persisted no snapshot).
 	(*built)[0].snap = []byte("learned-since-start")
 
-	if err := svc.Restart(ctx, worker.WorkerConfig{ID: "w", Type: "fake", Params: map[string]any{"v": "new"}}); err != nil {
+	if err := svc.Restart(ctx, worker.WorkerManifest{ID: "w", Type: "fake", Params: map[string]any{"v": "new"}}); err != nil {
 		t.Fatalf("Restart: %v", err)
 	}
 	if len(*built) != 2 {
@@ -566,14 +566,14 @@ func TestRestartWorkerTypeChangeDropsSnapshot(t *testing.T) {
 	_, other := registerTwoFakeBuilders(tb)
 	ctx := context.Background()
 
-	if _, err := svc.Create(ctx, worker.WorkerConfig{ID: "w", Type: "fake"}); err != nil {
+	if _, err := svc.Create(ctx, worker.WorkerManifest{ID: "w", Type: "fake"}); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
 	if err := svc.Suspend("w"); err != nil {
 		t.Fatalf("Suspend: %v", err)
 	}
 
-	if err := svc.Restart(ctx, worker.WorkerConfig{ID: "w", Type: "fake2"}); err != nil {
+	if err := svc.Restart(ctx, worker.WorkerManifest{ID: "w", Type: "fake2"}); err != nil {
 		t.Fatalf("Restart: %v", err)
 	}
 	if len(*other) != 1 {
@@ -590,7 +590,7 @@ func TestRestartWorkerUnknownIDCreates(t *testing.T) {
 	svc, tb := newServiceWithStore(t, t.TempDir())
 	built := registerFakeBuilder(tb)
 
-	if err := svc.Restart(context.Background(), worker.WorkerConfig{ID: "fresh", Type: "fake"}); err != nil {
+	if err := svc.Restart(context.Background(), worker.WorkerManifest{ID: "fresh", Type: "fake"}); err != nil {
 		t.Fatalf("Restart: %v", err)
 	}
 	if len(*built) != 1 || !svc.Has("fresh") {
@@ -608,13 +608,13 @@ func registerTwoFakeBuilders(tb *testBuilder) (first, second *[]*fakeWorker) {
 }
 
 func fakeBuilderFor(built *[]*fakeWorker) Builder {
-	return func(cfg worker.WorkerConfig) (worker.SpawnSpec, error) {
+	return func(cfg worker.WorkerManifest) (worker.SpawnSpec, error) {
 		w := &fakeWorker{id: cfg.ID, snap: []byte("snap")}
 		*built = append(*built, w)
 		return worker.SpawnSpec{
-			Config:  cfg,
-			Connect: func() (corebus.WorkerSideChannel, error) { return fakeChannel{}, nil },
-			Build:   func(corebus.WorkerSideChannel) worker.ManagedWorker { return w },
+			Manifest: cfg,
+			Connect:  func() (corebus.WorkerSideChannel, error) { return fakeChannel{}, nil },
+			Build:    func(corebus.WorkerSideChannel) worker.ManagedWorker { return w },
 		}, nil
 	}
 }
@@ -625,9 +625,9 @@ func fakeBuilderFor(built *[]*fakeWorker) Builder {
 func TestCreateWorkerRollsBackWhenSpawnHookFails(t *testing.T) {
 	svc, tb := newServiceWithStore(t, t.TempDir())
 	built := registerFakeBuilder(tb)
-	svc.SetSpawnHook(func(worker.WorkerConfig) error { return fmt.Errorf("disk full") })
+	svc.SetSpawnHook(func(worker.WorkerManifest) error { return fmt.Errorf("disk full") })
 
-	resolved, err := svc.Create(context.Background(), worker.WorkerConfig{ID: "rollback", Type: "fake"})
+	resolved, err := svc.Create(context.Background(), worker.WorkerManifest{ID: "rollback", Type: "fake"})
 	if err == nil {
 		t.Fatal("Create succeeded despite spawn-hook failure")
 	}
@@ -651,10 +651,10 @@ func TestCreateWorkerDuplicateDoesNotBuildOrStartAVisibleWorker(t *testing.T) {
 	svc, tb := newServiceWithStore(t, t.TempDir())
 	built := registerFakeBuilder(tb)
 
-	if _, err := svc.Create(context.Background(), worker.WorkerConfig{ID: "dup", Type: "fake"}); err != nil {
+	if _, err := svc.Create(context.Background(), worker.WorkerManifest{ID: "dup", Type: "fake"}); err != nil {
 		t.Fatalf("first Create: %v", err)
 	}
-	if _, err := svc.Create(context.Background(), worker.WorkerConfig{ID: "dup", Type: "fake"}); err == nil {
+	if _, err := svc.Create(context.Background(), worker.WorkerManifest{ID: "dup", Type: "fake"}); err == nil {
 		t.Fatal("second Create succeeded for a duplicate id")
 	}
 	if got := len(svc.List("")); got != 1 {

@@ -21,19 +21,19 @@ var ErrNotSupported = errors.New("distributed lifecycle: operation not supported
 // RuntimeClient is the runtime activation transport. The runtime HTTP client
 // implements it; tests use a fake.
 type RuntimeClient interface {
-	Activate(ctx context.Context, endpoint, workerID string, spec coreworker.WorkerSpec, epoch uint64) (coreworker.Activation, error)
+	Activate(ctx context.Context, endpoint, workerID string, spec coreworker.WorkerManifest, epoch uint64) (coreworker.Activation, error)
 	Deactivate(ctx context.Context, endpoint, workerID string) error
 }
 
 // Config parameterizes the distributed lifecycle adapter.
 //
-// Spec resolves the worker's current manifest into a WorkerSpec. In a full
+// Spec resolves the worker's current manifest. In a full
 // deployment this is the Manifest service client; in the skeleton it can be
 // any store adapter.
 type Config struct {
 	Directory coreworker.Directory
 	Runtimes  RuntimeClient
-	Spec      func(ctx context.Context, workerID string) (coreworker.WorkerSpec, bool, error)
+	Spec      func(ctx context.Context, workerID string) (coreworker.WorkerManifest, bool, error)
 	TTL       time.Duration
 }
 
@@ -42,7 +42,7 @@ type Config struct {
 type Controller struct {
 	dir      coreworker.Directory
 	runtimes RuntimeClient
-	spec     func(ctx context.Context, workerID string) (coreworker.WorkerSpec, bool, error)
+	spec     func(ctx context.Context, workerID string) (coreworker.WorkerManifest, bool, error)
 	ownerTTL time.Duration
 }
 

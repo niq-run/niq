@@ -23,8 +23,8 @@ import (
 // Worker manifests. Aliased (not redeclared) so project code and the control
 // plane share one definition.
 type (
-	// WorkerConfig is one worker declaration, as stored in workers.json.
-	WorkerConfig = projworker.Manifest
+	// Manifest is one worker declaration, as stored in workers.json.
+	Manifest = projworker.Manifest
 	// TemplateConfig is the top-level structure of a template file. It lives in
 	// the template package (a template is a project seed, not a worker); the
 	// alias keeps the project's own spelling.

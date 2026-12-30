@@ -10,28 +10,27 @@ import (
 )
 
 func exportTemplate() *TemplateConfig {
-	return &TemplateConfig{SchemaVersion: SchemaVersion, Workers: []WorkerConfig{
+	return &TemplateConfig{SchemaVersion: SchemaVersion, Workers: []Manifest{
 		{
-			Definition: projworker.Definition{
-				Type: "reason", ID: "niq",
-				Params: map[string]any{
-					"instruction": "do the thing",
-					"provider":    "volcan-ark",
-					"model":       "deepseek-flash",
-					"mounts":      []any{"/tmp/demo"},
-				},
+
+			Type: "reason", ID: "niq",
+			Params: map[string]any{
+				"instruction": "do the thing",
+				"provider":    "volcan-ark",
+				"model":       "deepseek-flash",
+				"mounts":      []any{"/tmp/demo"},
 			},
 			Placement: projworker.PlacementInProcess,
 		},
 		{
-			Definition: projworker.Definition{Type: "reason", ID: "retired", Params: map[string]any{"instruction": "this one gets archived"}},
-			Placement:  projworker.PlacementInProcess,
+			Type: "reason", ID: "retired", Params: map[string]any{"instruction": "this one gets archived"},
+			Placement: projworker.PlacementInProcess,
 		},
 		{
-			Definition: projworker.Definition{Type: "http", ID: "ext-1", Params: map[string]any{"PORT": "8080"}},
-			Placement:  projworker.PlacementManagedProcess,
-			Command:    []string{"./worker-ts", "run"},
-			Cwd:        "/tmp/ext",
+			Type: "http", ID: "ext-1", Params: map[string]any{"PORT": "8080"},
+			Placement: projworker.PlacementManagedProcess,
+			Command:   []string{"./worker-ts", "run"},
+			Cwd:       "/tmp/ext",
 		},
 	}}
 }
@@ -57,7 +56,7 @@ func TestExportProjectTemplateRoundTrip(t *testing.T) {
 		t.Fatalf("exported %d workers, want 2 (archived skipped): %+v", len(out.Workers), out.Workers)
 	}
 
-	var niq WorkerConfig
+	var niq Manifest
 	for _, w := range out.Workers {
 		if w.ID == "niq" {
 			niq = w
@@ -77,7 +76,7 @@ func TestExportProjectTemplateRoundTrip(t *testing.T) {
 		t.Fatalf("niq params drifted:\n got %+v\nwant %+v", niq.Params, want.Params)
 	}
 
-	var ext WorkerConfig
+	var ext Manifest
 	for _, w := range out.Workers {
 		if w.ID == "ext-1" {
 			ext = w
@@ -97,11 +96,11 @@ func TestExportProjectTemplateParams(t *testing.T) {
 	if _, err := CreateProject("alpha", "", nil); err != nil {
 		t.Fatalf("CreateProject: %v", err)
 	}
-	d := projworker.Manifest{Definition: projworker.Definition{Type: "reason", ID: "niq", Params: map[string]any{
+	d := projworker.Manifest{Type: "reason", ID: "niq", Params: map[string]any{
 		"programs": []any{map[string]any{
 			"name": "review", "content_type": "playbook", "content": "# Review\n...",
 		}},
-	}}}
+	}}
 	if err := store.NewManifest(store.ProjectDir("alpha")).Add(&d); err != nil {
 		t.Fatalf("Add: %v", err)
 	}

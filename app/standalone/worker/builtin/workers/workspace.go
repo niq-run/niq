@@ -30,7 +30,7 @@ func isUnder(path, dir string) bool {
 
 // ── workspace ──
 
-func buildWorkspaceSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (coreworker.SpawnSpec, error) {
+func buildWorkspaceSpec(ctx builtin.BuildContext, cfg coreworker.WorkerManifest) (coreworker.SpawnSpec, error) {
 	p := cfg.Params
 	mounts, err := parseMountsParam(p)
 	if err != nil {
@@ -57,7 +57,7 @@ func buildWorkspaceSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (
 	// presence. SubscribeAllow: worker.discover, so the workspace re-announces
 	// its tools to joiners. Tool calls arrive directed; the workspace consumes
 	// no other broadcasts.
-	connect := specConnect(ctx, id, "workspace", cfg,
+	connect := specConnect(ctx, id, "workspace",
 		[]event.PublishPattern{
 			event.NewPublishPattern("request.*"),
 			event.NewPublishPattern("worker.ready"),
@@ -105,9 +105,9 @@ func buildWorkspaceSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (
 	}
 	cfg.Type = "workspace"
 	return coreworker.SpawnSpec{
-		Config:  cfg,
-		Connect: connect,
-		Build:   build,
+		Manifest: cfg,
+		Connect:  connect,
+		Build:    build,
 	}, nil
 }
 

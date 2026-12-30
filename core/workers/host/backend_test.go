@@ -14,7 +14,7 @@ import (
 // the host is a pure protocol front-end: it lifts control fields, forwards the
 // rest, and never invents ids.
 type fakeBackend struct {
-	created     []worker.WorkerSpec
+	created     []worker.WorkerManifest
 	resolved    string
 	activated   []string
 	deactivated []string
@@ -31,7 +31,7 @@ type fakeBackend struct {
 
 func (b *fakeBackend) Protected(id string) bool { return b.protected[id] }
 
-func (b *fakeBackend) Create(_ context.Context, spec worker.WorkerSpec) (worker.WorkerInfo, error) {
+func (b *fakeBackend) Create(_ context.Context, spec worker.WorkerManifest, _ worker.CreateOptions) (worker.WorkerInfo, error) {
 	b.created = append(b.created, spec)
 	if b.createErr != nil {
 		return worker.WorkerInfo{}, b.createErr

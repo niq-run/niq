@@ -16,7 +16,7 @@ import (
 // when the declared worker set includes a reason worker. It returns an
 // actionable error naming the config file, so the project exits before any
 // worker starts. Seeding the example file is the caller's job (store owns IO).
-func EnsureLLMConfigured(cfg *Config, cfgs []worker.WorkerConfig, path string) error {
+func EnsureLLMConfigured(cfg *Config, cfgs []worker.WorkerManifest, path string) error {
 	needsLLM := false
 	for _, cfg := range cfgs {
 		// The reason worker needs an LLM.

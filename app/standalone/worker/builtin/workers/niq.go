@@ -17,7 +17,7 @@ import (
 // Its local identity is registered like any managed worker; the remote
 // connection (remote URL / remote worker id / remote credential) comes from
 // Params.
-func buildNIQSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (coreworker.SpawnSpec, error) {
+func buildNIQSpec(ctx builtin.BuildContext, cfg coreworker.WorkerManifest) (coreworker.SpawnSpec, error) {
 	p := cfg.Params
 	id := cfg.ID
 	if id == "" {
@@ -45,7 +45,7 @@ func buildNIQSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (corewo
 	// announce presence. No "*" — it must not be free to broadcast arbitrary
 	// types on its own bus. Targets stay runtime (the recipient binding), so
 	// grants are type-scoped, not target-scoped.
-	connect := specConnect(ctx, id, niq.Type, cfg,
+	connect := specConnect(ctx, id, niq.Type,
 		[]event.PublishPattern{
 			event.NewPublishPattern("worker.input"),
 			event.NewPublishPattern("request.*"),
@@ -76,9 +76,9 @@ func buildNIQSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (corewo
 	cfg.ID = id
 	cfg.Type = niq.Type
 	return coreworker.SpawnSpec{
-		Config:  cfg,
-		Connect: connect,
-		Build:   build,
+		Manifest: cfg,
+		Connect:  connect,
+		Build:    build,
 	}, nil
 }
 

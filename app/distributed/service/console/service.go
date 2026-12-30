@@ -38,16 +38,16 @@ func Run(ctx context.Context, cfg config.Config) error {
 	s.lifecycle = lifecycle.New(lifecycle.Config{
 		Directory: client.NewDirectory(cfg.WorkerDirectoryAddr),
 		Runtimes:  client.NewRuntime(),
-		Spec: func(_ context.Context, id string) (coreworker.WorkerSpec, bool, error) {
+		Spec: func(_ context.Context, id string) (coreworker.WorkerManifest, bool, error) {
 			m, ok := s.manifests.GetManifest(id)
 			if !ok {
-				return coreworker.WorkerSpec{}, false, nil
+				return coreworker.WorkerManifest{}, false, nil
 			}
-			return coreworker.WorkerSpec{WorkerConfig: coreworker.WorkerConfig{
+			return coreworker.WorkerManifest{
 				ID:     m.ID,
 				Type:   m.Type,
 				Params: m.Params,
-			}}, true, nil
+			}, true, nil
 		},
 	})
 	mux := http.NewServeMux()

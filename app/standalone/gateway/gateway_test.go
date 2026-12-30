@@ -19,7 +19,6 @@ import (
 	"github.com/niq-run/niq/app/standalone/project"
 	"github.com/niq-run/niq/app/standalone/store"
 	"github.com/niq-run/niq/app/standalone/template"
-	projworker "github.com/niq-run/niq/app/standalone/worker"
 )
 
 func doGet(t *testing.T, url string) (int, string) {
@@ -44,11 +43,11 @@ func setupProjectsRoot(t *testing.T) {
 
 // fakeTemplate returns a small TemplateConfig usable as a project template.
 func fakeTemplate() *project.TemplateConfig {
-	return &project.TemplateConfig{SchemaVersion: 2, Workers: []project.WorkerConfig{
-		{Definition: projworker.Definition{Type: "hiw", ID: "default-hiw"}},
-		{Definition: projworker.Definition{Type: "reason", ID: "niq", Params: map[string]any{
+	return &project.TemplateConfig{SchemaVersion: 2, Workers: []project.Manifest{
+		{Type: "hiw", ID: "default-hiw"},
+		{Type: "reason", ID: "niq", Params: map[string]any{
 			"provider": "volcan-ark", "model": "deepseek-flash",
-		}}},
+		}},
 	}}
 }
 

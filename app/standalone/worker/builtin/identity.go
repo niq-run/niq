@@ -29,14 +29,17 @@ func EnsureIdentity(control corebus.IdentityController, id corebus.Identity) err
 		}
 		return control.Register(id)
 	}
-	// A stored grant is authoritative. Seed only when the record carries none
-	// (a nil list is "never seeded"; an explicit empty list is "deny all").
-	if cur.PublishAllow == nil && cur.SubscribeAllow == nil &&
-		(id.PublishAllow != nil || id.SubscribeAllow != nil) {
-		if err := control.UpdateACL(id.WorkerID, id.PublishAllow, id.SubscribeAllow); err != nil {
-			return err
-		}
-		return nil
+	// A stored grant is authoritative per field. Seed only a nil list (never
+	// seeded); an explicit empty list is "deny all" and is preserved.
+	publish, subscribe := cur.PublishAllow, cur.SubscribeAllow
+	if publish == nil && id.PublishAllow != nil {
+		publish = id.PublishAllow
+	}
+	if subscribe == nil && id.SubscribeAllow != nil {
+		subscribe = id.SubscribeAllow
+	}
+	if (cur.PublishAllow == nil && publish != nil) || (cur.SubscribeAllow == nil && subscribe != nil) {
+		return control.UpdateACL(id.WorkerID, publish, subscribe)
 	}
 	// Re-project through UpdateACL: the durable record may exist while the live
 	// projection was deliberately dropped (an archived worker being restored).

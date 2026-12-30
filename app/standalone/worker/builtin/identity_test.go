@@ -52,6 +52,34 @@ func TestEnsureIdentitySeedsOnlyOnce(t *testing.T) {
 	}
 }
 
+// TestEnsureIdentitySeedsMissingGrantField verifies a partial creation seed
+// only fills the field that is still unseeded, without clobbering the other.
+func TestEnsureIdentitySeedsMissingGrantField(t *testing.T) {
+	control, _ := testIdentityControl(t)
+	if err := control.Register(corebus.Identity{
+		WorkerID:     "w1",
+		Type:         "reason",
+		PublishAllow: []event.PublishPattern{event.NewPublishPattern("custom.*")},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := EnsureIdentity(control, corebus.Identity{
+		WorkerID:       "w1",
+		Type:           "reason",
+		PublishAllow:   []event.PublishPattern{event.NewPublishPattern("request.*")},
+		SubscribeAllow: []event.EventPattern{event.NewPattern("worker.discover")},
+	}); err != nil {
+		t.Fatalf("ensure: %v", err)
+	}
+	id, _ := control.Lookup("w1")
+	if len(id.PublishAllow) != 1 || id.PublishAllow[0].Type != "custom.*" {
+		t.Fatalf("explicit publish seed was overwritten: %+v", id.PublishAllow)
+	}
+	if len(id.SubscribeAllow) != 1 || id.SubscribeAllow[0].Type != "worker.discover" {
+		t.Fatalf("missing subscribe field was not seeded: %+v", id.SubscribeAllow)
+	}
+}
+
 // TestEnsureIdentityKeepsExplicitDeny verifies "deny all" is not mistaken for
 // "never seeded": an explicitly empty grant survives a reconnect.
 func TestEnsureIdentityKeepsExplicitDeny(t *testing.T) {

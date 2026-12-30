@@ -13,12 +13,12 @@ import (
 type fakeRuntimes struct {
 	activated   []string
 	deactivated []string
-	lastSpec    coreworker.WorkerSpec
+	lastSpec    coreworker.WorkerManifest
 	lastEpoch   uint64
 	err         error
 }
 
-func (f *fakeRuntimes) Activate(_ context.Context, endpoint, workerID string, spec coreworker.WorkerSpec, epoch uint64) (coreworker.Activation, error) {
+func (f *fakeRuntimes) Activate(_ context.Context, endpoint, workerID string, spec coreworker.WorkerManifest, epoch uint64) (coreworker.Activation, error) {
 	f.activated = append(f.activated, endpoint+"/"+workerID)
 	f.lastSpec = spec
 	f.lastEpoch = epoch
@@ -44,11 +44,11 @@ func TestEnsureActiveAndDeactivateComposeDirectoryAndRuntime(t *testing.T) {
 		Directory: dir,
 		Runtimes:  rt,
 		TTL:       time.Second,
-		Spec: func(_ context.Context, id string) (coreworker.WorkerSpec, bool, error) {
+		Spec: func(_ context.Context, id string) (coreworker.WorkerManifest, bool, error) {
 			if id != "w1" {
-				return coreworker.WorkerSpec{}, false, nil
+				return coreworker.WorkerManifest{}, false, nil
 			}
-			return coreworker.WorkerSpec{WorkerConfig: coreworker.WorkerConfig{ID: id, Type: "reason"}}, true, nil
+			return coreworker.WorkerManifest{ID: id, Type: "reason"}, true, nil
 		},
 	})
 	act, err := c.EnsureActive(ctx, "w1", coreworker.WakeReason{Kind: coreworker.WakeControl})

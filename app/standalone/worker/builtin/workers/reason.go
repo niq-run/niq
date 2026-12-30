@@ -28,7 +28,7 @@ func reasonWorkspaceIDs(p map[string]any) []string {
 
 // ── reason worker ──
 
-func buildReasonSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (coreworker.SpawnSpec, error) {
+func buildReasonSpec(ctx builtin.BuildContext, cfg coreworker.WorkerManifest) (coreworker.SpawnSpec, error) {
 	in, err := resolveReasonFamily(ctx, cfg, "reason")
 	if err != nil {
 		return coreworker.SpawnSpec{}, err
@@ -50,7 +50,7 @@ func buildReasonSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (cor
 		guides = append(guides, reason.WorkspaceGuideSeed{WorkerID: id})
 	}
 
-	connect := specConnect(ctx, in.id, "reason", cfg, in.pubAllow, in.subAllow)
+	connect := specConnect(ctx, in.id, "reason", in.pubAllow, in.subAllow)
 	lazy := ctx.LoadStateSnapshot != nil
 	build := func(ch corebus.WorkerSideChannel) coreworker.ManagedWorker {
 		w := reason.NewWorker(reason.Config{
@@ -86,7 +86,7 @@ func buildReasonSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (cor
 		return w
 	}
 	cfg.Type = "reason"
-	return coreworker.SpawnSpec{Config: cfg, LazyRestore: lazy, Connect: connect, Build: build}, nil
+	return coreworker.SpawnSpec{Manifest: cfg, LazyRestore: lazy, Connect: connect, Build: build}, nil
 }
 
 // ── spawn contract ──

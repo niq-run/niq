@@ -25,7 +25,7 @@ import (
 
 // SpecFunc builds one worker type. The assembly's context is the first
 // argument so a type's file can register itself without closing over it.
-type SpecFunc func(BuildContext, coreworker.WorkerConfig) (coreworker.SpawnSpec, error)
+type SpecFunc func(BuildContext, coreworker.WorkerManifest) (coreworker.SpawnSpec, error)
 
 // Registry is the type table: which types exist, how each is built, and which
 // spawn parameters each accepts.
@@ -61,7 +61,7 @@ func NewRegistry() *Registry {
 // gap.
 func (r *Registry) RegisterType(typ string, specs []ParamSpec, ctx BuildContext, build SpecFunc) {
 	keys := Names(specs)
-	r.RegisterBuilder(typ, func(cfg coreworker.WorkerConfig) (coreworker.SpawnSpec, error) {
+	r.RegisterBuilder(typ, func(cfg coreworker.WorkerManifest) (coreworker.SpawnSpec, error) {
 		spec, err := build(ctx, cfg)
 		if err != nil {
 			return spec, err
@@ -103,7 +103,7 @@ func (r *Registry) RegisterBuilder(typ string, b lifecycle.Builder, check func(m
 }
 
 // Build implements lifecycle.Builder.
-func (r *Registry) Build(cfg coreworker.WorkerConfig) (coreworker.SpawnSpec, error) {
+func (r *Registry) Build(cfg coreworker.WorkerManifest) (coreworker.SpawnSpec, error) {
 	r.mu.RLock()
 	b, ok := r.builders[cfg.Type]
 	r.mu.RUnlock()
@@ -118,7 +118,7 @@ func (r *Registry) Build(cfg coreworker.WorkerConfig) (coreworker.SpawnSpec, err
 // persisting a manifest, so a rejected spawn leaves nothing behind. Recovery
 // deliberately skips it: a manifest already accepted must not be stranded by a
 // stricter check added later.
-func (r *Registry) Validate(cfg coreworker.WorkerConfig) error {
+func (r *Registry) Validate(cfg coreworker.WorkerManifest) error {
 	r.mu.RLock()
 	_, ok := r.builders[cfg.Type]
 	check := r.checks[cfg.Type]

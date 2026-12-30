@@ -134,9 +134,9 @@ func TestDirectBuiltinsStartWithoutDeclarations(t *testing.T) {
 		}
 	}
 	// Declaring one in workers.json is rejected before anything is persisted.
-	_, err = rig.manifest.Create(ctx, coreworker.WorkerSpec{
-		WorkerConfig: coreworker.WorkerConfig{ID: "timer2", Type: "timer"},
-	})
+	_, err = rig.manifest.Create(ctx, coreworker.WorkerManifest{
+		ID: "timer2", Type: "timer",
+	}, coreworker.CreateOptions{})
 	if err == nil || !strings.Contains(err.Error(), "built-in infrastructure") {
 		t.Fatalf("Create(type=timer) err = %v, want direct-builtin rejection", err)
 	}

@@ -32,7 +32,7 @@ func directHistory(ctx builtin.BuildContext) builtin.Direct {
 		PublishAllow:   pub,
 		SubscribeAllow: sub,
 		Spec: coreworker.SpawnSpec{
-			Config: coreworker.WorkerConfig{
+			Manifest: coreworker.WorkerManifest{
 				ID:          id,
 				Type:        "history",
 				Description: "Project event history: query and read persisted events from the bus store.",

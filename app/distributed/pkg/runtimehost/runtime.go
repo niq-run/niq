@@ -45,13 +45,13 @@ type Config struct {
 	Directory  coreworker.Directory
 	TTL        time.Duration
 	PatcherFor func(workerID string) coreworker.ConfigPatcher
-	HandlerFor func(workerID string, spec coreworker.WorkerSpec) Handler
+	HandlerFor func(workerID string, spec coreworker.WorkerManifest) Handler
 	Logf       func(string, ...any)
 }
 
 type activation struct {
 	info    coreworker.Activation
-	spec    coreworker.WorkerSpec
+	spec    coreworker.WorkerManifest
 	mb      *mailbox.Mailbox
 	channel *memoryChannel
 	cancel  context.CancelFunc
@@ -98,7 +98,7 @@ func (c *Controller) RuntimeID() string { return c.cfg.RuntimeID }
 // Activate ensures workerID is hosted by this runtime. It is idempotent for
 // the same worker: an existing activation is returned unchanged. Every new
 // activation gets its own mailbox and delivery pump.
-func (c *Controller) Activate(_ context.Context, workerID string, spec coreworker.WorkerSpec, epoch uint64) (coreworker.Activation, error) {
+func (c *Controller) Activate(_ context.Context, workerID string, spec coreworker.WorkerManifest, epoch uint64) (coreworker.Activation, error) {
 	if workerID == "" {
 		return coreworker.Activation{}, fmt.Errorf("runtimehost: worker id is required")
 	}

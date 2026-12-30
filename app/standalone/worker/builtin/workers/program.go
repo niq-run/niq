@@ -58,7 +58,7 @@ func directProgram(ctx builtin.BuildContext) (builtin.Direct, error) {
 		PublishAllow:   pub,
 		SubscribeAllow: sub,
 		Spec: coreworker.SpawnSpec{
-			Config: coreworker.WorkerConfig{
+			Manifest: coreworker.WorkerManifest{
 				ID:          id,
 				Type:        "program",
 				Description: "Project programs: filesystem store and in-process QuickJS script execution.",

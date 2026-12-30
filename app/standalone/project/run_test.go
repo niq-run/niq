@@ -33,7 +33,7 @@ type fakeType struct {
 	listener *inprocess.InProcListener
 }
 
-func (f fakeType) build(cfg worker.WorkerConfig) (worker.SpawnSpec, error) {
+func (f fakeType) build(cfg worker.WorkerManifest) (worker.SpawnSpec, error) {
 	id := cfg.ID
 	connect := func() (corebus.WorkerSideChannel, error) {
 		if err := projprocess.RegisterIdentity(f.registry, corebus.Identity{WorkerID: id, Type: cfg.Type}); err != nil {
@@ -48,7 +48,7 @@ func (f fakeType) build(cfg worker.WorkerConfig) (worker.SpawnSpec, error) {
 	build := func(ch corebus.WorkerSideChannel) worker.ManagedWorker {
 		return &idWorker{BaseWorker: baseworker.NewBaseWorker(id, ch)}
 	}
-	return worker.SpawnSpec{Config: cfg, Connect: connect, Build: build}, nil
+	return worker.SpawnSpec{Manifest: cfg, Connect: connect, Build: build}, nil
 }
 
 // TestStateStorePersistsAndRecovers exercises the concrete project StateStore
@@ -100,7 +100,7 @@ func TestStateStorePersistsAndRecovers(t *testing.T) {
 	}
 
 	cp := newCP()
-	if _, err := cp.Manager().Create(ctx, worker.WorkerConfig{ID: "w1", Type: "probe"}); err != nil {
+	if _, err := cp.Manager().Create(ctx, worker.WorkerManifest{ID: "w1", Type: "probe"}); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
 	if err := cp.Manager().Suspend("w1"); err != nil {
@@ -148,7 +148,7 @@ func TestProjectManifestStore(t *testing.T) {
 		t.Fatalf("CreateProject: %v", err)
 	}
 	manifests := store.NewManifest(store.ProjectDir("p"))
-	m := projworker.Manifest{Definition: projworker.Definition{ID: "w", Type: "timer"}}
+	m := projworker.Manifest{ID: "w", Type: "timer"}
 	if err := manifests.Add(&m); err != nil {
 		t.Fatalf("Add: %v", err)
 	}

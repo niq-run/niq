@@ -7,9 +7,9 @@ import (
 
 // ActivateRequest asks a worker-runtime pod to host one worker activation.
 type ActivateRequest struct {
-	WorkerID string                `json:"worker_id"`
-	Epoch    uint64                `json:"epoch,omitempty"`
-	Spec     coreworker.WorkerSpec `json:"spec"`
+	WorkerID string                    `json:"worker_id"`
+	Epoch    uint64                    `json:"epoch,omitempty"`
+	Spec     coreworker.WorkerManifest `json:"spec"`
 }
 
 // DeactivateRequest asks a worker-runtime pod to stop a hosted activation.

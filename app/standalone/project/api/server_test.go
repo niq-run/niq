@@ -276,8 +276,8 @@ func TestWebUIServeOnBoundListener(t *testing.T) {
 
 // fakeBuilderSpec returns a SpawnSpec whose closures are never called by the
 // code paths under test (RestoreSuspended builds the spec without connecting).
-func fakeBuilderSpec(cfg worker.WorkerConfig) (worker.SpawnSpec, error) {
-	return worker.SpawnSpec{Config: cfg}, nil
+func fakeBuilderSpec(cfg worker.WorkerManifest) (worker.SpawnSpec, error) {
+	return worker.SpawnSpec{Manifest: cfg}, nil
 }
 
 // stubCatalog is an in-memory worker.Manifest: the read model the workers view

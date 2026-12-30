@@ -209,7 +209,7 @@ func (b *localState) builtinInfos() []coreworker.WorkerInfo {
 }
 
 // placementOfSpec resolves a spec's placement, defaulting to in-process.
-func placementOfSpec(spec coreworker.WorkerSpec) coreworker.Placement {
+func placementOfSpec(spec coreworker.WorkerManifest) coreworker.Placement {
 	if spec.Placement == "" {
 		return coreworker.PlacementInProcess
 	}

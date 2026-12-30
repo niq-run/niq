@@ -102,8 +102,8 @@ func New(cfg Config) *ControlPlane {
 	})
 	cp.manifestCtl = &manifestController{localState: cp.local}
 	cp.lifecycleCtl = &lifecycleController{localState: cp.local}
-	manager.SetSpawnHook(func(conf coreworker.WorkerConfig) error {
-		m := cp.local.manifestFromSpec(coreworker.WorkerSpec{WorkerConfig: conf})
+	manager.SetSpawnHook(func(conf coreworker.WorkerManifest) error {
+		m := cp.local.manifestFromSpec(conf)
 		if _, ok, err := cp.manifests.Get(m.ID); err != nil || ok {
 			return err
 		}
@@ -116,13 +116,13 @@ func New(cfg Config) *ControlPlane {
 // declarative type registry. Direct specs are fixed at registration and never
 // written to a manifest; the manager's spawn hook is only reached by Create,
 // not recovery.
-func (c *ControlPlane) build(cfg coreworker.WorkerConfig) (coreworker.SpawnSpec, error) {
+func (c *ControlPlane) build(cfg coreworker.WorkerManifest) (coreworker.SpawnSpec, error) {
 	c.builtinMu.RLock()
 	d, ok := c.builtinByID[cfg.ID]
 	c.builtinMu.RUnlock()
 	if ok && cfg.Type == d.Type {
 		spec := d.Spec
-		spec.Config = cfg
+		spec.Manifest = cfg
 		return spec, nil
 	}
 	return c.types.Build(cfg)
@@ -156,8 +156,8 @@ func (c *ControlPlane) RegisterBuiltins(specs []builtin.Direct) error {
 		if d.ID == "" || d.Type == "" {
 			return fmt.Errorf("builtin: id and type are required")
 		}
-		if d.Spec.Config.ID != d.ID || d.Spec.Config.Type != d.Type {
-			return fmt.Errorf("builtin %s: spec config is %s/%s, want %s/%s", d.ID, d.Spec.Config.ID, d.Spec.Config.Type, d.ID, d.Type)
+		if d.Spec.Manifest.ID != d.ID || d.Spec.Manifest.Type != d.Type {
+			return fmt.Errorf("builtin %s: spec config is %s/%s, want %s/%s", d.ID, d.Spec.Manifest.ID, d.Spec.Manifest.Type, d.ID, d.Type)
 		}
 		if d.Spec.Connect == nil || d.Spec.Build == nil {
 			return fmt.Errorf("builtin %s: spec needs Connect and Build", d.ID)
@@ -179,7 +179,7 @@ func (c *ControlPlane) RegisterBuiltins(specs []builtin.Direct) error {
 	for _, d := range specs {
 		c.builtins = append(c.builtins, d)
 		c.builtinByID[d.ID] = d
-		cfg := d.Spec.Config
+		cfg := d.Spec.Manifest
 		c.local.addBuiltin(coreworker.WorkerInfo{
 			ID:          d.ID,
 			Type:        d.Type,
@@ -301,15 +301,15 @@ func (c *ControlPlane) Recover(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("recover: list manifests: %w", err)
 	}
-	inProc := make([]coreworker.WorkerConfig, 0, len(direct)+len(manifests))
+	inProc := make([]coreworker.WorkerManifest, 0, len(direct)+len(manifests))
 	// Direct infrastructure starts first so the declarative workers can call
 	// host/directory/timer/program during their own start.
 	for _, d := range direct {
-		inProc = append(inProc, d.Spec.Config)
+		inProc = append(inProc, d.Spec.Manifest)
 	}
 	for _, m := range manifests {
 		if PlacementOf(*m) == coreworker.PlacementInProcess {
-			inProc = append(inProc, SpawnConfig(*m))
+			inProc = append(inProc, *m)
 		}
 	}
 	if err := c.manager.RecoverAll(ctx, inProc, protect); err != nil {

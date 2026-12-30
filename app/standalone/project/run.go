@@ -405,10 +405,10 @@ func runAssembly(opts assemblyOptions) error {
 	if err != nil {
 		return fmt.Errorf("project: list manifests: %w", err)
 	}
-	inProc := make([]worker.WorkerConfig, 0, len(declared))
+	inProc := make([]worker.WorkerManifest, 0, len(declared))
 	for _, m := range declared {
 		if projworker.IsInProcess(*m) {
-			inProc = append(inProc, projworker.SpawnConfig(*m))
+			inProc = append(inProc, *m)
 		}
 	}
 	providerCfg, err := store.LoadProvider()

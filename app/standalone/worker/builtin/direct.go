@@ -18,7 +18,7 @@ type Direct struct {
 	Protected      bool
 	PublishAllow   []event.PublishPattern
 	SubscribeAllow []event.EventPattern
-	// Spec is the ready-built lifecycle spec. Its Config carries the display
+	// Spec is the ready-built lifecycle spec. Its Manifest carries the display
 	// metadata and fixed ID/Type; Connect/Build are process-local closures.
 	Spec coreworker.SpawnSpec
 }

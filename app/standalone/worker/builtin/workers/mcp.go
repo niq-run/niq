@@ -10,7 +10,7 @@ import (
 
 // ── mcp ──
 
-func buildMCPSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (coreworker.SpawnSpec, error) {
+func buildMCPSpec(ctx builtin.BuildContext, cfg coreworker.WorkerManifest) (coreworker.SpawnSpec, error) {
 	id := cfg.ID
 	if id == "" {
 		id = "mcp"
@@ -31,7 +31,7 @@ func buildMCPSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (corewo
 	}
 	// Credentials, activity and durable signalling are injected after
 	// construction (builtin.Registry); this builder states only what is MCP's.
-	connect := specConnect(ctx, id, "mcp", cfg,
+	connect := specConnect(ctx, id, "mcp",
 		[]event.PublishPattern{
 			event.NewPublishPattern("request.*"),
 			event.NewPublishPattern("worker.ready"),
@@ -66,9 +66,9 @@ func buildMCPSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (corewo
 	cfg.ID = id
 	cfg.Type = "mcp"
 	return coreworker.SpawnSpec{
-		Config:  cfg,
-		Connect: connect,
-		Build:   build,
+		Manifest: cfg,
+		Connect:  connect,
+		Build:    build,
 	}, nil
 }
 

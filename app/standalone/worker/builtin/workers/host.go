@@ -52,7 +52,7 @@ func directHost(ctx builtin.BuildContext) builtin.Direct {
 		PublishAllow:   pub,
 		SubscribeAllow: sub,
 		Spec: coreworker.SpawnSpec{
-			Config: coreworker.WorkerConfig{
+			Manifest: coreworker.WorkerManifest{
 				ID:          id,
 				Type:        "host",
 				Description: "Worker lifecycle control plane: spawn, suspend, resume, restart, destroy, update and archive.",
