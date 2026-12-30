@@ -27,6 +27,18 @@ export interface EventPayload {
   payload: Record<string, any>
 }
 
+// InvalidToolCallPayload is the payload of reason.invalid_tool_call: a model
+// tool call that failed local validation and was never dispatched to a
+// capability. No capability event or request.* reply exists for it, so it is
+// rendered as its own terminal failed-call card rather than paired by request_id.
+export interface InvalidToolCallPayload {
+  call_id: string
+  name: string
+  status: 'invalid'
+  error: string
+  raw_arguments: string
+}
+
 // WatchEntry is one capability a worker declares in the contract it answers a
 // directed worker.discover with (request.completed "responds_to"): the event
 // type (its identity) plus an optional parameter schema (JSON Schema object

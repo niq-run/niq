@@ -6,7 +6,7 @@ import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties,
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import remarkFilePaths from '../../components/talk/remarkFilePaths'
-import { fontSizes } from '../../theme'
+import { fontSizes, withAlphaColor } from '../../theme'
 import { makeMdComponents, filePreviewUrlTransform } from '../../components/talk/MarkdownComponents'
 import CollapsibleCode from '../../components/ui/CollapsibleCode'
 import TextButton from '../../components/ui/TextButton'
@@ -21,7 +21,8 @@ import {
   type UsageParts, type TurnUsage, type TurnInput,
 } from '../../components/talk/talk-utils'
 import UsageLabel from '../../components/talk/UsageLabel'
-import type { EventPayload } from '../../types'
+import { copyText } from '../../services/clipboard'
+import type { EventPayload, InvalidToolCallPayload } from '../../types'
 import WorkerBadge from './WorkerBadge'
 import MentionTarget from './MentionTarget'
 import type { RowCtx } from './RowCtx'
@@ -1099,6 +1100,200 @@ function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, usage, in
   )
 }
 
+// InvalidToolCallRow renders reason.invalid_tool_call: a model tool call that
+// failed local validation before dispatch, so there is no target capability
+// event and no request.* reply to pair with. It is a terminal failed card of its
+// own — no elapsed badge, no result lookup — with the validation error and the
+// exact raw arguments (copyable) expanded on demand.
+function InvalidToolCallRowImpl({ evt, alignRight, showBadge, segmented, divider, open, toggleTool, ctx }: {
+  evt: EventPayload
+  alignRight: boolean
+  showBadge: boolean
+  segmented?: boolean
+  divider?: boolean
+  open: boolean
+  toggleTool: (key: string) => void
+  ctx: RowCtx
+}) {
+  const { colors, t, dark } = ctx
+  const payload = (evt.payload ?? {}) as Partial<InvalidToolCallPayload>
+  const name = typeof payload.name === 'string' ? payload.name : ''
+  const error = typeof payload.error === 'string' ? payload.error : payload.error == null ? '' : String(payload.error)
+  const rawArgs = typeof payload.raw_arguments === 'string'
+    ? payload.raw_arguments
+    : payload.raw_arguments == null ? '' : JSON.stringify(payload.raw_arguments, null, 2)
+  const callId = typeof payload.call_id === 'string' ? payload.call_id : (evt.request_id || '')
+  const [copied, setCopied] = useState(false)
+  const copyTimer = useRef<number | undefined>(undefined)
+  useEffect(() => () => window.clearTimeout(copyTimer.current), [])
+
+  const copyArgs = async () => {
+    try { await copyText(rawArgs) } catch { /* clipboard unavailable; still show feedback */ }
+    setCopied(true)
+    window.clearTimeout(copyTimer.current)
+    copyTimer.current = window.setTimeout(() => setCopied(false), 1500)
+  }
+
+  const outerStyle: CSSProperties = segmented
+    ? { marginBottom: 0, width: '100%' }
+    : { marginBottom: 6, ...rowBox(ctx, alignRight) }
+  const cardStyle: CSSProperties = segmented
+    ? {
+        textAlign: 'left', boxSizing: 'border-box', width: '100%',
+        padding: ctx.tPad, fontSize: ctx.tFontSize, lineHeight: 1.5, color: colors.textDim,
+        background: ctx.contentBg,
+        borderLeft: '3px solid ' + colors.toolFailed,
+        borderBottom: divider ? '1px dashed ' + colors.borderLight : 'none',
+      }
+    : {
+        ...cardBox(ctx, alignRight),
+        textAlign: 'left', boxSizing: 'border-box',
+        border: '1px solid ' + colors.border,
+        borderLeft: '3px solid ' + colors.toolFailed,
+        padding: ctx.tPad, fontSize: ctx.tFontSize, lineHeight: 1.5, color: colors.textDim,
+        background: ctx.contentBg,
+      }
+  const sepColor = dark ? 'rgba(128,128,128,0.2)' : 'rgba(128,128,128,0.15)'
+  const sectionLabel: CSSProperties = {
+    fontSize: fontSizes.xs, color: colors.textDimmed, marginBottom: 4,
+    textTransform: 'uppercase', letterSpacing: '0.5px',
+  }
+
+  return (
+    <div key={evt.id} data-evt-id={evt.id} style={outerStyle}>
+      <RowBadge ctx={ctx} workerId={evt.worker_id} showBadge={showBadge} alignRight={alignRight} extraPad />
+      <div
+        data-block=""
+        data-invalid-tool-call=""
+        className={!open ? 'block-card' : undefined}
+        style={cardStyle}
+      >
+        <div
+          data-invalid-tool-call-head=""
+          onClick={() => toggleTool(evt.id)}
+          style={{
+            cursor: 'pointer', userSelect: 'none',
+            ...(open ? {
+              position: 'sticky', top: 27, zIndex: 2,
+              margin: '-6px -12px 0', padding: '6px 12px 0',
+              background: ctx.contentBg,
+            } : null),
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+            <span
+              data-invalid-tool-call-badge=""
+              style={{
+                display: 'inline-flex', alignItems: 'center', gap: 5, flexShrink: 0,
+                color: colors.toolFailed,
+                background: withAlphaColor(colors.toolFailed, 0.12),
+                border: '1px solid ' + withAlphaColor(colors.toolFailed, 0.4),
+                borderRadius: 4, padding: '0 6px', fontSize: fontSizes.xs, lineHeight: '18px',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              <span aria-hidden style={{ width: 6, height: 6, borderRadius: 3, background: colors.toolFailed, flexShrink: 0 }} />
+              {t('talk.invalidToolCall.badge')}
+            </span>
+            {name && (
+              <>
+                <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, flexShrink: 0 }}>·</span>
+                <span
+                  data-invalid-tool-call-name=""
+                  title={name}
+                  style={{
+                    fontFamily: 'monospace', color: colors.text, fontSize: ctx.tFontSize,
+                    flex: '1 1 auto', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                  }}
+                >
+                  {name}
+                </span>
+              </>
+            )}
+            <span
+              data-invalid-tool-call-time=""
+              style={{ color: colors.textDimmed, fontSize: fontSizes.xs, whiteSpace: 'nowrap', marginLeft: name ? undefined : 'auto', flexShrink: 0 }}
+            >
+              {formatTime(evt.timestamp)}
+            </span>
+            <span style={{ flexShrink: 0 }}><EventDetailLink evt={evt} ctx={ctx} /></span>
+            <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, flexShrink: 0 }}>{open ? '\u25BE' : '\u25B8'}</span>
+          </div>
+        </div>
+        {!open && error && (
+          <div
+            data-invalid-tool-call-preview=""
+            title={error}
+            style={{
+              marginTop: 4, color: colors.textDim, fontSize: fontSizes.sm,
+              overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+            }}
+          >
+            {error}
+          </div>
+        )}
+        {open && (
+          <div style={{ marginTop: 8, paddingTop: 8, borderTop: '1px solid ' + sepColor }}>
+            {(name || callId) && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 14px', marginBottom: 8, fontSize: fontSizes.xs, color: colors.textDimmed }}>
+                {name && (
+                  <span>
+                    {t('talk.invalidToolCall.name')}{' '}
+                    <span style={{ fontFamily: 'monospace', color: colors.text }}>{name}</span>
+                  </span>
+                )}
+                {callId && (
+                  <span>
+                    {t('talk.invalidToolCall.callId')}{' '}
+                    <span data-invalid-tool-call-id="" style={{ fontFamily: 'monospace', color: colors.text }}>{callId}</span>
+                  </span>
+                )}
+              </div>
+            )}
+            <div style={sectionLabel}>{t('talk.invalidToolCall.error')}</div>
+            <div
+              data-invalid-tool-call-error=""
+              style={{
+                whiteSpace: 'pre-wrap', wordBreak: 'break-word',
+                fontFamily: 'monospace', fontSize: fontSizes.sm, lineHeight: 1.5,
+                color: colors.toolFailed,
+                background: withAlphaColor(colors.toolFailed, 0.08),
+                borderLeft: '2px solid ' + colors.toolFailed,
+                borderRadius: 3, padding: '6px 8px',
+              }}
+            >
+              {error || t('talk.invalidToolCall.error.empty')}
+            </div>
+            <div style={{ marginTop: 10, paddingTop: 8, borderTop: '1px dashed ' + colors.borderLight }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+                <div style={{ ...sectionLabel, marginBottom: 0 }}>{t('talk.invalidToolCall.rawArguments')}</div>
+                {rawArgs && (
+                  <TextButton
+                    size="xs"
+                    tone="dim"
+                    onClick={(e) => { e.stopPropagation(); void copyArgs() }}
+                    title={t('talk.invalidToolCall.copy.tooltip')}
+                    style={{ marginLeft: 'auto' }}
+                  >
+                    {copied ? t('talk.invalidToolCall.copied') : t('talk.invalidToolCall.copy')}
+                  </TextButton>
+                )}
+              </div>
+              {rawArgs ? (
+                <div data-invalid-tool-call-raw="">
+                  <CollapsibleCode code={rawArgs} language="json" />
+                </div>
+              ) : (
+                <div style={{ fontStyle: 'italic', color: colors.textDimmed, fontSize: fontSizes.sm }}>{t('talk.invalidToolCall.rawArguments.empty')}</div>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
 // Rows are memoized so a live SSE event only re-renders rows whose data
 // actually changed (the streaming tail), not all of them — the measured
 // bottleneck is per-event full-list script cost, so skipping unchanged rows
@@ -1126,6 +1321,12 @@ const MemoToolRow = memo(ToolRowImpl,
     p.interrupted === n.interrupted && p.segmented === n.segmented && p.divider === n.divider &&
     p.open === n.open && p.toggleTool === n.toggleTool && p.ctx === n.ctx,
 )
+const MemoInvalidToolCallRow = memo(InvalidToolCallRowImpl,
+  (p, n) =>
+    p.evt === n.evt && p.alignRight === n.alignRight && p.showBadge === n.showBadge &&
+    p.segmented === n.segmented && p.divider === n.divider &&
+    p.open === n.open && p.toggleTool === n.toggleTool && p.ctx === n.ctx,
+)
 
 // Note: response rows are memoized above (ResponseRow) ignoring allEvents on
 // purpose, so they don't re-render on every event.
@@ -1135,4 +1336,5 @@ export {
   MemoInterruptedRow as InterruptedRow, RateLimitedRow,
   MemoThinkingRow as ThinkingRow, ResponseRow,
   MemoApprovalRow as ApprovalRow, MemoToolRow as ToolRow,
+  MemoInvalidToolCallRow as InvalidToolCallRow,
 }

@@ -27,7 +27,7 @@ import type { StreamTrace } from './streaming'
 import {
   InputRow, AbortRow, RetryRequestRow, TimeoutRow,
   CancelRow, ReasonStartRow, InterruptedRow, RateLimitedRow, ThinkingRow, ResponseRow, ApprovalRow, ToolRow,
-  RowBadge,
+  InvalidToolCallRow, RowBadge,
 } from './rows'
 
 export interface TalkRowsProps {
@@ -783,6 +783,11 @@ export default function TalkRows({ relevantEvents, resolvedQuotes, liveQuotes, r
         const interrupted = !resultEvt && (stoppedAt > i || rowFacts[i].evt.worker_id === ctx.humanId)
         return <ToolRow key={evt.id} evt={evt} alignRight={alignRight} showBadge={showBadge} resultEvt={resultEvt} partial={partial} usage={rowFacts[i].roundUsage} interrupted={interrupted} segmented={segmented} divider={divider} open={openToolId === evt.id} toggleTool={toggleTool} ctx={ctx} />
       }
+      case 'reason.invalid_tool_call':
+        // Deliberately does not consult resultsForRows/resultByRequestId: this
+        // event is terminal on its own, and its request_id is just the rejected
+        // call's id (there is no request.* answer to pair with).
+        return <InvalidToolCallRow key={evt.id} evt={evt} alignRight={alignRight} showBadge={showBadge} segmented={segmented} divider={divider} open={openToolId === evt.id} toggleTool={toggleTool} ctx={ctx} />
       default: {
         const callId = toolCallId(evt)
         const resultEvt = resultsForRows[callId]
