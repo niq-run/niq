@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 
+	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
 )
 
@@ -30,23 +31,11 @@ const (
 	PlacementUnmanagedProcess Placement = "unmanaged-process"
 )
 
-// IdentitySeed initializes a worker's bus identity when the identity is first
-// created. It is deliberately separate from WorkerManifest: the bus control
-// plane owns the durable ACL, and an existing identity keeps its stored grants.
-// Empty lists leave initialization to the worker type's defaults.
-type IdentitySeed struct {
-	PublishAllow   []event.PublishPattern `json:"publish_allow,omitempty"`
-	SubscribeAllow []event.EventPattern   `json:"subscribe_allow,omitempty"`
-	// AcceptFrom is an inbound allowlist: when set, only those worker ids may
-	// directed-send to this identity. Empty means unrestricted.
-	AcceptFrom []string `json:"accept_from,omitempty"`
-}
-
 // CreateOptions carries creation-only inputs that are not part of the worker
-// declaration: the initial identity seed and whether an unmanaged worker is
+// declaration: the initial bus identity seed and whether a worker is
 // session-scoped (ephemeral: no manifest, no durable identity).
 type CreateOptions struct {
-	Identity  IdentitySeed
+	Identity  corebus.IdentitySeed
 	Ephemeral bool
 }
 
@@ -113,11 +102,10 @@ type ManifestController interface {
 	// List returns the manifests of one set. archived=false is the active set,
 	// archived=true the archived set.
 	List(archived bool) []WorkerInfo
-	// Create records a new declaration after applying creation-only inputs
-	// (IdentitySeed / Ephemeral). It does not start an instance or issue a
-	// credential; callers compose activation through
-	// LifecycleController.EnsureActive.
-	Create(ctx context.Context, manifest WorkerManifest, opts CreateOptions) (WorkerInfo, error)
+	// Create records a new declaration. It does not start an instance, seed bus
+	// identity, or issue a credential; callers compose those through a
+	// WorkerCreator or the lifecycle controller.
+	Create(ctx context.Context, manifest WorkerManifest) (WorkerInfo, error)
 	// Update applies a partial edit to the declared half.
 	Update(ctx context.Context, id string, patch WorkerPatch) (WorkerInfo, error)
 	// Archive moves a worker in or out of the archived set. The caller stops a
@@ -131,4 +119,14 @@ type ManifestController interface {
 	// edited or destroyed (the host itself, the WebUI's interface worker,
 	// whatever the assembly marks essential).
 	Protected(id string) bool
+}
+
+// WorkerCreator is the unified creation entry point. It owns the cross-domain
+// transaction for one worker: resolve/validate the declaration, initialize the
+// bus identity from CreateOptions, write the manifest, activate the worker, and
+// compensate on failure. Callers (such as the host worker) call one operation
+// instead of composing ManifestController + LifecycleController + identity
+// mutations themselves.
+type WorkerCreator interface {
+	CreateWorker(ctx context.Context, manifest WorkerManifest, opts CreateOptions) (WorkerInfo, error)
 }

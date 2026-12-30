@@ -352,6 +352,7 @@ func runAssembly(opts assemblyOptions) error {
 		Manager:            cp.Manager(),
 		Manifest:           cp.Manifest(),
 		Lifecycle:          cp.LifecycleController(),
+		Creator:            cp.Creator(),
 		EventStore:         evtStore,
 		NewProviderBinding: providers.NewBinding,
 		ProgramsRoot:       opts.ProgramsRoot,

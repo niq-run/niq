@@ -15,18 +15,23 @@ flowchart TB
     subgraph plane["app/standalone/worker"]
         CP["ControlPlane · assemble, recover, stop"]
         LOCAL["localState · shared dependencies / per-id locks"]
-        MAN["manifestController · declarations + identity seed"]
+        MAN["manifestController · declarations only"]
         LIFE["lifecycleController · runtime + placement dispatch"]
+        CRE["creationController · identity seed → manifest → activation / rollback"]
         TYPES["builtin · the type table"]
         MECH["mechanisms · core/runtime/lifecycle and process"]
         MS["ManifestStore · storage boundary"]
     end
 
+    HOST -->|"create transaction"| CRE
     HOST -->|"writes · a request on the bus"| MAN
     HOST -->|"writes · a request on the bus"| LIFE
     API -->|"reads · in-process"| MAN
+    CP --> CRE
     CP --> MAN
     CP --> LIFE
+    CRE --> MAN
+    CRE --> LIFE
     MAN --> LOCAL
     LIFE --> LOCAL
     MAN --> TYPES
@@ -35,10 +40,11 @@ flowchart TB
     MAN --> MS
 ```
 
-`ControlPlane` owns the shared `localState` and the two focused controllers.
+`ControlPlane` owns the shared `localState` and focused controllers.
 `manifestController` owns what a worker is; `lifecycleController` owns whether
-and where it runs. They share only dependencies and per-worker locks through
-`localState` — there is no combined backend facade.
+and where it runs; `creationController` owns the cross-domain create transaction
+(identity seed → manifest → activation → rollback). They share only dependencies
+and per-worker locks through `localState` — there is no combined backend facade.
 
 ## Plane composition
 
@@ -92,9 +98,12 @@ type WorkerManifest struct {
 ```
 
 Bus identity — publish/subscribe grants, `AcceptFrom`, credentials — is **not**
-in the manifest. Creation-only identity data travels in `CreateOptions.Identity`
-(`IdentitySeed`) and `CreateOptions.Ephemeral`; `manifestController.Create`
-seeds a first-time identity and writes the declaration.
+in the manifest. Creation-only input travels in `CreateOptions.Identity`
+(`corebus.IdentitySeed`) and `CreateOptions.Ephemeral`. The unified create
+transaction is `creationController.CreateWorker`: it asks the bus identity
+module (`SeedIdentity`) to initialize ACL from the type/placement default plus
+the explicit seed, writes the manifest, activates, and compensates on failure.
+`manifestController.Create` only writes the declaration.
 
 `params` remains the single construction bag:
 
@@ -110,8 +119,9 @@ seeds a first-time identity and writes the declaration.
 |---|---|
 | `controlplane.go` | `Config` / `ControlPlane`: `New`, `RegisterBuiltins`, `RegisterHostedBuiltin`, `Recover`, `Stop`, `ManifestController`, `LifecycleController`, the declarative type table (`RegisterBuilders`, `RegisterBuilder`, `Types`), `Manager`, app-hosted state helpers. |
 | `local_state.go` | `localConfig` / `localState`: dependencies, per-id locks, protected set, builtin roster, ephemeral markers, manifest lookup helpers. |
-| `manifest_controller.go` | `manifestController`: declaration plane `Get` / `List` / `Create` / `Update` / `Archive` / `Delete` / `Protected`, creation-time identity seed and validation. |
+| `manifest_controller.go` | `manifestController`: pure declaration plane `Get` / `List` / `Create` / `Update` / `Archive` / `Delete` / `Protected`. |
 | `lifecycle_controller.go` | `lifecycleController`: runtime plane `EnsureActive` / `Deactivate` / `Suspend` / `Resume` / `Restart` / `Checkpoint` / `Destroy`, placement dispatch. |
+| `create_controller.go` | `creationController`: unified create transaction (`WorkerCreator`), identity seed, activation, failure compensation, ephemeral mode. |
 | `manifest.go` | The declaration model alias, `Placement` helpers, display metadata validation, `SanitizeID`, `Instantiate` / `InstantiateForm`, and the `ManifestStore` interface. |
 | `builtin/` | The type-table framework: registry, assembly context, spawn-parameter contract machinery and the identity a builder ensures. See [its README](builtin/README.md). |
 | `builtin/workers/` | The entries: one file per built-in type (contract + builder + registration). See [its README](builtin/workers/README.md). |
@@ -152,6 +162,7 @@ whether from the host worker, the WebUI, or startup recovery.
 |---|---|---|
 | `ManifestController()` / `Manifest()` | `worker.ManifestController` (Get / List / Create / Update / Archive / Delete) | host worker, `project/api` |
 | `LifecycleController()` | `worker.LifecycleController` | host worker, assembly recovery |
+| `Creator()` | `worker.WorkerCreator` (unified create transaction) | host worker |
 | `RegisterBuilders` / `RegisterBuilder` | the type table: one builder plus spawn-parameter check per type | the assembly (built-ins), out-of-tree types |
 | `Manager()` | `*lifecycle.Controller` | builders that checkpoint a worker whose durable state changed at runtime |
 

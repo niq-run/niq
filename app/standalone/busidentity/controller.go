@@ -64,6 +64,66 @@ func (c *Controller) Register(id corebus.Identity) error {
 	return nil
 }
 
+// SeedIdentity ensures id exists in the identity module, resolving the initial
+// ACL from the type defaults overridden by the creation seed. An existing
+// durable record keeps its non-nil grants (including an explicit deny-all);
+// only legacy nil grant fields are filled once. The live runtime projection is
+// refreshed in both cases, and created reports whether a new record was written.
+func (c *Controller) SeedIdentity(id corebus.Identity, defaults, seed corebus.IdentitySeed) (bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if id.WorkerID == "" {
+		return false, fmt.Errorf("busidentity: identity has no worker id")
+	}
+	resolved := corebus.ResolveIdentitySeed(defaults, seed)
+	rec, ok, err := c.store.LoadRecord(id.WorkerID)
+	if err != nil {
+		return false, err
+	}
+	if !ok {
+		idt := id
+		if len(resolved.PublishAllow) > 0 {
+			idt.PublishAllow = resolved.PublishAllow
+		}
+		if len(resolved.SubscribeAllow) > 0 {
+			idt.SubscribeAllow = resolved.SubscribeAllow
+		}
+		if len(resolved.AcceptFrom) > 0 {
+			idt.AcceptFrom = resolved.AcceptFrom
+		}
+		if err := c.store.SaveRecord(identity.Record{Identity: idt}); err != nil {
+			return false, err
+		}
+		if err := c.projectLocked(idt, ""); err != nil {
+			_ = c.store.Delete(id.WorkerID)
+			return false, err
+		}
+		return true, nil
+	}
+	prev := rec
+	changed := false
+	if rec.PublishAllow == nil && len(resolved.PublishAllow) > 0 {
+		rec.PublishAllow = resolved.PublishAllow
+		changed = true
+	}
+	if rec.SubscribeAllow == nil && len(resolved.SubscribeAllow) > 0 {
+		rec.SubscribeAllow = resolved.SubscribeAllow
+		changed = true
+	}
+	if changed {
+		if err := c.store.SaveRecord(rec); err != nil {
+			return false, err
+		}
+	}
+	if err := c.projectLocked(rec.Identity, rec.Credential); err != nil {
+		if changed {
+			_ = c.store.SaveRecord(prev)
+		}
+		return false, err
+	}
+	return false, nil
+}
+
 // Unregister removes the durable identity and its private credential, and
 // removes any live projection (including a temporary process-lifetime identity).
 // An unknown id is a no-op.

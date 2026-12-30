@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
 	"github.com/niq-run/niq/core/itfs/worker"
 	"github.com/niq-run/niq/core/kit/baseworker"
@@ -306,20 +307,18 @@ func (w *HostWorker) handleSpawn(tc baseworker.ToolCall) (any, error) {
 		Cwd:         cwd,
 	}
 	opts := worker.CreateOptions{
-		Identity: worker.IdentitySeed{
+		Identity: corebus.IdentitySeed{
 			PublishAllow:   publish,
 			SubscribeAllow: subscribe,
 			AcceptFrom:     acceptFrom,
 		},
 		Ephemeral: ephemeral,
 	}
-	info, err := w.manifest.Create(context.Background(), manifest, opts)
-	if err != nil {
-		return "", err
+	if w.creator == nil {
+		return "", fmt.Errorf("host: no worker creator configured")
 	}
-	if _, err := w.lifecycle.EnsureActive(context.Background(), info.ID, worker.WakeReason{Kind: worker.WakeControl, Note: "spawn"}); err != nil {
-		// Roll back the declaration so a failed spawn does not leave a dead worker.
-		_ = w.manifest.Delete(context.Background(), info.ID)
+	info, err := w.creator.CreateWorker(context.Background(), manifest, opts)
+	if err != nil {
 		return "", err
 	}
 	return map[string]any{

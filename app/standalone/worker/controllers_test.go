@@ -208,7 +208,7 @@ func newTestRig(t *testing.T, protect ...string) *testRig {
 		}
 		id := cfg.ID
 		connect := func() (corebus.WorkerSideChannel, error) {
-			if err := builtin.EnsureIdentity(bus, corebus.Identity{WorkerID: id, Type: "fake"}); err != nil {
+			if err := builtin.ProjectIdentity(bus, corebus.Identity{WorkerID: id, Type: "fake"}); err != nil {
 				return nil, err
 			}
 			ch := inprocess.NewWorkerSide(id, listener)
@@ -229,17 +229,7 @@ func newTestRig(t *testing.T, protect ...string) *testRig {
 // create declares and activates in one step, matching the old combined spawn
 // used by these tests.
 func (r *testRig) create(ctx context.Context, spec coreworker.WorkerManifest) (coreworker.WorkerInfo, error) {
-	info, err := r.cp.ManifestController().Create(ctx, spec, coreworker.CreateOptions{})
-	if err != nil {
-		return coreworker.WorkerInfo{}, err
-	}
-	if _, err := r.cp.LifecycleController().EnsureActive(ctx, info.ID, coreworker.WakeReason{Kind: coreworker.WakeControl, Note: "test"}); err != nil {
-		return coreworker.WorkerInfo{}, err
-	}
-	if got, ok, _ := r.cp.ManifestController().Get(info.ID); ok {
-		return got, nil
-	}
-	return info, nil
+	return r.cp.creatorCtl.CreateWorker(ctx, spec, coreworker.CreateOptions{})
 }
 
 func (r *testRig) archive(ctx context.Context, id string, archived bool) error {
@@ -478,8 +468,8 @@ func TestCreateSeedsIdentityFromOptions(t *testing.T) {
 	ctx := context.Background()
 	pub := []event.PublishPattern{event.NewPublishPattern("custom.*")}
 	sub := []event.EventPattern{event.NewPattern("worker.discover")}
-	if _, err := rig.manifest.Create(ctx, coreworker.WorkerManifest{ID: "w1", Type: "fake"}, coreworker.CreateOptions{
-		Identity: coreworker.IdentitySeed{
+	if _, err := rig.cp.creatorCtl.CreateWorker(ctx, coreworker.WorkerManifest{ID: "w1", Type: "fake"}, coreworker.CreateOptions{
+		Identity: corebus.IdentitySeed{
 			PublishAllow:   pub,
 			SubscribeAllow: sub,
 			AcceptFrom:     []string{"host"},
@@ -490,9 +480,6 @@ func TestCreateSeedsIdentityFromOptions(t *testing.T) {
 	idt, ok := rig.bus.Lookup("w1")
 	if !ok || len(idt.PublishAllow) != 1 || idt.PublishAllow[0].Type != "custom.*" || idt.AcceptFrom[0] != "host" {
 		t.Fatalf("seeded identity = %+v (ok=%v)", idt, ok)
-	}
-	if _, err := rig.lifecycle.EnsureActive(ctx, "w1", coreworker.WakeReason{Kind: coreworker.WakeControl}); err != nil {
-		t.Fatalf("EnsureActive: %v", err)
 	}
 	runtime, ok := rig.registry.Lookup("w1")
 	if !ok || len(runtime.PublishAllow) != 1 || runtime.PublishAllow[0].Type != "custom.*" {
@@ -506,10 +493,10 @@ func TestCreateEphemeralUsesOptionsIdentity(t *testing.T) {
 	rig := newTestRig(t)
 	ctx := context.Background()
 	pub := []event.PublishPattern{event.NewPublishPattern("custom.*")}
-	info, err := rig.manifest.Create(ctx, coreworker.WorkerManifest{
+	info, err := rig.cp.creatorCtl.CreateWorker(ctx, coreworker.WorkerManifest{
 		ID: "eph", Type: "mcp", Placement: coreworker.PlacementUnmanagedProcess,
 	}, coreworker.CreateOptions{
-		Identity:  coreworker.IdentitySeed{PublishAllow: pub},
+		Identity:  corebus.IdentitySeed{PublishAllow: pub},
 		Ephemeral: true,
 	})
 	if err != nil {

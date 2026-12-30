@@ -94,7 +94,7 @@ worker 是总线上的逻辑参与者（actor），不是一个进程或 gorouti
 type ManifestController interface {
     Get(id string) (WorkerInfo, bool, error)
     List(archived bool) []WorkerInfo
-    Create(ctx context.Context, manifest WorkerManifest, opts CreateOptions) (WorkerInfo, error)
+    Create(ctx context.Context, manifest WorkerManifest) (WorkerInfo, error)
     Update(ctx context.Context, id string, patch WorkerPatch) (WorkerInfo, error)
     Archive(ctx context.Context, id string, archived bool) error
     Delete(ctx context.Context, id string) error
@@ -102,7 +102,7 @@ type ManifestController interface {
 }
 ```
 
-- `Create` 写入声明并应用创建期输入（`CreateOptions`）：`Identity` 首次初始化总线身份种子，`Ephemeral` 则不写 manifest、不写持久身份。激活仍由调用方通过 `LifecycleController.EnsureActive` 组合。
+- `Create` 只校验并写入声明，不碰总线身份、凭据或运行时；跨领域创建事务由 `WorkerCreator` 统一编排。
 - `Archive` 只切换归档集合；调用方应在归档前停止 live worker。
 - `Delete` 只删除声明；停止实例由 `LifecycleController.Destroy`、注销身份由 `IdentityController.Unregister` 分别组合。
 - `Protected` 标记由装配层拥有的特殊 worker（host、界面 worker 等）：不可挂起、重启、归档、编辑或销毁。
@@ -119,22 +119,30 @@ type ManifestController interface {
 | `Tags` / `Description` / `Label` | 仅显示元数据；不参与构造、路由或身份 |
 | `Subscribe` | 运行时订阅/注意力；空表示不额外收窄（有效 = `Subscribe ∩ SubscribeAllow`）；不是 ACL 授权 |
 
-身份数据故意不放在 manifest 中，创建期输入通过 `CreateOptions` 传入：
+身份数据故意不放在 manifest 中，由总线身份模块拥有：
 
 ```go
+// core/itfs/bus
 type IdentitySeed struct {
     PublishAllow   []PublishPattern
     SubscribeAllow []EventPattern
     AcceptFrom     []string
 }
 
+// core/itfs/worker
 type CreateOptions struct {
-    Identity  IdentitySeed
+    Identity  corebus.IdentitySeed
     Ephemeral bool
+}
+
+type WorkerCreator interface {
+    CreateWorker(ctx context.Context, manifest WorkerManifest, opts CreateOptions) (WorkerInfo, error)
 }
 ```
 
-- `IdentitySeed` 在首次创建时初始化 worker 的总线身份；授权为空时交给 worker 类型默认值，身份已存在时保留持久 ACL。
+- `IdentitySeed` 是总线身份模块的创建期输入；空字段回落到类型注册时声明的默认 seed，已存在的持久 ACL 永不被覆盖。
+- 类型默认 ACL 由类型表（`builtin.Registry`）显式声明，不藏在 connect 闭包里；process placement 使用远程默认值。
+- `WorkerCreator` 负责创建事务：解析/校验声明 → 调 identity 模块的 `SeedIdentity` 初始化 ACL → 写 manifest → 激活 → 失败补偿。host worker 只调用这一个操作，不再自己拼控制器。
 - `Ephemeral` 仅用于 `unmanaged-process` worker：不写 manifest、不写持久身份，凭据只存在内存中。
 
 `WorkerPatch` 是对声明面的部分更新：
@@ -233,6 +241,7 @@ mailbox 的 `Subscribe` 也走这条路径：先持久化到 worker 配置，再
 type IdentityController interface {
     Register(id Identity) error
     Unregister(workerID string) error
+    SeedIdentity(id Identity, defaults, seed IdentitySeed) (created bool, error)
     UpdateACL(workerID string, publish []PublishPattern, subscribe []EventPattern) error
     IssueCredential(workerID string) (string, error)
     RevokeCredential(workerID string) error
@@ -242,6 +251,7 @@ type IdentityController interface {
 ```
 
 - `Identity` 是公开视图，**不含明文 credential**；credential 私有地由实现持有。
+- `SeedIdentity` 负责首次总线 ACL 初始化，并对已存在身份幂等：它合并默认值与显式 seed、只填充 nil 授权字段，并把持久身份重新投影到运行时表；已存在的持久 ACL（含显式拒绝）保持权威。
 - 运行时路由用的在线/临时投影由内部的 `eventbus.IdentityTable` 表达，
   不属于公共 `IdentityController` 契约。
 - `PublishAllow` / `SubscribeAllow` 是总线 ACL；

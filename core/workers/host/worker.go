@@ -35,6 +35,7 @@ type Config struct {
 	// (spawn/destroy/archive); it does not depend on a mixed Backend.
 	Manifest  worker.ManifestController
 	Lifecycle worker.LifecycleController
+	Creator   worker.WorkerCreator
 	// Params is the manifest's construction params, read only for the optional
 	// readme/readme_append guide customization.
 	Params map[string]any
@@ -56,6 +57,7 @@ type HostWorker struct {
 	baseworker.BaseWorker
 	manifest       worker.ManifestController
 	lifecycle      worker.LifecycleController
+	creator        worker.WorkerCreator
 	params         map[string]any
 	spawnContracts map[string][]worker.SpawnParam
 	started        bool
@@ -73,6 +75,7 @@ func New(cfg Config) *HostWorker {
 		BaseWorker:     baseworker.NewBaseWorker(id, cfg.Bus),
 		manifest:       cfg.Manifest,
 		lifecycle:      cfg.Lifecycle,
+		creator:        cfg.Creator,
 		params:         cfg.Params,
 		spawnContracts: cfg.SpawnContracts,
 	}

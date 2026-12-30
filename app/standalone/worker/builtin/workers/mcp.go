@@ -31,22 +31,7 @@ func buildMCPSpec(ctx builtin.BuildContext, cfg coreworker.WorkerManifest) (core
 	}
 	// Credentials, activity and durable signalling are injected after
 	// construction (builtin.Registry); this builder states only what is MCP's.
-	connect := specConnect(ctx, id, "mcp",
-		[]event.PublishPattern{
-			event.NewPublishPattern("request.*"),
-			event.NewPublishPattern("worker.ready"),
-			// Elicitation goes to the configured responder; remote MCP events are
-			// delivered directed to the subscribing worker.
-			event.NewPublishPattern(event.TypeElicitationRequest),
-			event.NewPublishPattern("mcp.event"),
-			// Auth configs ask the credential broker for tokens/OAuth flows.
-			event.NewPublishPattern("credential.ensure"),
-		},
-		[]event.EventPattern{
-			event.NewPattern("worker.health"),
-			event.NewPattern("worker.ready"),
-			event.NewPattern("worker.gone"),
-		})
+	connect := specConnect(ctx, id, "mcp")
 	build := func(ch corebus.WorkerSideChannel) coreworker.ManagedWorker {
 		return mcp.New(mcp.WorkerConfig{
 			ID:               id,
@@ -78,6 +63,26 @@ var spawnParamsMCP = []builtin.ParamSpec{
 	{Name: "mcp"}, {Name: "readme"}, {Name: "readme_append"},
 }
 
+func mcpIdentitySeed() corebus.IdentitySeed {
+	return corebus.IdentitySeed{
+		PublishAllow: []event.PublishPattern{
+			event.NewPublishPattern("request.*"),
+			event.NewPublishPattern("worker.ready"),
+			// Elicitation goes to the configured responder; remote MCP events are
+			// delivered directed to the subscribing worker.
+			event.NewPublishPattern(event.TypeElicitationRequest),
+			event.NewPublishPattern("mcp.event"),
+			// Auth configs ask the credential broker for tokens/OAuth flows.
+			event.NewPublishPattern("credential.ensure"),
+		},
+		SubscribeAllow: []event.EventPattern{
+			event.NewPattern("worker.health"),
+			event.NewPattern("worker.ready"),
+			event.NewPattern("worker.gone"),
+		},
+	}
+}
+
 func registerMCP(ctx builtin.BuildContext, reg *builtin.Registry) {
-	reg.RegisterType("mcp", spawnParamsMCP, ctx, buildMCPSpec)
+	reg.RegisterType("mcp", spawnParamsMCP, ctx, mcpIdentitySeed(), buildMCPSpec)
 }

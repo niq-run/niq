@@ -13,7 +13,7 @@ IO and no execution.
 type ManifestController interface {
     Get(id string) (WorkerInfo, bool, error)
     List(archived bool) []WorkerInfo
-    Create(ctx context.Context, manifest WorkerManifest, opts CreateOptions) (WorkerInfo, error)
+    Create(ctx context.Context, manifest WorkerManifest) (WorkerInfo, error)
     Update(ctx context.Context, id string, patch WorkerPatch) (WorkerInfo, error)
     Archive(ctx context.Context, id string, archived bool) error
     Delete(ctx context.Context, id string) error
@@ -21,12 +21,14 @@ type ManifestController interface {
 }
 ```
 
-`Create` records a declaration and applies creation-only inputs (`CreateOptions`):
-`Identity` seeds a first-time bus identity and `Ephemeral` skips the manifest and
-durable identity. It does not start an instance. Archive is a declaration-set
-change; callers stop a live worker through the lifecycle controller first. Delete
-removes the declaration only; runtime teardown and bus identity unregistration
-are composed by the caller.
+`Create` only validates and records a declaration; it does not seed bus
+identity, provision credentials, or start an instance. The cross-domain create
+transaction is `WorkerCreator.CreateWorker(ctx, manifest, CreateOptions)`:
+identity seed → manifest write → activation → compensation on failure. `CreateOptions` carries `corebus.IdentitySeed` and the `Ephemeral` mode. Archive is a
+declaration-set change; callers stop a live worker through the lifecycle
+controller first. Delete removes the declaration; runtime teardown and bus
+identity unregistration are composed by the caller (standalone's Delete also
+cleans its local identity as an implementation detail).
 
 `LifecycleController` is the runtime lifecycle control plane (it replaces the
 old `Activator`):
@@ -86,8 +88,9 @@ name the executable contract; `WorkerState` is `running` / `suspended`.
 `unmanaged-process`). `WorkerManifest` is the single serializable declaration
 (identity, params, placement/launch fields, display metadata, runtime
 `Subscribe`); `SpawnSpec` wraps it with non-persisted `Connect` / `Build`
-closures. `IdentitySeed` and `CreateOptions` carry creation-only identity seed
-and ephemeral flag outside the manifest. `WorkerPatch` is the partial edit
+closures. `CreateOptions` carries the creation-only `corebus.IdentitySeed` and
+`Ephemeral` flag outside the manifest; ACL initialization itself belongs to the
+bus identity module (`IdentityController.SeedIdentity`). `WorkerPatch` is the partial edit
 surface — `Params` merges, `Subscribe` replaces runtime interest when non-nil,
 and ACL fields are deliberately absent. `WorkerInfo` is the single read view
 (`running` / `suspended` / `stopped`, archived, protected, metadata).

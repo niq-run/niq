@@ -28,49 +28,47 @@ import (
 // a worker that is allowed (indeed expected) to connect over the HTTP bus,
 // unlike an in-process worker whose id must never be claimable there.
 func BuildRemoteIdentity(spec *IdentitySpec) corebus.Identity {
-	subAllow := spec.Subscriptions
-	if len(subAllow) == 0 {
-		// A niq link's far-side identity only needs the collaborative
-		// worker.input plus worker.discover (so it can be found / announced on
-		// that bus). Defaulting it to `*` would ingest the WHOLE far-side bus
-		// broadcast, and the link would relay (reason.start etc.) as
-		// conversation. Other third-party workers keep the `*` fallback for
-		// backward compatibility with broadcast-driven peers.
-		if spec.Type == "niq" {
-			subAllow = []event.EventPattern{
-				event.NewPattern(event.TypeWorkerInput),
-				event.NewPattern("worker.health"),
-				event.NewPattern("worker.discover"),
-			}
-		} else {
-			subAllow = []event.EventPattern{event.NewPattern("*")}
-		}
+	publish, subscribe := defaultRemoteGrants(spec.Type)
+	if len(spec.Subscriptions) > 0 {
+		subscribe = spec.Subscriptions
 	}
-	pubAllow := spec.Publish
-	if len(pubAllow) == 0 {
-		// A niq link's far-side identity only publishes what the link needs on
-		// that bus: forward collaborative worker.input, reply to control
-		// (request.*), and announce presence. Defaulting it to `*` would let the
-		// dialed-in worker publish arbitrary event types / reach any worker on
-		// the far side. Other third-party workers keep the `*` fallback.
-		if spec.Type == "niq" {
-			pubAllow = []event.PublishPattern{
-				event.NewPublishPattern("worker.input"),
-				event.NewPublishPattern("request.*"),
-				event.NewPublishPattern("worker.ready"),
-			}
-		} else {
-			pubAllow = []event.PublishPattern{event.NewPublishPattern("*")}
-		}
+	if len(spec.Publish) > 0 {
+		publish = spec.Publish
 	}
 	return corebus.Identity{
 		WorkerID:       spec.ID,
 		Type:           spec.Type,
-		PublishAllow:   pubAllow,
-		SubscribeAllow: subAllow,
+		PublishAllow:   publish,
+		SubscribeAllow: subscribe,
 		AcceptFrom:     spec.AcceptFrom,
 		Remote:         true,
 	}
+}
+
+// defaultRemoteGrants is the type default for a worker that connects over the
+// remote bus. Empty grants fall back to "*"; a niq link gets only the grants
+// its bridge needs so it cannot relay unrelated traffic from the far side.
+func defaultRemoteGrants(typ string) (publish []event.PublishPattern, subscribe []event.EventPattern) {
+	if typ == "niq" {
+		return []event.PublishPattern{
+				event.NewPublishPattern("worker.input"),
+				event.NewPublishPattern("request.*"),
+				event.NewPublishPattern("worker.ready"),
+			},
+			[]event.EventPattern{
+				event.NewPattern(event.TypeWorkerInput),
+				event.NewPattern("worker.health"),
+				event.NewPattern("worker.discover"),
+			}
+	}
+	return []event.PublishPattern{event.NewPublishPattern("*")},
+		[]event.EventPattern{event.NewPattern("*")}
+}
+
+// DefaultIdentitySeed returns the default bus ACL for a remote worker type.
+func DefaultIdentitySeed(typ string) corebus.IdentitySeed {
+	publish, subscribe := defaultRemoteGrants(typ)
+	return corebus.IdentitySeed{PublishAllow: publish, SubscribeAllow: subscribe}
 }
 
 // tempTokenTTL is the fixed backstop lifetime of a managed-process worker's
@@ -90,27 +88,21 @@ func ProvisionManagedProcess(registry eventbus.IdentityTable, signer *eventbus.T
 	if control == nil {
 		return "", fmt.Errorf("provision %s: no bus control plane", spec.ID)
 	}
-	idt, ok := control.Lookup(spec.ID)
-	switch {
-	case !ok:
-		idt = BuildRemoteIdentity(&spec)
-		if err := control.Register(idt); err != nil {
-			return "", err
-		}
-	case idt.PublishAllow == nil && idt.SubscribeAllow == nil:
-		// A migrated/legacy record with no grants yet: seed the type default.
-		seed := BuildRemoteIdentity(&spec)
-		if err := control.UpdateACL(spec.ID, seed.PublishAllow, seed.SubscribeAllow); err != nil {
-			return "", err
-		}
-		idt.PublishAllow, idt.SubscribeAllow = seed.PublishAllow, seed.SubscribeAllow
+	idt := corebus.Identity{WorkerID: spec.ID, Type: spec.Type, Remote: true, AcceptFrom: spec.AcceptFrom}
+	seed := corebus.IdentitySeed{PublishAllow: spec.Publish, SubscribeAllow: spec.Subscriptions, AcceptFrom: spec.AcceptFrom}
+	if _, err := control.SeedIdentity(idt, DefaultIdentitySeed(spec.Type), seed); err != nil {
+		return "", err
 	}
-	idt.Remote = true
+	live, ok := control.Lookup(spec.ID)
+	if !ok {
+		return "", fmt.Errorf("provision %s: identity missing after seed", spec.ID)
+	}
+	live.Remote = true
 	tok, err := signer.Mint(spec.ID, tempTokenTTL)
 	if err != nil {
 		return "", err
 	}
-	if err := RegisterTempIdentity(registry, idt); err != nil {
+	if err := RegisterTempIdentity(registry, live); err != nil {
 		return "", err
 	}
 	return tok, nil
@@ -132,30 +124,17 @@ func ProvisionUnmanagedProcess(control corebus.IdentityController, spec Identity
 	if control == nil {
 		return "", fmt.Errorf("provision %s: no bus control plane", spec.ID)
 	}
-	cur, ok := control.Lookup(spec.ID)
-	if !ok {
-		idt := BuildRemoteIdentity(&spec)
-		if err := control.Register(idt); err != nil {
-			return "", err
-		}
-		return control.IssueCredential(spec.ID)
+	idt := corebus.Identity{WorkerID: spec.ID, Type: spec.Type, Remote: true, AcceptFrom: spec.AcceptFrom}
+	seed := corebus.IdentitySeed{PublishAllow: spec.Publish, SubscribeAllow: spec.Subscriptions, AcceptFrom: spec.AcceptFrom}
+	created, err := control.SeedIdentity(idt, DefaultIdentitySeed(spec.Type), seed)
+	if err != nil {
+		return "", err
 	}
-	publish, subscribe := cur.PublishAllow, cur.SubscribeAllow
-	// A stored grant is authoritative; only an unseeded record takes the
-	// caller's grant.
-	if publish == nil && subscribe == nil && (spec.Publish != nil || spec.Subscriptions != nil) {
-		publish, subscribe = spec.Publish, spec.Subscriptions
-		if err := control.UpdateACL(spec.ID, publish, subscribe); err != nil {
-			return "", err
-		}
+	if created {
+		return control.IssueCredential(spec.ID)
 	}
 	if r, ok := control.(credentialReader); ok {
 		if credential, ok := r.Credential(spec.ID); ok && credential != "" {
-			// The durable record may exist while the runtime projection was dropped
-			// (an archived worker being restored): re-project by re-applying grants.
-			if err := control.UpdateACL(spec.ID, publish, subscribe); err != nil {
-				return "", err
-			}
 			return credential, nil
 		}
 	}

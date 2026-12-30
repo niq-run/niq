@@ -38,6 +38,7 @@ func TestDirectBuiltinsStartWithoutDeclarations(t *testing.T) {
 		Manager:      rig.manager,
 		Manifest:     rig.cp.Manifest(),
 		Lifecycle:    rig.cp.LifecycleController(),
+		Creator:      rig.cp.Creator(),
 		EventStore:   eventbus.NewMemoryEventStore(),
 		ProgramsRoot: t.TempDir(),
 		TypeNames:    rig.cp.TypeNames,
@@ -136,7 +137,7 @@ func TestDirectBuiltinsStartWithoutDeclarations(t *testing.T) {
 	// Declaring one in workers.json is rejected before anything is persisted.
 	_, err = rig.manifest.Create(ctx, coreworker.WorkerManifest{
 		ID: "timer2", Type: "timer",
-	}, coreworker.CreateOptions{})
+	})
 	if err == nil || !strings.Contains(err.Error(), "built-in infrastructure") {
 		t.Fatalf("Create(type=timer) err = %v, want direct-builtin rejection", err)
 	}

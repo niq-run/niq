@@ -57,13 +57,7 @@ func buildWorkspaceSpec(ctx builtin.BuildContext, cfg coreworker.WorkerManifest)
 	// presence. SubscribeAllow: worker.discover, so the workspace re-announces
 	// its tools to joiners. Tool calls arrive directed; the workspace consumes
 	// no other broadcasts.
-	connect := specConnect(ctx, id, "workspace",
-		[]event.PublishPattern{
-			event.NewPublishPattern("request.*"),
-			event.NewPublishPattern("worker.ready"),
-			event.NewPublishPattern(event.TypeElicitationRequest),
-		},
-		[]event.EventPattern{event.NewPattern("worker.health")})
+	connect := specConnect(ctx, id, "workspace")
 	build := func(ch corebus.WorkerSideChannel) coreworker.ManagedWorker {
 		// The default mount ({project}/workspace) is seeded from a template but
 		// never created on disk, so project-owned mounts are created before the
@@ -126,6 +120,20 @@ func approverParam(p map[string]any) string {
 // ── spawn contract ──
 var spawnParamsWorkspace = []builtin.ParamSpec{{Name: "mounts"}, {Name: "path"}, {Name: "approver"}}
 
+func workspaceIdentitySeed() corebus.IdentitySeed {
+	// The workspace replies to tool calls (request.*), asks its approver to
+	// expand the boundary (elicitation.request), and announces presence. Tool
+	// calls arrive directed; it consumes only the worker health broadcast.
+	return corebus.IdentitySeed{
+		PublishAllow: []event.PublishPattern{
+			event.NewPublishPattern("request.*"),
+			event.NewPublishPattern("worker.ready"),
+			event.NewPublishPattern(event.TypeElicitationRequest),
+		},
+		SubscribeAllow: []event.EventPattern{event.NewPattern("worker.health")},
+	}
+}
+
 func registerWorkspace(ctx builtin.BuildContext, reg *builtin.Registry) {
-	reg.RegisterType("workspace", spawnParamsWorkspace, ctx, buildWorkspaceSpec)
+	reg.RegisterType("workspace", spawnParamsWorkspace, ctx, workspaceIdentitySeed(), buildWorkspaceSpec)
 }

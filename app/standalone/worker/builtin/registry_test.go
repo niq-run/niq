@@ -54,7 +54,7 @@ func TestRegisterTypeInjectsSharedCapabilities(t *testing.T) {
 	}
 
 	reg := NewRegistry()
-	reg.RegisterType("probe", nil, ctx, func(_ BuildContext, cfg coreworker.WorkerManifest) (coreworker.SpawnSpec, error) {
+	reg.RegisterType("probe", nil, ctx, corebus.IdentitySeed{}, func(_ BuildContext, cfg coreworker.WorkerManifest) (coreworker.SpawnSpec, error) {
 		id := cfg.ID
 		return coreworker.SpawnSpec{
 			Manifest: cfg,

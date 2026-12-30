@@ -18,6 +18,11 @@ type IdentityController interface {
 	// Unregistering an unknown id is a no-op, so destroy/cleanup paths can call
 	// it unconditionally.
 	Unregister(workerID string) error
+	// SeedIdentity ensures id exists with ACL resolved from defaults overridden
+	// by seed. An existing durable identity keeps its non-nil grants; only nil
+	// grant fields may be filled once. It re-projects the identity into the live
+	// runtime table and reports whether a new durable record was created.
+	SeedIdentity(id Identity, defaults, seed IdentitySeed) (created bool, err error)
 	// UpdateACL replaces an identity's publish/subscribe grants. Both lists are
 	// written: "what this worker may do" is a complete statement, not a patch.
 	// An unknown id is an error.

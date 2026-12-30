@@ -45,17 +45,7 @@ func buildNIQSpec(ctx builtin.BuildContext, cfg coreworker.WorkerManifest) (core
 	// announce presence. No "*" — it must not be free to broadcast arbitrary
 	// types on its own bus. Targets stay runtime (the recipient binding), so
 	// grants are type-scoped, not target-scoped.
-	connect := specConnect(ctx, id, niq.Type,
-		[]event.PublishPattern{
-			event.NewPublishPattern("worker.input"),
-			event.NewPublishPattern("request.*"),
-			event.NewPublishPattern("worker.ready"),
-			event.NewPublishPattern("worker.health"),
-		},
-		[]event.EventPattern{
-			event.NewPattern("worker.input"),
-			event.NewPattern("worker.health"),
-		})
+	connect := specConnect(ctx, id, niq.Type)
 	build := func(ch corebus.WorkerSideChannel) coreworker.ManagedWorker {
 		w := niq.New(niq.Config{
 			ID:                id,
@@ -93,6 +83,26 @@ var spawnParamsNiq = []builtin.ParamSpec{
 	{Name: "remote_recipient"},
 }
 
+func niqIdentitySeed() corebus.IdentitySeed {
+	// This worker is a bridge, so its grant is exactly what a bridge needs:
+	// forward collaborative worker.input, answer request.* control replies, and
+	// announce presence. No "*" — it must not be free to broadcast arbitrary
+	// types on its own bus. Targets stay runtime (the recipient binding), so
+	// grants are type-scoped, not target-scoped.
+	return corebus.IdentitySeed{
+		PublishAllow: []event.PublishPattern{
+			event.NewPublishPattern("worker.input"),
+			event.NewPublishPattern("request.*"),
+			event.NewPublishPattern("worker.ready"),
+			event.NewPublishPattern("worker.health"),
+		},
+		SubscribeAllow: []event.EventPattern{
+			event.NewPattern("worker.input"),
+			event.NewPattern("worker.health"),
+		},
+	}
+}
+
 func registerNiq(ctx builtin.BuildContext, reg *builtin.Registry) {
-	reg.RegisterType("niq", spawnParamsNiq, ctx, buildNIQSpec)
+	reg.RegisterType("niq", spawnParamsNiq, ctx, niqIdentitySeed(), buildNIQSpec)
 }

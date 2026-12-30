@@ -59,6 +59,7 @@ flowchart TB
     subgraph CP["worker.ControlPlane (worker control plane)"]
       manifest["Manage worker declarations: read/write / validate / archive<br/>manifestController"]
       lifecycle["Manage worker runtime instances and control actions<br/>lifecycleController: dispatch start / stop / suspend / resume by placement"]
+      creator["Orchestrate the create transaction and rollback<br/>creationController: identity seed → manifest → activation"]
       local["Hold shared control-plane dependencies and locks<br/>localState: shared dependencies · per-id locks · builtin roster"]
     end
 
@@ -97,8 +98,12 @@ flowchart TB
   eventbus -->|"live SSE events"| api
 
   userw -->|"publish events"| transport
+  host -->|"create transaction"| creator
   host -->|"declaration operations"| manifest
   host -->|"lifecycle operations"| lifecycle
+  creator -->|"seed identity from type defaults + opts"| identity
+  creator --> manifest
+  creator --> lifecycle
   manifest -.->|"shared dependencies / locks"| local
   lifecycle -.->|"shared dependencies / locks"| local
   manifest -->|"persist"| disk
@@ -185,19 +190,22 @@ flowchart TB
 ControlPlane
  ├── localState（shared dependencies and low-level state）
  ├── manifestCtl  *manifestController   → coreworker.ManifestController
- └── lifecycleCtl *lifecycleController  → coreworker.LifecycleController
+ ├── lifecycleCtl *lifecycleController  → coreworker.LifecycleController
+ └── creatorCtl   *creationController   → coreworker.WorkerCreator
 ```
 
 - `localState`: holds manager / supervisor / manifest store / identity table / bus control /
   token signer / engine / secrets / log, plus per-worker locks, protected set,
   built-in roster, ephemeral markers, and low-level helpers.
-- `manifestController`: implements the declaration plane `Get/List/Create/Update/Archive/Delete/Protected`.
-  - `Create` validates the manifest, seeds the bus identity from `CreateOptions.Identity`, and writes the declaration; with `CreateOptions.Ephemeral` no manifest is written and only a temporary identity/credential is registered;
+- `manifestController`: implements the pure declaration plane `Get/List/Create/Update/Archive/Delete/Protected`.
+  - `Create` only validates and writes a declaration — no bus identity, credentials, or activation;
   - `Update` validates metadata/params and checks `Subscribe ⊆ SubscribeAllow`;
   - `Archive` only changes archive membership and clears the live runtime projection on archive.
 - `lifecycleController`: implements the runtime plane `EnsureActive/Deactivate/Suspend/Resume/Restart/Checkpoint/Destroy`,
   dispatching by placement to the instance manager, process supervisor, or external-worker semantics.
-- The two controllers share only `localState` dependencies and low-level state; there is no `workerHostBackend`-style unified facade.
+- `creationController`: implements `coreworker.WorkerCreator.CreateWorker` as the single create transaction:
+  resolve/validate manifest → seed bus identity through the identity module (`SeedIdentity` with type/placement defaults + `CreateOptions.Identity`) → write manifest → activate → compensate on failure (delete manifest / unregister identity). `Ephemeral` skips the manifest and durable identity and registers only a temporary runtime identity/credential.
+- The controllers share only `localState` dependencies and low-level state; there is no combined backend facade. Host worker calls `Creator.CreateWorker` instead of composing controllers.
 
 ### 3.3 Identity, ACL, and inbound auth boundary
 
@@ -208,14 +216,16 @@ ControlPlane
   - durable identity and ACL live in `identity.Store` (`identities.json`);
   - every change is persisted first, then projected into the runtime `eventbus.IdentityTable`;
   - `lookup` returns a public `Identity` without credentials.
-- `IdentitySeed` (`PublishAllow` / `SubscribeAllow` / `AcceptFrom`) is creation-only input in `CreateOptions`;
-  it initializes the first identity and never overwrites an existing durable ACL.
+- `IdentitySeed` (`PublishAllow` / `SubscribeAllow` / `AcceptFrom`) lives in `core/itfs/bus` and is creation-only input in `CreateOptions`.
+- `busidentity.Controller.SeedIdentity` is the bus ACL initializer: it resolves type defaults + explicit seed,
+  fills only nil grants, preserves an existing durable ACL (including explicit deny-all), and re-projects the identity.
+  Creation and recovery call it; connect closures only call `ProjectIdentity` to re-apply existing durable grants.
 - Transitional state: `busidentity.Controller` still stores private credentials and implements
   `IssueCredential` / `RevokeCredential`; ephemeral credentials still live in memory and are revoked on `worker.gone`.
   Moving these entry points into the gateway auth boundary is pending.
 - `TokenSigner` uses the project root secret to issue tokens for managed-process / unmanaged / ephemeral workers.
-- `RefreshIdentity` is used for code-declared builtins (host/directory/user/credential, etc.);
-  ordinary declared workers go through `EnsureIdentity`, preserving user ACL edits in the identity store.
+- `RefreshIdentity` is used for code-declared builtins (host/directory/user/credential, etc.) whose ACL is code-owned;
+  ordinary declared workers go through `SeedIdentity` at creation/recovery, preserving user ACL edits in the identity store.
 
 ---
 
@@ -223,14 +233,15 @@ ControlPlane
 
 ### 4.1 Type registry and construction
 
-- `builtin.Registry` is the type table: each type registers a builder, parameter contract, and validation function.
+- `builtin.Registry` is the type table: each type registers a builder, parameter contract, validation function, and its explicit default `IdentitySeed` (consumed by the identity module, not by connect closures).
 - `BuildContext` gives assembly dependencies to builders:
   - `Bus corebus.IdentityController`
   - `Manifest coreworker.ManifestController`
   - `Lifecycle coreworker.LifecycleController`
+  - `Creator coreworker.WorkerCreator`
   - `Manager *lifecycle.Controller`
   - provider binding, program directory, event store, credential and secret stores, state snapshot reader, etc.
-- `builtin.inject` injects common capabilities after construction: credentials, activity hook, durable hook,
+- `builtin.inject` injects common capabilities after construction: outbound credential resolver, activity hook, durable hook,
   and the **MailboxOpener** (the real `core/runtime/mailbox` factory).
 - `builtin.NewConfigPatcher` maps a worker's flat patch to `WorkerPatch`:
   - `label` / `tags` / `description` → declaration fields

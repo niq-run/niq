@@ -31,7 +31,7 @@ accepted-key list each registration recorded.
 |---|---|
 | `Build(cfg)` | `lifecycle.Controller`, as its one injected `Build` function |
 | `Validate(cfg)` | the backend, at the two write boundaries (create, update) |
-| `RegisterType(typ, accepted, ctx, build)` | the entries, through `workers.Register` |
+| `RegisterType(typ, specs, ctx, defaultIdentity, build)` | the entries, through `workers.Register` |
 | `RegisterBuilder(typ, build, check)` | the seam for out-of-tree types and tests |
 
 `Validate` is deliberately not called on recovery: a manifest already accepted
@@ -48,13 +48,15 @@ keys the type does read. `ValidateProcessParams` is the separate rule for the
 one placement whose params are not construction input but the child's
 environment (a flat string map, no `NIQ_*`).
 
-## The identity a builder ensures
+## Identity defaults and projection
 
-`EnsureIdentity(control, identity)` is the connect-time entry point every builder
-shares: register on first connect, keep a grant an operator edited, seed the
-type's default only once, and re-project a worker whose runtime record was
-dropped by an archive. It is exported because `RegisterBuilder` exists for types
-this package does not ship, and their builders need the same path.
+Each `RegisterType` carries the type's explicit default `corebus.IdentitySeed`;
+the creation/recovery path reads it via `Registry.DefaultIdentity(typ)` and the
+bus identity module initializes the ACL. Builders no longer seed identity inside
+their connect closure. `ProjectIdentity(control, identity)` is the connect-time
+entry point: it re-projects an already-existing durable identity (for example
+after an archive dropped the runtime projection) and errors if identity was
+never initialized.
 
 ## Files
 
@@ -62,11 +64,11 @@ this package does not ship, and their builders need the same path.
 |---|---|
 | `registry.go` | The package doc, and `Registry`, `NewRegistry`, `RegisterType`, `RegisterBuilder`, `Build`, `Validate`, `Types`, `Accepted`, plus the `SpecFunc` signature a type's builder has. |
 | `names.go` | Fixed worker ids/types and the direct-builtin type predicate (`IsDirectBuiltinType` / `IsDirectBuiltinID`) shared by migration and the assembly. |
-| `direct.go` | `Direct` descriptor and `RefreshIdentity`: code-owned identity/ACL refresh for assembly-injected builtins (declarative workers keep `EnsureIdentity`'s first-seed-only rule). |
+| `direct.go` | `Direct` descriptor and `RefreshIdentity`: code-owned identity/ACL refresh for assembly-injected builtins (declarative workers use the bus identity module at creation/recovery). |
 | `context.go` | `BuildContext`: what the assembly injects into a builder — the bus control plane and in-process listener it connects through, the instance manager for checkpoints, the provider loader, the programs root, the event store, and the lifecycle backend the host worker drives. A field is here only if some builder reads it. |
 | `params.go` | `CheckSpawnParams`, `ValidateProcessParams`. |
-| `identity.go` | `EnsureIdentity` (seed-once for declarative workers) and `RefreshIdentity` in `direct.go` (authoritative for builtins). |
-| `identity_test.go` | Seeding vs. an edited grant, and the restore path. |
+| `identity.go` | `ProjectIdentity` (re-project an existing durable identity at connect); `RefreshIdentity` in `direct.go` (authoritative for builtins). |
+| `identity_test.go` | Projection of durable grants and missing-identity error. |
 
 ## Invariants
 
@@ -80,5 +82,5 @@ this package does not ship, and their builders need the same path.
   `lifecycle.Controller` sees.
 - **Validation is a write-boundary check.** Unknown parameters fail before a
   worker exists and before a manifest is persisted; recovery skips the check.
-- **A stored grant is authoritative.** `EnsureIdentity` seeds a default only
-  when none was ever recorded.
+- **A stored grant is authoritative.** Identity seeding lives in the bus module;
+  this framework only supplies type defaults and projects existing identity.

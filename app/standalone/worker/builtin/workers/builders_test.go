@@ -11,6 +11,7 @@ import (
 
 	providerpkg "github.com/niq-run/niq/app/standalone/provider"
 	"github.com/niq-run/niq/app/standalone/worker/builtin"
+	corebus "github.com/niq-run/niq/core/itfs/bus"
 	coreworker "github.com/niq-run/niq/core/itfs/worker"
 	"github.com/niq-run/niq/core/runtime/eventbus"
 	"github.com/niq-run/niq/core/runtime/lifecycle"
@@ -252,9 +253,19 @@ func TestWorkspaceSuspendResume(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("validate: %v", err)
 	}
-	if _, err := te.mgr.Create(ctx, coreworker.WorkerManifest{
+	manifest := coreworker.WorkerManifest{
 		Type: "workspace", Params: map[string]any{"mounts": []string{t.TempDir()}},
-	}); err != nil {
+	}
+	built, err := te.types.Build(manifest)
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	resolved := built.Manifest
+	defaults, _ := te.types.DefaultIdentity(resolved.Type)
+	if _, err := te.bc.Bus.SeedIdentity(corebus.Identity{WorkerID: resolved.ID, Type: resolved.Type}, defaults, corebus.IdentitySeed{}); err != nil {
+		t.Fatalf("seed identity: %v", err)
+	}
+	if _, err := te.mgr.Create(ctx, resolved); err != nil {
 		t.Fatalf("create: %v", err)
 	}
 	wsID := firstWorkerOfType(te.mgr, "workspace")

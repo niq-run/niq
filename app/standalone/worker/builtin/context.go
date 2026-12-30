@@ -45,10 +45,11 @@ type BuildContext struct {
 	ProgramsRoot string
 	// EventStore is the history a worker reads back (`history`).
 	EventStore event.EventStore
-	// Manifest and Lifecycle are the two shared control-plane contracts the
-	// host worker composes. Self-service config patches go through Manifest too.
+	// Manifest, Lifecycle and Creator are the shared control-plane contracts the
+	// host worker drives. Self-service config patches go through Manifest too.
 	Manifest  coreworker.ManifestController
 	Lifecycle coreworker.LifecycleController
+	Creator   coreworker.WorkerCreator
 	// Credentials is the credential capability handed to every worker. It is the
 	// same handle for all of them: the store is global (a user resource, shared
 	// across projects), and there is no per-worker scoping yet. A worker reads on

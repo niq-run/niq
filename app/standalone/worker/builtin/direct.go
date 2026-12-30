@@ -36,8 +36,9 @@ func (d Direct) Identity() corebus.Identity {
 
 // RefreshIdentity makes control's durable identity exactly match id's type and
 // grants. It is for assembly-owned builtins whose ACL is declared in code;
-// declarative workers keep using EnsureIdentity so an operator-edited grant is
-// authoritative. Changing identity-defining fields replaces the record.
+// declarative workers use the bus identity module's SeedIdentity at creation
+// and recovery so an operator-edited grant stays authoritative. Changing
+// identity-defining fields replaces the record.
 func RefreshIdentity(control corebus.IdentityController, id corebus.Identity) error {
 	if control == nil {
 		return fmt.Errorf("worker %s: no bus control plane", id.WorkerID)

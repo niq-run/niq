@@ -95,7 +95,7 @@ declared (active) ──EnsureActive──▶ running (Activation + Mailbox)
 type ManifestController interface {
     Get(id string) (WorkerInfo, bool, error)
     List(archived bool) []WorkerInfo
-    Create(ctx context.Context, manifest WorkerManifest, opts CreateOptions) (WorkerInfo, error)
+    Create(ctx context.Context, manifest WorkerManifest) (WorkerInfo, error)
     Update(ctx context.Context, id string, patch WorkerPatch) (WorkerInfo, error)
     Archive(ctx context.Context, id string, archived bool) error
     Delete(ctx context.Context, id string) error
@@ -103,7 +103,7 @@ type ManifestController interface {
 }
 ```
 
-- `Create` writes a declaration and applies creation-only inputs (`CreateOptions`): `Identity` seeds a first-time bus identity, and `Ephemeral` skips the manifest and durable identity. Activation is composed separately through `LifecycleController.EnsureActive`.
+- `Create` validates and records a declaration only. It does not touch bus identity, credentials or runtime; `WorkerCreator` composes those in a creation transaction.
 - `Archive` only toggles the archived set; the caller should stop a live worker before archiving it.
 - `Delete` only removes the declaration; stopping the instance and unregistering the identity are composed separately via `LifecycleController.Destroy` and `IdentityController.Unregister`.
 - `Protected` marks special assembly-owned workers (host, UI worker, and so on): they may never be suspended, restarted, archived, edited, or destroyed.
@@ -120,22 +120,30 @@ type ManifestController interface {
 | `Tags` / `Description` / `Label` | Display metadata only; not part of construction, routing, or identity |
 | `Subscribe` | Runtime subscription/attention; empty means no extra narrowing (effective = `Subscribe ∩ SubscribeAllow`); not an ACL grant |
 
-Identity data is deliberately absent from the manifest. Creation-only inputs travel in `CreateOptions`:
+Identity data is deliberately absent from the manifest and is owned by the bus identity module:
 
 ```go
+// core/itfs/bus
 type IdentitySeed struct {
     PublishAllow   []PublishPattern
     SubscribeAllow []EventPattern
     AcceptFrom     []string
 }
 
+// core/itfs/worker
 type CreateOptions struct {
-    Identity  IdentitySeed
+    Identity  corebus.IdentitySeed
     Ephemeral bool
+}
+
+type WorkerCreator interface {
+    CreateWorker(ctx context.Context, manifest WorkerManifest, opts CreateOptions) (WorkerInfo, error)
 }
 ```
 
-- `IdentitySeed` initializes a worker's bus identity on first creation. Empty grants leave initialization to the worker type's defaults; an existing identity keeps its durable ACL.
+- `IdentitySeed` is creation-only input for the bus identity module; empty fields fall back to the worker type's configured default seed, and an existing durable ACL is never overwritten.
+- Type defaults are declared explicitly by the type table (`builtin.Registry`), not inside connect closures; process placements use their remote default.
+- `WorkerCreator` owns the creation transaction: resolve/validate the declaration, call the identity module's `SeedIdentity` to initialize ACL, write the manifest, activate the worker, and compensate on failure. Host workers call this one operation instead of composing controllers themselves.
 - `Ephemeral` is used only by `unmanaged-process` workers: no manifest and no durable identity are written; the credential lives only in memory.
 
 `WorkerPatch` is a partial update of the declaration plane:
@@ -234,6 +242,7 @@ failure must not alter the local snapshot of an already successful subscription.
 type IdentityController interface {
     Register(id Identity) error
     Unregister(workerID string) error
+    SeedIdentity(id Identity, defaults, seed IdentitySeed) (created bool, error)
     UpdateACL(workerID string, publish []PublishPattern, subscribe []EventPattern) error
     IssueCredential(workerID string) (string, error)
     RevokeCredential(workerID string) error
@@ -243,6 +252,7 @@ type IdentityController interface {
 ```
 
 - `Identity` is the public view and **never contains a plaintext credential**; credentials are held privately by the implementation.
+- `SeedIdentity` owns first-time bus ACL initialization and is idempotent for existing identities: it resolves defaults + explicit seed, fills only nil grant fields, and re-projects the durable identity into the runtime table. Existing durable ACL (including explicit deny-all) is authoritative.
 - The online/ephemeral projection used for runtime routing is represented by the internal `eventbus.IdentityTable`; it is not part of the public `IdentityController` contract.
 - `PublishAllow` / `SubscribeAllow` are bus ACLs; `WorkerManifest.Subscribe` is the worker's runtime attention, not an ACL.
   Effective broadcast subscriptions = `Subscribe ∩ SubscribeAllow`; `Subscribe` may only narrow, never widen.

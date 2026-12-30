@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/niq-run/niq/app/standalone/worker/builtin"
-	"github.com/niq-run/niq/core/itfs/event"
 	"github.com/niq-run/niq/core/itfs/llm"
 	programpkg "github.com/niq-run/niq/core/itfs/program"
 	coreworker "github.com/niq-run/niq/core/itfs/worker"
@@ -23,8 +22,6 @@ import (
 type reasonFamilyIn struct {
 	id               string
 	sessionID        string
-	pubAllow         []event.PublishPattern
-	subAllow         []event.EventPattern
 	programs         []programpkg.Program
 	events           []reason.EventConverter
 	providers        llm.Binding
@@ -64,25 +61,6 @@ func resolveReasonFamily(ctx builtin.BuildContext, cfg coreworker.WorkerManifest
 	provider, _ := p["provider"].(string)
 	model, _ := p["model"].(string)
 
-	// SubscribeAllow: only broadcast delivery needs listing. Directed events
-	// (tool calls, their request.* replies, timer.timeout, management
-	// requests) reach the worker regardless; broadcast traffic to a reason
-	// worker is just the worker presence lifecycle and worker.input (hiw
-	// broadcasts when untargeted). The declaration's explicit ACL wins; this
-	// is only the type default.
-	//
-	// PublishAllow default stays "*": a reason-family worker forwards tool
-	// invocations to whichever peers it discovers, under the peers' own event
-	// types — an inherently dynamic set that cannot be enumerated statically.
-	pubAllow := []event.PublishPattern{event.NewPublishPattern("*")}
-	subAllow := []event.EventPattern{
-		event.NewPattern("worker.ready"),
-		event.NewPattern("worker.gone"),
-		event.NewPattern("worker.health"),
-		event.NewPattern("worker.abort"),
-		event.NewPattern("worker.retry"),
-		event.NewPattern("worker.input"),
-	}
 	programs := ParsePrograms(p, id)
 	events := parseEvents(p)
 
@@ -146,8 +124,6 @@ func resolveReasonFamily(ctx builtin.BuildContext, cfg coreworker.WorkerManifest
 	return &reasonFamilyIn{
 		id:               id,
 		sessionID:        helper.SessionID(ctx.ProjectID, id),
-		pubAllow:         pubAllow,
-		subAllow:         subAllow,
 		programs:         programs,
 		events:           events,
 		providers:        binding,

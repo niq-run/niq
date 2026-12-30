@@ -19,6 +19,7 @@ import (
 	"sort"
 	"sync"
 
+	corebus "github.com/niq-run/niq/core/itfs/bus"
 	coreworker "github.com/niq-run/niq/core/itfs/worker"
 	"github.com/niq-run/niq/core/runtime/lifecycle"
 )
@@ -40,6 +41,10 @@ type Registry struct {
 	// specs is the full contract a type registered. accepted is its derived view,
 	// kept so the control plane and tests can read the same registration.
 	specs map[string][]ParamSpec
+	// defaults is each type's code-owned bus ACL seed. Identity initialization
+	// belongs to the bus/identity module; the type table only supplies the
+	// defaults that creation merges with explicit CreateOptions.
+	defaults map[string]corebus.IdentitySeed
 }
 
 // NewRegistry returns an empty table.
@@ -49,17 +54,19 @@ func NewRegistry() *Registry {
 		checks:   map[string]func(map[string]any) error{},
 		accepted: map[string][]string{},
 		specs:    map[string][]ParamSpec{},
+		defaults: map[string]corebus.IdentitySeed{},
 	}
 }
 
 // RegisterType records one built-in type: its builder, the parameters it
-// accepts, and the check derived from that list.
+// accepts, the check derived from that list, and the code-owned default bus ACL
+// seed that the identity module merges on first registration.
 //
 // The contract is registered with the builder, in one call, because the valid
 // parameter set is the type's own knowledge: drift between "what the builder
 // reads" and "what the check allows" is then a visible edit rather than a silent
 // gap.
-func (r *Registry) RegisterType(typ string, specs []ParamSpec, ctx BuildContext, build SpecFunc) {
+func (r *Registry) RegisterType(typ string, specs []ParamSpec, ctx BuildContext, identity corebus.IdentitySeed, build SpecFunc) {
 	keys := Names(specs)
 	r.RegisterBuilder(typ, func(cfg coreworker.WorkerManifest) (coreworker.SpawnSpec, error) {
 		spec, err := build(ctx, cfg)
@@ -73,7 +80,29 @@ func (r *Registry) RegisterType(typ string, specs []ParamSpec, ctx BuildContext,
 	r.mu.Lock()
 	r.accepted[typ] = keys
 	r.specs[typ] = specsCopy
+	r.defaults[typ] = cloneIdentitySeed(identity)
 	r.mu.Unlock()
+}
+
+// DefaultIdentity returns the code-owned default bus ACL seed for typ. Types
+// registered through RegisterBuilder have no declared defaults and report
+// ok=false.
+func (r *Registry) DefaultIdentity(typ string) (corebus.IdentitySeed, bool) {
+	r.mu.RLock()
+	seed, ok := r.defaults[typ]
+	r.mu.RUnlock()
+	if !ok {
+		return corebus.IdentitySeed{}, false
+	}
+	return cloneIdentitySeed(seed), true
+}
+
+func cloneIdentitySeed(seed corebus.IdentitySeed) corebus.IdentitySeed {
+	return corebus.IdentitySeed{
+		PublishAllow:   append(seed.PublishAllow[:0:0], seed.PublishAllow...),
+		SubscribeAllow: append(seed.SubscribeAllow[:0:0], seed.SubscribeAllow...),
+		AcceptFrom:     append(seed.AcceptFrom[:0:0], seed.AcceptFrom...),
+	}
 }
 
 // Specs returns the contract a type registered with, sorted by name. A type

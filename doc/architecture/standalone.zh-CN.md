@@ -56,6 +56,7 @@ flowchart TB
     subgraph CP["worker.ControlPlane（worker 控制面）"]
       manifest["管理 worker 声明：读写 / 校验 / 归档<br/>manifestController"]
       lifecycle["管理 worker 运行实例与控制动作<br/>lifecycleController：按 placement 分发启动 / 停止 / 挂起 / 恢复"]
+      creator["编排 worker 创建事务与失败补偿<br/>creationController：身份 seed → manifest → 激活"]
       local["持有控制面共享依赖与并发锁<br/>localState：共享依赖 · per-id 锁 · builtin 名册"]
     end
 
@@ -94,8 +95,12 @@ flowchart TB
   eventbus -->|"SSE 实时事件"| api
 
   userw -->|"发布事件"| transport
+  host -->|"创建事务"| creator
   host -->|"声明操作"| manifest
   host -->|"生命周期操作"| lifecycle
+  creator -->|"按类型默认 + opts 初始化身份"| identity
+  creator --> manifest
+  creator --> lifecycle
   manifest -.->|"共享依赖 / 锁"| local
   lifecycle -.->|"共享依赖 / 锁"| local
   manifest -->|"持久化"| disk
@@ -181,19 +186,22 @@ flowchart TB
 ControlPlane
  ├── localState（共享依赖与低层状态）
  ├── manifestCtl  *manifestController   → coreworker.ManifestController
- └── lifecycleCtl *lifecycleController  → coreworker.LifecycleController
+ ├── lifecycleCtl *lifecycleController  → coreworker.LifecycleController
+ └── creatorCtl   *creationController   → coreworker.WorkerCreator
 ```
 
 - `localState`：持有 manager / supervisor / manifest store / identity table / bus control /
   token signer / engine / secrets / log，以及 per-worker 锁、protected 集合、
   builtin 名册、ephemeral 标记和底层 helper。
-- `manifestController`：实现声明面 `Get/List/Create/Update/Archive/Delete/Protected`。
-  - `Create` 校验 manifest、从 `CreateOptions.Identity` 初始化总线身份，并写入声明；`CreateOptions.Ephemeral` 时不写 manifest，只注册临时身份/凭据；
+- `manifestController`：实现纯声明面 `Get/List/Create/Update/Archive/Delete/Protected`。
+  - `Create` 只校验并写入声明，不碰总线身份、凭据或激活；
   - `Update` 做 metadata/params 校验，并校验 `Subscribe ⊆ SubscribeAllow`；
   - `Archive` 只改归档集合，并在归档时清理 live runtime 投影。
 - `lifecycleController`：实现运行面 `EnsureActive/Deactivate/Suspend/Resume/Restart/Checkpoint/Destroy`，
   按 placement 分发到 instance manager、process supervisor 或外部 worker 语义。
-- 两者只共享 `localState` 的依赖和低层状态，不存在 `workerHostBackend` 式的统一 facade。
+- `creationController`：实现 `coreworker.WorkerCreator.CreateWorker`，作为唯一创建事务：
+  解析/校验 manifest → 经身份模块 `SeedIdentity` 初始化总线身份（类型/placement 默认值 + `CreateOptions.Identity`）→ 写 manifest → 激活 → 失败补偿（删 manifest / 注销身份）。`Ephemeral` 不写 manifest 与持久身份，只注册临时运行时身份/凭据。
+- 各控制器只共享 `localState` 的依赖和低层状态，不存在统一 backend facade；host worker 调 `Creator.CreateWorker`，不再自己拼控制器。
 
 ### 3.3 Identity、ACL 与入站认证边界
 
@@ -204,14 +212,15 @@ ControlPlane
   - durable identity 与 ACL 落在 `identity.Store`（`identities.json`）；
   - 每次变更先持久化，再投影到运行时 `eventbus.IdentityTable`；
   - `lookup` 返回不含 credential 的公开 `Identity`。
-- `IdentitySeed`（`PublishAllow` / `SubscribeAllow` / `AcceptFrom`）是 `CreateOptions` 中的创建期输入：
-  首次初始化身份，绝不覆盖已存在的持久 ACL。
+- `IdentitySeed`（`PublishAllow` / `SubscribeAllow` / `AcceptFrom`）定义在 `core/itfs/bus`，作为 `CreateOptions` 的创建期输入。
+- `busidentity.Controller.SeedIdentity` 负责总线 ACL 初始化：合并类型默认值 + 显式 seed，只填充 nil 授权字段，
+  保留已存在的持久 ACL（含显式拒绝），并重新投影身份。创建与恢复走它；connect 闭包只调 `ProjectIdentity` 重投影已有持久授权。
 - 过渡状态：`busidentity.Controller` 目前仍保存私有 credential 并实现
   `IssueCredential` / `RevokeCredential`；ephemeral 凭据仍只存内存，`worker.gone` 时吊销。
   将这些入口收进 gateway 认证边界尚未实施。
 - `TokenSigner` 使用项目根密钥为 managed-process / unmanaged / ephemeral worker 签发 token。
-- `RefreshIdentity` 用于代码声明的 builtin（host/directory/user/credential 等）；
-  普通声明 worker 走 `EnsureIdentity`，保留用户在 identity store 中的 ACL 编辑。
+- `RefreshIdentity` 用于代码声明的 builtin（host/directory/user/credential 等），其 ACL 由代码拥有；
+  普通声明 worker 在创建/恢复时走 `SeedIdentity`，保留用户在 identity store 中的 ACL 编辑。
 
 ---
 
@@ -219,11 +228,12 @@ ControlPlane
 
 ### 4.1 类型注册与构建
 
-- `builtin.Registry` 是类型表：每个类型注册 builder、参数契约与校验函数。
+- `builtin.Registry` 是类型表：每个类型注册 builder、参数契约、校验函数，以及显式默认 `IdentitySeed`（由身份模块消费，不藏在 connect 闭包）。
 - `BuildContext` 把装配依赖交给 builder：
   - `Bus corebus.IdentityController`
   - `Manifest coreworker.ManifestController`
   - `Lifecycle coreworker.LifecycleController`
+  - `Creator coreworker.WorkerCreator`
   - `Manager *lifecycle.Controller`
   - provider binding、程序目录、event store、凭证与 secret store、状态快照读取等。
 - `builtin.inject` 在构建后统一注入公共能力：credentials、activity hook、durable hook、

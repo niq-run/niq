@@ -26,7 +26,7 @@ func TestCreateRejectsMissingVaultReference(t *testing.T) {
 			"name": "alpha",
 			"note": "vault://missing",
 		},
-	}, coreworker.CreateOptions{})
+	})
 	if err == nil || !strings.Contains(err.Error(), "no such credential") {
 		t.Fatalf("err = %v, want a missing-credential error", err)
 	}
@@ -49,7 +49,7 @@ func TestCreatePersistsReferencesAndLiteralsAsGiven(t *testing.T) {
 			"name": "beta",
 			"note": "vault://present",
 		},
-	}, coreworker.CreateOptions{}); err != nil {
+	}); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
 	m, _, _ := rig.manifests.Get("w2")
@@ -64,7 +64,7 @@ func TestCreatePersistsReferencesAndLiteralsAsGiven(t *testing.T) {
 		ID:     "w3",
 		Type:   "fake",
 		Params: map[string]any{"name": "gamma", "note": "sk-literal"},
-	}, coreworker.CreateOptions{}); err != nil {
+	}); err != nil {
 		t.Fatalf("Create with literal: %v", err)
 	}
 	m, _, _ = rig.manifests.Get("w3")
@@ -86,7 +86,7 @@ func TestUpdateRejectsMissingFileReference(t *testing.T) {
 
 	if _, err := rig.manifest.Create(context.Background(), coreworker.WorkerManifest{
 		ID: "w4", Type: "fake", Params: map[string]any{"name": "delta"},
-	}, coreworker.CreateOptions{}); err != nil {
+	}); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
 	if _, err := rig.manifest.Update(context.Background(), "w4", coreworker.WorkerPatch{
@@ -121,7 +121,7 @@ func TestCreateValidatesNestedReferences(t *testing.T) {
 
 		ID: "w5", Type: "fake",
 		Params: map[string]any{"name": "eps", "note": nested("vault://missing")},
-	}, coreworker.CreateOptions{}); err == nil || !strings.Contains(err.Error(), "note.servers[0].headers.Authorization") {
+	}); err == nil || !strings.Contains(err.Error(), "note.servers[0].headers.Authorization") {
 		t.Fatalf("err = %v, want a path-specific missing-credential error", err)
 	}
 
@@ -129,7 +129,7 @@ func TestCreateValidatesNestedReferences(t *testing.T) {
 
 		ID: "w6", Type: "fake",
 		Params: map[string]any{"name": "eps", "note": nested("vault://present")},
-	}, coreworker.CreateOptions{}); err != nil {
+	}); err != nil {
 		t.Fatalf("Create with a present nested ref: %v", err)
 	}
 }

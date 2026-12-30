@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"github.com/niq-run/niq/app/standalone/worker/builtin"
-	"github.com/niq-run/niq/app/standalone/worker/process"
-	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
 	coreworker "github.com/niq-run/niq/core/itfs/worker"
 	"github.com/niq-run/niq/core/kit/helper"
@@ -18,11 +16,51 @@ import (
 // Protected implements worker.ManifestController.
 func (b *manifestController) Protected(id string) bool { return b.isProtected(id) }
 
-// Create validates and records a declaration for a worker, seeding the bus
-// identity from opts.Identity first (a creation-only seed that never overwrites
-// a durable ACL). It does not start an instance or provision a credential;
-// callers compose activation through EnsureActive.
-func (b *manifestController) Create(ctx context.Context, spec coreworker.WorkerManifest, opts coreworker.CreateOptions) (coreworker.WorkerInfo, error) {
+// Create validates and records a declaration only. It does not touch bus
+// identity, credentials, or runtime; the unified creation transaction lives in
+// creationController. It does not start an instance; callers compose activation
+// through LifecycleController.EnsureActive or WorkerCreator.CreateWorker.
+func (b *manifestController) Create(_ context.Context, spec coreworker.WorkerManifest) (coreworker.WorkerInfo, error) {
+	resolved, err := b.resolveCreate(spec)
+	if err != nil {
+		return coreworker.WorkerInfo{}, err
+	}
+	l := b.idLock(resolved.ID)
+	l.Lock()
+	defer l.Unlock()
+	return b.createLocked(resolved)
+}
+
+// resolveCreate validates a create request and resolves a builder-derived id.
+// The resolved manifest is then written under its id lock.
+func (b *manifestController) resolveCreate(spec coreworker.WorkerManifest) (coreworker.WorkerManifest, error) {
+	placement := placementOfSpec(spec)
+	if err := b.validateCreate(spec, placement); err != nil {
+		return coreworker.WorkerManifest{}, err
+	}
+	if err := b.checkParamRefs(spec.Params); err != nil {
+		return coreworker.WorkerManifest{}, err
+	}
+	if placement == coreworker.PlacementInProcess && spec.ID == "" {
+		// The builder may derive the id (e.g. a workspace from its path). Resolve it
+		// before writing the declaration so the manifest and reply use the same id.
+		resolved, err := b.types.Build(spec)
+		if err != nil {
+			return coreworker.WorkerManifest{}, err
+		}
+		spec = resolved.Manifest
+		if err := b.validateCreate(spec, placement); err != nil {
+			return coreworker.WorkerManifest{}, err
+		}
+		if err := b.checkParamRefs(spec.Params); err != nil {
+			return coreworker.WorkerManifest{}, err
+		}
+	}
+	return spec, nil
+}
+
+// createLocked writes a validated manifest. Caller holds the per-worker id lock.
+func (b *manifestController) createLocked(spec coreworker.WorkerManifest) (coreworker.WorkerInfo, error) {
 	placement := placementOfSpec(spec)
 	if err := b.validateCreate(spec, placement); err != nil {
 		return coreworker.WorkerInfo{}, err
@@ -30,82 +68,12 @@ func (b *manifestController) Create(ctx context.Context, spec coreworker.WorkerM
 	if err := b.checkParamRefs(spec.Params); err != nil {
 		return coreworker.WorkerInfo{}, err
 	}
-	if spec.ID != "" {
-		l := b.idLock(spec.ID)
-		l.Lock()
-		defer l.Unlock()
-	}
-	if opts.Ephemeral {
-		info, err := b.createEphemeral(spec, opts)
-		if err == nil {
-			b.ephemeralMu.Lock()
-			b.ephemeral[spec.ID] = true
-			b.ephemeralMu.Unlock()
-		}
-		return info, err
-	}
-	if placement == coreworker.PlacementInProcess && spec.ID == "" {
-		// The builder may derive the id (e.g. a workspace from its path). Resolve it
-		// before writing the declaration so the manifest and reply use the same id.
-		resolved, err := b.types.Build(spec)
-		if err != nil {
-			return coreworker.WorkerInfo{}, err
-		}
-		spec = resolved.Manifest
-		if err := b.validateCreate(spec, placement); err != nil {
-			return coreworker.WorkerInfo{}, err
-		}
-	}
 	m := b.manifestFromSpec(spec)
 	m.Placement = placement
-	rollbackIdentity, err := b.seedIdentity(spec, opts, placement)
-	if err != nil {
-		return coreworker.WorkerInfo{}, err
-	}
 	if err := b.manifests.Add(&m); err != nil {
-		rollbackIdentity()
 		return coreworker.WorkerInfo{}, err
 	}
 	return b.infoFor(&m), nil
-}
-
-// seedIdentity initializes a durable bus identity from the creation-only seed
-// before the declaration is written. The identity is the durable ACL owner:
-// an empty seed leaves field defaults to the type's connect-time or process
-// provisioning path, while a supplied seed is written once here and never
-// overwritten by later activation. The returned rollback removes the identity
-// if the manifest write fails.
-func (b *manifestController) seedIdentity(spec coreworker.WorkerManifest, opts coreworker.CreateOptions, placement coreworker.Placement) (func(), error) {
-	noop := func() {}
-	seed := opts.Identity
-	if len(seed.PublishAllow) == 0 && len(seed.SubscribeAllow) == 0 && len(seed.AcceptFrom) == 0 {
-		return noop, nil
-	}
-	if b.bus == nil {
-		return noop, fmt.Errorf("worker %s: no bus identity control plane", spec.ID)
-	}
-	var idt corebus.Identity
-	if placement == coreworker.PlacementInProcess {
-		idt = corebus.Identity{
-			WorkerID:       spec.ID,
-			Type:           spec.Type,
-			PublishAllow:   seed.PublishAllow,
-			SubscribeAllow: seed.SubscribeAllow,
-			AcceptFrom:     seed.AcceptFrom,
-		}
-	} else {
-		idt = process.BuildRemoteIdentity(&process.IdentitySpec{
-			ID:            spec.ID,
-			Type:          spec.Type,
-			Publish:       seed.PublishAllow,
-			Subscriptions: seed.SubscribeAllow,
-			AcceptFrom:    seed.AcceptFrom,
-		})
-	}
-	if err := b.bus.Register(idt); err != nil {
-		return noop, err
-	}
-	return func() { _ = b.bus.Unregister(spec.ID) }, nil
 }
 
 // validateWorkerID accepts any name that can serve as a bus identity and an
@@ -158,11 +126,6 @@ func (b *manifestController) validateCreate(spec coreworker.WorkerManifest, plac
 		if b.manager != nil && b.manager.Has(spec.ID) {
 			return fmt.Errorf("worker %s already exists", spec.ID)
 		}
-		if b.bus != nil {
-			if _, ok := b.bus.Lookup(spec.ID); ok {
-				return fmt.Errorf("worker %s already exists", spec.ID)
-			}
-		}
 	}
 	switch placement {
 	case coreworker.PlacementInProcess:
@@ -188,9 +151,6 @@ func (b *manifestController) validateCreate(spec coreworker.WorkerManifest, plac
 		if len(spec.Params) > 0 {
 			return fmt.Errorf("placement unmanaged-process cannot carry params: the host has no channel to pass them to a self-started worker")
 		}
-		if b.signer == nil || b.bus == nil {
-			return fmt.Errorf("placement unmanaged-process needs a bus identity control plane")
-		}
 		return nil
 	}
 	return nil
@@ -210,54 +170,6 @@ func validateProcessLaunch(spec coreworker.WorkerManifest) error {
 		}
 	}
 	return nil
-}
-
-// createEphemeral declares no manifest and writes no durable identity: it mints
-// a credential into the in-memory identity tier and returns. The worker
-// disappears when its connection closes (the assembly revokes temp identities on
-// worker.gone), so session-scoped helpers do not accumulate.
-func (b *manifestController) createEphemeral(spec coreworker.WorkerManifest, opts coreworker.CreateOptions) (coreworker.WorkerInfo, error) {
-	if spec.ID == "" {
-		return coreworker.WorkerInfo{}, fmt.Errorf("ephemeral worker requires an id")
-	}
-	if b.signer == nil {
-		return coreworker.WorkerInfo{}, fmt.Errorf("ephemeral worker %s: no token signer configured", spec.ID)
-	}
-	if spec.Placement != "" && spec.Placement != coreworker.PlacementUnmanagedProcess {
-		return coreworker.WorkerInfo{}, fmt.Errorf("ephemeral worker %s must use unmanaged-process", spec.ID)
-	}
-	tok, err := b.signer.Mint(spec.ID, 0) // no expiry: lifetime is the connection
-	if err != nil {
-		return coreworker.WorkerInfo{}, err
-	}
-	r, ok := b.bus.(interface {
-		RememberEphemeral(workerID, credential string) error
-	})
-	if !ok {
-		return coreworker.WorkerInfo{}, fmt.Errorf("ephemeral worker %s: bus identity controller cannot hold ephemeral credentials", spec.ID)
-	}
-	if err := r.RememberEphemeral(spec.ID, tok); err != nil {
-		return coreworker.WorkerInfo{}, err
-	}
-	idt := process.BuildRemoteIdentity(&process.IdentitySpec{
-		ID:            spec.ID,
-		Type:          spec.Type,
-		Publish:       opts.Identity.PublishAllow,
-		Subscriptions: opts.Identity.SubscribeAllow,
-		AcceptFrom:    opts.Identity.AcceptFrom,
-	})
-	if err := process.RegisterTempIdentity(b.registry, idt); err != nil {
-		if f, ok := b.bus.(interface{ ForgetEphemeral(string) }); ok {
-			f.ForgetEphemeral(spec.ID)
-		}
-		return coreworker.WorkerInfo{}, err
-	}
-	return coreworker.WorkerInfo{
-		ID:        spec.ID,
-		Type:      spec.Type,
-		Placement: coreworker.PlacementUnmanagedProcess,
-		State:     "running",
-	}, nil
 }
 
 // Update applies a partial edit to a worker's manifest. Nothing is (re)started:
@@ -467,6 +379,12 @@ func (b *manifestController) Delete(_ context.Context, id string) error {
 	l := b.idLock(id)
 	l.Lock()
 	defer l.Unlock()
+	return b.deleteLocked(id)
+}
+
+// deleteLocked removes the declaration and its durable bus identity. Caller
+// holds the per-worker id lock.
+func (b *manifestController) deleteLocked(id string) error {
 	if b.isProtected(id) {
 		return fmt.Errorf("worker %s is protected and cannot be destroyed", id)
 	}

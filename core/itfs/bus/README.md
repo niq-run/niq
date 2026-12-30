@@ -32,11 +32,21 @@ An identity's public view carries:
 - `SubscribeAllow` — event patterns the worker subscribes to
 - `AcceptFrom` — optional inbound directed-send allowlist
 
-Credentials are not part of the public `Identity` view: the `IdentityController` implementation owns them internally.
+Credentials are not part of the public `Identity` view. Credential authentication
+belongs to the ingress gateway; the current `IdentityController` still exposes
+`IssueCredential` / `RevokeCredential` as a migration stopgap and holds private
+credential state internally.
+
+`IdentitySeed` (`PublishAllow` / `SubscribeAllow` / `AcceptFrom`) is creation-only
+input for first-time ACL initialization, resolved against the worker type's
+declared default seed (`ResolveIdentitySeed`).
 
 `IdentityController` is the single authoritative control-plane interface:
-`Register` / `Unregister`, `UpdateACL`, `IssueCredential` / `RevokeCredential`,
-`Lookup` / `List`. It is a closed-loop service contract: durable state and the
+`Register` / `Unregister`, `SeedIdentity`, `UpdateACL`, `IssueCredential` /
+`RevokeCredential`, `Lookup` / `List`. `SeedIdentity` creates the identity with
+merged defaults + explicit seed, fills only nil grant fields on an existing
+identity, preserves durable ACL (including explicit deny-all), and re-projects
+the identity into the runtime table. It is a closed-loop service contract: durable state and the
 authoritative live state are owned and updated inside the implementation, not by
 an external Store + Registry double write. Runtime read tables/caches are
 implementation details outside this contract.

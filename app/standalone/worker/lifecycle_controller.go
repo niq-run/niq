@@ -63,10 +63,16 @@ func (b *lifecycleController) resume(ctx context.Context, id string) error {
 	}
 }
 
-func (b *lifecycleController) EnsureActive(ctx context.Context, id string, _ coreworker.WakeReason) (coreworker.Activation, error) {
+func (b *lifecycleController) EnsureActive(ctx context.Context, id string, reason coreworker.WakeReason) (coreworker.Activation, error) {
 	l := b.idLock(id)
 	l.Lock()
 	defer l.Unlock()
+	return b.ensureActiveLocked(ctx, id, reason)
+}
+
+// ensureActiveLocked is EnsureActive for callers already holding the per-worker
+// id lock (the unified create transaction).
+func (b *lifecycleController) ensureActiveLocked(ctx context.Context, id string, _ coreworker.WakeReason) (coreworker.Activation, error) {
 	b.ephemeralMu.Lock()
 	eph := b.ephemeral[id]
 	b.ephemeralMu.Unlock()

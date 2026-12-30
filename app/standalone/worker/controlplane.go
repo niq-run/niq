@@ -50,6 +50,7 @@ type ControlPlane struct {
 	local        *localState
 	manifestCtl  *manifestController
 	lifecycleCtl *lifecycleController
+	creatorCtl   *creationController
 	manager      *lifecycle.Controller
 	types        *builtin.Registry
 	manifests    ManifestStore
@@ -102,6 +103,7 @@ func New(cfg Config) *ControlPlane {
 	})
 	cp.manifestCtl = &manifestController{localState: cp.local}
 	cp.lifecycleCtl = &lifecycleController{localState: cp.local}
+	cp.creatorCtl = &creationController{localState: cp.local, manifest: cp.manifestCtl, lifecycle: cp.lifecycleCtl}
 	manager.SetSpawnHook(func(conf coreworker.WorkerManifest) error {
 		m := cp.local.manifestFromSpec(conf)
 		if _, ok, err := cp.manifests.Get(m.ID); err != nil || ok {
@@ -278,6 +280,10 @@ func (c *ControlPlane) ConfigPatcher(workerID string) coreworker.ConfigPatcher {
 // LifecycleController is the runtime lifecycle exit the host worker drives.
 func (c *ControlPlane) LifecycleController() coreworker.LifecycleController { return c.lifecycleCtl }
 
+// Creator is the unified creation exit: it composes declaration, identity,
+// activation and rollback in one transaction.
+func (c *ControlPlane) Creator() coreworker.WorkerCreator { return c.creatorCtl }
+
 // Recover restores the whole active manifest set. In-process workers are
 // recovered first (through the instance manager and their persisted snapshots),
 // then process workers are resumed, so the bus-facing workers exist before a
@@ -309,6 +315,12 @@ func (c *ControlPlane) Recover(ctx context.Context) error {
 	}
 	for _, m := range manifests {
 		if PlacementOf(*m) == coreworker.PlacementInProcess {
+			if c.local.bus != nil {
+				defaults, _ := c.types.DefaultIdentity(m.Type)
+				if _, err := c.local.bus.SeedIdentity(corebus.Identity{WorkerID: m.ID, Type: m.Type}, defaults, corebus.IdentitySeed{}); err != nil {
+					return fmt.Errorf("recover: seed identity %s: %w", m.ID, err)
+				}
+			}
 			inProc = append(inProc, *m)
 		}
 	}
