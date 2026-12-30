@@ -775,13 +775,14 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
       </>
     )
   }
+  // The button's own border is the frame; the icon is only a solid block in
+  // the chosen corner, so there is no second outline inside the button.
   const cornerIcon = (
     <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true" style={{ display: 'block' }}>
-      <rect x="1.5" y="1.5" width="11" height="11" stroke="currentColor" strokeWidth="1.1" opacity="0.55" />
       <rect
-        x={controlsCorner.includes('left') ? 2.5 : 7.5}
-        y={controlsCorner.includes('top') ? 2.5 : 7.5}
-        width="4" height="4" fill="currentColor"
+        x={controlsCorner.includes('left') ? 1.5 : 7.5}
+        y={controlsCorner.includes('top') ? 1.5 : 7.5}
+        width="5" height="5" fill="currentColor"
       />
     </svg>
   )
