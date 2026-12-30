@@ -353,52 +353,81 @@ worker 是总线上的参与者，自己保有状态与生命周期，通过事�
 
 ---
 
-## 5. 核心交互图
+## 5. Core 架构图
+
+下图按**模块职责与运行关系**展示形态无关的 core：部署形态负责装配与注入，core 提供可复用的
+worker 基座、运行时机制和成品 worker；`core/itfs` 是共享语义底座，本身不参与运行调度。
 
 ```mermaid
-flowchart LR
-  classDef contract fill:#e6f4ea,stroke:#2e7d32,color:#14532d
-  classDef mech fill:#e8f1fb,stroke:#1565c0,color:#0d47a1
+flowchart TB
+  classDef boundary fill:#f3f4f6,stroke:#6b7280,color:#374151
+  classDef contract fill:#f3e8ff,stroke:#7e22ce,color:#581c87
+  classDef kit fill:#e6f4ea,stroke:#2e7d32,color:#14532d
+  classDef runtime fill:#e8f1fb,stroke:#1565c0,color:#0d47a1
   classDef worker fill:#fff7e6,stroke:#b45309,color:#78350f
 
-  subgraph CONTRACTS["core/itfs（契约）"]
-    wc["worker<br/>Manifest / Lifecycle / Directory / Mailbox / ConfigPatcher"]
-    bc["bus<br/>IdentityController · WorkerSideChannel"]
-    ec["event<br/>Event · EventPattern · PublishPattern"]
+  subgraph BOUNDARY["外部边界：部署形态与参与者"]
+    forms["装配并驱动 core<br/>standalone / distributed：注入存储、身份、builder、ConfigPatcher；触发生命周期"]
+    outside["提供交互、模型与外部能力<br/>用户界面 · LLM Provider · 文件系统 / 工具 · 外部 worker"]
   end
 
-  subgraph MECHS["core/runtime + core/kit（通用机制）"]
-    mb["mailbox"]
-    bw["baseworker<br/>Inbox · Request/Reply"]
-    eb["eventbus<br/>Engine · IdentityTable · TokenSigner"]
-    lc["lifecycle<br/>本地实例管理"]
-    tr["transport<br/>inprocess · httptrans"]
+  subgraph WORKERS["成品 worker（core/workers）"]
+    host["处理 worker 声明 / 生命周期协议<br/>host"]
+    human["代表人 / 凭据参与总线<br/>user · credential"]
+    domain["提供领域能力并驱动协作<br/>reason · workspace · program · mcp · timer<br/>directory · history · niq"]
   end
 
-  subgraph WORKERS["core/workers（成品 worker）"]
-    host["host"]
-    workers["reason · workspace · mcp · niq<br/>directory · history · timer · program<br/>credential · user"]
+  subgraph KIT["通用零件（core/kit）"]
+    baseworker["提供 Go worker 运行基座<br/>BaseWorker：Inbox · presence · request/reply · durable signals"]
+    helpers["提供可复用适配与纯函数<br/>helper · provider · secret · wsbackend"]
   end
 
-  host -->|"ManifestController + LifecycleController"| wc
-  workers -->|"ConfigPatcher · Mailbox · Bus"| wc
-  bw --> mb
-  bw --> wc
-  mb --> wc
-  mb --> bc
-  eb --> bc
-  eb --> ec
-  tr --> bc
-  tr --> ec
-  host --> bw
-  workers --> bw
-  bw --> tr
-  bw --> lc
+  subgraph MECH["通用运行时机制（core/runtime）"]
+    eventbus["负责事件路由、订阅匹配与 ACL<br/>eventbus.Engine · IdentityTable · TokenSigner"]
+    transport["负责 worker 连接与事件传输<br/>transport：in-process · HTTP / SSE"]
+    mailbox["负责每次激活的收件与背压<br/>mailbox：bounded FIFO · window=1 · expiry · Ack · rejection"]
+    lifecycle["负责本地 in-process 实例生命周期<br/>lifecycle：connect · build · start · snapshot/restore"]
+  end
 
-  class wc,bc,ec contract
-  class mb,bw,eb,lc,tr mech
-  class host,workers worker
+  subgraph FOUNDATION["共享契约与类型（core/itfs）"]
+    contracts["约定 worker / bus / event / llm / program / elicitation 的共享边界<br/>只定义值类型与契约，不参与运行"]
+  end
+
+  outside <-->|"HTTP / SSE · 总线协议"| transport
+  domain -->|"模型 / 工具 / 外部服务调用"| outside
+  forms -.->|"构建 / 启动 worker，注入能力"| baseworker
+  forms -.->|"注入身份 / 持久化 / 约束实现"| eventbus
+  forms -.->|"管理本地实例"| lifecycle
+  host -->|"调用声明 / 生命周期控制面"| forms
+
+  host -->|"运行于基座"| baseworker
+  human -->|"运行于基座"| baseworker
+  domain -->|"运行于基座"| baseworker
+  baseworker -->|"发送 / 接收事件"| transport
+  transport <-->|"路由 / 投递事件"| eventbus
+  transport -->|"送入激活收件箱"| mailbox
+  mailbox -->|"Delivery / Ack"| baseworker
+  lifecycle -->|"connect / build / start"| baseworker
+  baseworker -->|"使用可复用零件"| helpers
+  domain -->|"使用模型 / 凭据 / 工具适配"| helpers
+  eventbus -->|"使用模式匹配与工具"| helpers
+
+  class forms,outside boundary
+  class contracts contract
+  class baseworker,helpers kit
+  class eventbus,transport,mailbox,lifecycle runtime
+  class host,human,domain worker
 ```
+
+读图要点：
+
+- **worker 运行主链路**：worker 运行在 BaseWorker 基座上，经 `transport` 连接总线；`eventbus` 负责路由，
+  `mailbox` 按激活缓存并交给 Inbox，处理完成后 `Ack`，实现窗口 1。
+- **部署形态只做装配**：存储、身份、构建器、配置适配与生命周期由 standalone / distributed 注入；
+  core 不感知项目目录、数据库、broker 或 HTTP server 的具体实现。
+- **内建 worker 只通过事件协作**：host 把控制协议转给部署形态注入的控制面，reason/workspace 等领域 worker
+  通过总线与外部模型、工具和其他 worker 交互。
+- **`core/itfs` 是语义底座**：为各模块提供共享类型和边界约定，不承担运行调度。
 
 ---
 

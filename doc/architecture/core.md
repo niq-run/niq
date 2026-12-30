@@ -345,52 +345,77 @@ Shared conventions:
 
 ---
 
-## 5. Core interaction diagram
+## 5. Core architecture diagram
+
+The diagram shows the deployment-agnostic core by **module responsibilities and runtime relationships**: deployment forms assemble and inject, while core provides the reusable worker base, runtime mechanisms, and finished workers. `core/itfs` is the shared semantic foundation and does not participate in runtime scheduling.
 
 ```mermaid
-flowchart LR
-  classDef contract fill:#e6f4ea,stroke:#2e7d32,color:#14532d
-  classDef mech fill:#e8f1fb,stroke:#1565c0,color:#0d47a1
+flowchart TB
+  classDef boundary fill:#f3f4f6,stroke:#6b7280,color:#374151
+  classDef contract fill:#f3e8ff,stroke:#7e22ce,color:#581c87
+  classDef kit fill:#e6f4ea,stroke:#2e7d32,color:#14532d
+  classDef runtime fill:#e8f1fb,stroke:#1565c0,color:#0d47a1
   classDef worker fill:#fff7e6,stroke:#b45309,color:#78350f
 
-  subgraph CONTRACTS["core/itfs (contracts)"]
-    wc["worker<br/>Manifest / Lifecycle / Directory / Mailbox / ConfigPatcher"]
-    bc["bus<br/>IdentityController · WorkerSideChannel"]
-    ec["event<br/>Event · EventPattern · PublishPattern"]
+  subgraph BOUNDARY["External boundary: deployment forms and participants"]
+    forms["Assemble and drive core<br/>standalone / distributed: inject storage, identity, builder, ConfigPatcher; trigger lifecycle"]
+    outside["Provide interaction, models, and external capabilities<br/>user interfaces · LLM providers · filesystem / tools · external workers"]
   end
 
-  subgraph MECHS["core/runtime + core/kit (shared mechanisms)"]
-    mb["mailbox"]
-    bw["baseworker<br/>Inbox · Request/Reply"]
-    eb["eventbus<br/>Engine · IdentityTable · TokenSigner"]
-    lc["lifecycle<br/>local instance management"]
-    tr["transport<br/>inprocess · httptrans"]
+  subgraph WORKERS["Finished workers (core/workers)"]
+    host["Handle worker declaration / lifecycle protocol<br/>host"]
+    human["Represent people / credentials on the bus<br/>user · credential"]
+    domain["Provide domain capabilities and drive collaboration<br/>reason · workspace · program · mcp · timer<br/>directory · history · niq"]
   end
 
-  subgraph WORKERS["core/workers (finished workers)"]
-    host["host"]
-    workers["reason · workspace · mcp · niq<br/>directory · history · timer · program<br/>credential · user"]
+  subgraph KIT["Shared parts (core/kit)"]
+    baseworker["Provide the Go worker runtime base<br/>BaseWorker: Inbox · presence · request/reply · durable signals"]
+    helpers["Provide reusable adapters and pure helpers<br/>helper · provider · secret · wsbackend"]
   end
 
-  host -->|"ManifestController + LifecycleController"| wc
-  workers -->|"ConfigPatcher · Mailbox · Bus"| wc
-  bw --> mb
-  bw --> wc
-  mb --> wc
-  mb --> bc
-  eb --> bc
-  eb --> ec
-  tr --> bc
-  tr --> ec
-  host --> bw
-  workers --> bw
-  bw --> tr
-  bw --> lc
+  subgraph MECH["Shared runtime mechanisms (core/runtime)"]
+    eventbus["Route events, match subscriptions, and enforce ACL<br/>eventbus.Engine · IdentityTable · TokenSigner"]
+    transport["Connect workers and transport events<br/>transport: in-process · HTTP / SSE"]
+    mailbox["Receive and backpressure per activation<br/>mailbox: bounded FIFO · window=1 · expiry · Ack · rejection"]
+    lifecycle["Manage local in-process instance lifecycle<br/>lifecycle: connect · build · start · snapshot/restore"]
+  end
 
-  class wc,bc,ec contract
-  class mb,bw,eb,lc,tr mech
-  class host,workers worker
+  subgraph FOUNDATION["Shared contracts and types (core/itfs)"]
+    contracts["Define shared boundaries for worker / bus / event / llm / program / elicitation<br/>value types and contracts only; no runtime scheduling"]
+  end
+
+  outside <-->|"HTTP / SSE · bus protocol"| transport
+  domain -->|"model / tool / external service calls"| outside
+  forms -.->|"build / start workers and inject capabilities"| baseworker
+  forms -.->|"inject identity / persistence / constraint implementations"| eventbus
+  forms -.->|"manage local instances"| lifecycle
+  host -->|"call declaration / lifecycle control plane"| forms
+
+  host -->|"run on base"| baseworker
+  human -->|"run on base"| baseworker
+  domain -->|"run on base"| baseworker
+  baseworker -->|"send / receive events"| transport
+  transport <-->|"route / deliver events"| eventbus
+  transport -->|"deliver into activation inbox"| mailbox
+  mailbox -->|"Delivery / Ack"| baseworker
+  lifecycle -->|"connect / build / start"| baseworker
+  baseworker -->|"use reusable parts"| helpers
+  domain -->|"use model / credential / tool adapters"| helpers
+  eventbus -->|"use pattern matching and helpers"| helpers
+
+  class forms,outside boundary
+  class contracts contract
+  class baseworker,helpers kit
+  class eventbus,transport,mailbox,lifecycle runtime
+  class host,human,domain worker
 ```
+
+How to read it:
+
+- **Main worker runtime path**: workers run on the BaseWorker base and connect to the bus through `transport`; `eventbus` routes events, `mailbox` buffers per activation and hands deliveries to the Inbox, and `Ack` after handling gives window 1.
+- **Deployment forms only assemble**: storage, identity, builders, config adapters, and lifecycle management are injected by standalone / distributed; core knows nothing about concrete project directories, databases, brokers, or HTTP servers.
+- **Built-in workers collaborate only through events**: host translates control protocol requests to the deployment-injected control plane, while domain workers such as reason/workspace interact with models, tools, and other workers through the bus.
+- **`core/itfs` is the semantic foundation**: it provides shared types and boundary contracts to every module and does not schedule runtime work.
 
 ---
 
