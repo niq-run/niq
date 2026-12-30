@@ -341,7 +341,9 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
       // onLoadMore resolves true only when it actually merged a page, so callers
       // (the header prev/next) can page until an older row exists or the store
       // ends. A void/Promise<void> provider just reports false.
-      return (await loadMoreRef.current()) === true
+      const loaded = (await loadMoreRef.current()) === true
+      if (!loaded) autoPagingHeldRef.current = false
+      return loaded
     } finally {
       loadingRef.current = false
       holdManualSeqRef.current = manualSeqRef.current
@@ -357,7 +359,11 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
   // cannot chain pages or drag the viewport around.
   const maybeLoadMore = () => {
     const sc = scrollRef.current
-    if (!sc || !loadMoreRef.current || loadingRef.current || !hasOlderRef.current) return
+    // A scope transition (empty events while the new history loads) can fire a
+    // scroll event when the old content is removed. Paging an empty timeline
+    // has no anchor; arming the one-page hold here would latch it and keep the
+    // newly arrived first page from auto-backfilling.
+    if (!sc || !loadMoreRef.current || loadingRef.current || !hasOlderRef.current || events.length === 0) return
     // A trim just dropped history on purpose; do not immediately page it back.
     // The exception is a trimmed window that does not even fill the screen (a
     // run that folds to one chip): leaving it that way would show blank space
@@ -385,7 +391,11 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
     // fresh reader gesture, and the loading indicator is cleared as soon as
     // the request settles (the loadingEarlier state update re-runs this layout
     // effect, where the hold branch can offer the manual control if needed).
-    void Promise.resolve(result).finally(() => {
+    // A request that loaded nothing (empty/stale timeline, scope switched) did
+    // not consume the gesture, so release the hold instead of latching it.
+    void Promise.resolve(result).then((loaded) => {
+      if (!loaded) autoPagingHeldRef.current = false
+    }).finally(() => {
       loadingRef.current = false
       holdManualSeqRef.current = manualSeqRef.current
       setLoadingEarlier(false)
