@@ -266,7 +266,12 @@ func handleContextOp(w *BaseReasonWorker, evt event.Event, overrideDirective str
 		reason = compactionReason(r)
 	}
 	callID := evt.RequestId
-	if callID != "" {
+	if reason == ReasonManual {
+		// A human-triggered compress arrives through the API with a request id,
+		// but there is no model tool call to pair or acknowledge. Treat it on
+		// the plain trigger path and publish the outcome as an observation.
+		callID = ""
+	} else if callID != "" {
 		reason = ReasonModel
 	}
 

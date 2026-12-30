@@ -73,6 +73,8 @@ const (
 	ReasonPreflight compactionReason = "preflight"
 	// ReasonOverflow: the provider rejected the request with ErrorContextLength.
 	ReasonOverflow compactionReason = "overflow"
+	// ReasonManual: a human/UI command asked the worker to compact.
+	ReasonManual compactionReason = "manual"
 )
 
 // compactionRequest is one ask to shrink the transcript.
@@ -328,11 +330,13 @@ func (w *BaseReasonWorker) compactTranscript(ctx context.Context, c *compaction)
 	log.Printf("[reason %s] transcript compacted (tailTokens=%d, digest=%d chars, cut=%d, kept=%d, reason=%s, projection=%s, prompt_tokens~%d)",
 		w.ID(), w.TailTokens(), len(digest), res.Cut, res.Kept, req.reason, level.name, promptTokens)
 	return compactionOutcome{
-		applied:         true,
-		cut:             res.Cut,
-		kept:            res.Kept,
-		notes:           []string{fmt.Sprintf(autoCompressDoneNote, res.Cut, res.Kept)},
-		wake:            true,
+		applied: true,
+		cut:     res.Cut,
+		kept:    res.Kept,
+		notes:   []string{fmt.Sprintf(autoCompressDoneNote, res.Cut, res.Kept)},
+		// A manual compaction is a maintenance command, not work the model
+		// asked to resume: fold the transcript but do not start a new round.
+		wake:            req.reason != ReasonManual,
 		projectionLevel: level.name,
 		promptTokens:    promptTokens,
 	}

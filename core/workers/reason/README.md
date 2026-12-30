@@ -301,8 +301,9 @@ this worker's own state — it is registered with its **own event type**, not
 multiplexed into a single shared update event. When the LLM calls one, `handleToolCalls`
 reroutes it into that event type sent to self (e.g. `context.compress`), on
 the same auditable bus path as every other invocation. The system-side
-compaction triggers (hard budget, pre-flight, `ErrorContextLength`) funnel
-through the same `context.compress` event, and it carries the reason it fired.
+compaction triggers (hard budget, pre-flight, `ErrorContextLength`) and the
+human/UI manual command funnel through the same `context.compress` event, and it
+carries the reason it fired.
 `context.compress` is the one meta extension that answers synchronously: the
 model's call is acknowledged in place ("started" / "already running") and the
 real outcome arrives later as a `[system]` note — see "Context budget and
@@ -507,14 +508,14 @@ a fully compacted transcript (non-transcript parts + `tailTokens` + reserve)
 would not fit, the round ends with an explicit "switch to a larger model"
 error rather than compressing in a loop.
 
-All four triggers funnel into one auditable path: each emits the
+All triggers funnel into one auditable path: each emits the
 `context.compress` convention event to this worker (a meta operation on its own
 state, registered under its own event type — never multiplexed into a single
 shared update event), so compaction is always reachable through the same bus
 event — never a bespoke side channel. The event's payload carries the **reason**
-it fired (`model` / `budget` / `preflight` / `overflow`), so the compaction can
-word its outcome and decide what should follow; the worker itself never keeps a
-"why" around.
+it fired (`model` / `budget` / `preflight` / `overflow` / `manual`), so the
+compaction can word its outcome and decide what should follow; the worker itself
+never keeps a "why" around.
 
 - ≥ soft line (0.85) → the system injects a reminder; the LLM decides and calls
   `context.compress`.
@@ -526,6 +527,9 @@ word its outcome and decide what should follow; the worker itself never keeps a
 - opening the stream hits `ErrorContextLength` → the round ends as
   `reason.end(compacting)` (not an error): the compaction takes over and its
   completion schedules the retry on the shrunk transcript.
+- a human/UI slash command sends `context.compress` with reason `manual` →
+  the worker compacts on the plain trigger path and does not start a model
+  round afterwards.
 
 Compaction is a **side operation**: fork → summarize the projected transcript
 off-lock → fold the stable prefix back in (`Fork` / `FoldHead`). The live
