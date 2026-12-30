@@ -194,6 +194,32 @@ func (w *BaseReasonWorker) prepareReasoning() (traceID string, req *llm.Completi
 	// bytes about to be sent.
 	w.roundBreakdown = w.contextBreakdown(c)
 
+	// Pre-flight hard-budget check: the last round's actual provider usage may
+	// already be over the hard line even when the local prompt estimate still
+	// looks sendable (tokenizer/estimator drift). Do not send another request at
+	// that occupancy; yield the round to compaction, which wakes the worker on
+	// the shrunk transcript. This runs before the window-fit check below.
+	if w.contextWindow > 0 && w.lastUsageTokens > 0 {
+		if ratio := float64(w.lastUsageTokens) / float64(w.contextWindow); ratio >= w.budgetHard {
+			w.budgetReminded = false
+			running := w.compaction != nil
+			if running {
+				log.Printf("[reason %s] pre-flight hard budget %.0f%% (%d/%d tokens) - waiting for running compaction before sending",
+					w.ID(), ratio*100, w.lastUsageTokens, w.contextWindow)
+			} else {
+				log.Printf("[reason %s] pre-flight hard budget %.0f%% (%d/%d tokens) - requesting compress before sending",
+					w.ID(), ratio*100, w.lastUsageTokens, w.contextWindow)
+			}
+			w.endRoundLocked(context.Background(), false, attemptCompacting, false)
+			if !running {
+				w.invokeContextCompress(context.Background(), ReasonPreflight)
+			}
+			w.broadcastReasonStart(traceID)
+			w.broadcastReasonEnd(traceID, StopReasonCompacting, nil)
+			return traceID, nil
+		}
+	}
+
 	// Pre-flight window check. handleContextBudget runs only AFTER a round and
 	// against that round's reported usage, so it cannot protect the first
 	// request after a switch to a smaller model: the ledger still describes the
@@ -850,19 +876,21 @@ func (w *BaseReasonWorker) handleContextBudget(ctx context.Context, msg llm.Mess
 	if msg.Usage == nil || w.contextWindow <= 0 {
 		return
 	}
-	w.lastUsageTokens = msg.Usage.InputTokens + msg.Usage.OutputTokens
+	usageTokens := msg.Usage.InputTokens + msg.Usage.OutputTokens
 
 	// A fold/restore during this round replaced the transcript the request was
 	// built from (the same generation check that invalidates the round anchor).
 	// The reported usage describes the old prompt, not the current transcript,
 	// so acting on it would immediately request another compaction right after
-	// the first one landed.
+	// the first one landed. Do not overwrite the ledger either: an applied fold
+	// resets it, and this stale response must not poison the next pre-flight.
 	_, gen := w.transcript.Mark()
 	if gen != w.roundGen {
 		log.Printf("[reason %s] ignoring stale context usage %.0f%% (%d/%d tokens) - transcript was rewritten during the round",
-			w.ID(), float64(w.lastUsageTokens)/float64(w.contextWindow)*100, w.lastUsageTokens, w.contextWindow)
+			w.ID(), float64(usageTokens)/float64(w.contextWindow)*100, usageTokens, w.contextWindow)
 		return
 	}
+	w.lastUsageTokens = usageTokens
 
 	ratio := float64(w.lastUsageTokens) / float64(w.contextWindow)
 	switch {

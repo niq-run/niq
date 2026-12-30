@@ -503,10 +503,13 @@ smaller window the next request would otherwise be the one that discovers the
 overflow (`ErrorContextLength`, a failed round). Instead, the request just
 assembled — system prompt + tool definitions + rendered transcript — is
 estimated and compared (plus an output reserve) against the window now in
-force. Over the hard line, `context.compress` fires before the request; if even
-a fully compacted transcript (non-transcript parts + `tailTokens` + reserve)
-would not fit, the round ends with an explicit "switch to a larger model"
-error rather than compressing in a loop.
+force. If the previous round's reported usage is already at the hard line, the next
+request yields to compaction before this estimate check as well (the local
+estimator can undercount); with no flight yet, `context.compress` fires with
+reason `preflight`. Over the line, `context.compress` fires before the request;
+if even a fully compacted transcript (non-transcript parts + `tailTokens` +
+reserve) would not fit, the round ends with an explicit "switch to a larger
+model" error rather than compressing in a loop.
 
 All triggers funnel into one auditable path: each emits the
 `context.compress` convention event to this worker (a meta operation on its own

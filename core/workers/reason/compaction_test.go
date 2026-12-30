@@ -176,6 +176,28 @@ func waitFlightDone(t *testing.T, w *BaseReasonWorker) {
 	}, "the compaction flight to end")
 }
 
+// TestAppliedCompactionClearsLastUsage verifies a completed fold resets the
+// stale usage ledger so the next pre-flight hard-budget check does not request
+// another compaction on the already-shrunk transcript.
+func TestAppliedCompactionClearsLastUsage(t *testing.T) {
+	w := newTestWorker(nil, nil)
+	w.lastUsageTokens = 990_000
+	c := &compaction{req: compactionRequest{reason: ReasonPreflight}}
+	w.compaction = c
+	w.finishCompaction(c, compactionOutcome{applied: true})
+
+	w.mu.Lock()
+	got := w.lastUsageTokens
+	flight := w.compaction
+	w.mu.Unlock()
+	if got != 0 {
+		t.Fatalf("lastUsageTokens after applied compaction = %d, want 0", got)
+	}
+	if flight != nil {
+		t.Fatal("the compaction flight must be retired")
+	}
+}
+
 // TestModelCompressAcksImmediatelyAndDoesNotWake verifies the model-invoked
 // path answers its call in place with "compaction started", settles the
 // request, and schedules no round — the completion note is what wakes it.

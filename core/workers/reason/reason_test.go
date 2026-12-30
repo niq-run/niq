@@ -811,10 +811,15 @@ func TestStaleRoundUsageIgnoredAfterTranscriptRewrite(t *testing.T) {
 	}
 
 	w.mu.Lock()
+	w.lastUsageTokens = 123
 	w.handleContextBudget(context.Background(), llm.Message{
 		Usage: &llm.Usage{InputTokens: 990, OutputTokens: 10}})
+	ledger := w.lastUsageTokens
 	w.mu.Unlock()
 
+	if ledger != 123 {
+		t.Fatalf("stale round overwrote lastUsageTokens = %d, want 123", ledger)
+	}
 	if got := len(ch.eventsOf(TypeContextCompress)); got != 0 {
 		t.Fatalf("stale round usage queued %d context.compress event(s), want 0", got)
 	}
