@@ -53,10 +53,9 @@ flowchart TB
   subgraph ASM["项目进程 · 装配层（standalone 专属）"]
     api["暴露项目 HTTP / SSE 数据端口<br/>project/api.Server"]
 
-    subgraph CP["worker.ControlPlane（worker 控制面）"]
+    subgraph CP["worker.ControlPlane（控制面 + CreateWorker 创建事务）"]
       manifest["管理 worker 声明：读写 / 校验 / 归档<br/>manifestController"]
       lifecycle["管理 worker 运行实例与控制动作<br/>lifecycleController：按 placement 分发启动 / 停止 / 挂起 / 恢复"]
-      creator["编排 worker 创建事务与失败补偿<br/>creationController：身份 seed → manifest → 激活"]
       local["持有控制面共享依赖与并发锁<br/>localState：共享依赖 · per-id 锁 · builtin 名册"]
     end
 
@@ -95,12 +94,8 @@ flowchart TB
   eventbus -->|"SSE 实时事件"| api
 
   userw -->|"发布事件"| transport
-  host -->|"创建事务"| creator
-  host -->|"声明操作"| manifest
-  host -->|"生命周期操作"| lifecycle
-  creator -->|"按类型默认 + opts 初始化身份"| identity
-  creator --> manifest
-  creator --> lifecycle
+  host -->|"声明操作（经 ControlPlane）"| manifest
+  host -->|"生命周期操作（经 ControlPlane）"| lifecycle
   manifest -.->|"共享依赖 / 锁"| local
   lifecycle -.->|"共享依赖 / 锁"| local
   manifest -->|"持久化"| disk
@@ -186,8 +181,9 @@ flowchart TB
 ControlPlane
  ├── localState（共享依赖与低层状态）
  ├── manifestCtl  *manifestController   → coreworker.ManifestController
- ├── lifecycleCtl *lifecycleController  → coreworker.LifecycleController
- └── creatorCtl   *creationController   → coreworker.WorkerCreator
+ └── lifecycleCtl *lifecycleController  → coreworker.LifecycleController
+
+ControlPlane.CreateWorker(ctx, manifest, opts) → coreworker.WorkerCreator（ControlPlane 上的方法，不是独立控制器）
 ```
 
 - `localState`：持有 manager / supervisor / manifest store / identity table / bus control /
@@ -199,9 +195,9 @@ ControlPlane
   - `Archive` 只改归档集合，并在归档时清理 live runtime 投影。
 - `lifecycleController`：实现运行面 `EnsureActive/Deactivate/Suspend/Resume/Restart/Checkpoint/Destroy`，
   按 placement 分发到 instance manager、process supervisor 或外部 worker 语义。
-- `creationController`：实现 `coreworker.WorkerCreator.CreateWorker`，作为唯一创建事务：
-  解析/校验 manifest → 经身份模块 `SeedIdentity` 初始化总线身份（类型/placement 默认值 + `CreateOptions.Identity`）→ 写 manifest → 激活 → 失败补偿（删 manifest / 注销身份）。`Ephemeral` 不写 manifest 与持久身份，只注册临时运行时身份/凭据。
-- 各控制器只共享 `localState` 的依赖和低层状态，不存在统一 backend facade；host worker 调 `Creator.CreateWorker`，不再自己拼控制器。
+- `ControlPlane.CreateWorker`（定义在 `controlplane.go`）是唯一创建事务：
+  解析/校验 manifest → 经身份模块 `SeedIdentity` 初始化总线身份（类型/placement 默认值 + `CreateOptions.Identity`）→ 写 manifest → 激活 → 失败补偿（删 manifest / 注销身份）。`Ephemeral` 不写 manifest 与持久身份，只注册临时运行时身份/凭据。它是 `ControlPlane` 上的方法，不是独立控制器抽象。
+- 各控制器只共享 `localState` 的依赖和低层状态，不存在统一 backend facade；host worker 调 `Creator.CreateWorker`（由 `ControlPlane` 实现），不再自己拼控制器。
 
 ### 3.3 Identity、ACL 与入站认证边界
 

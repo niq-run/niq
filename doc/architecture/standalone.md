@@ -56,10 +56,9 @@ flowchart TB
   subgraph ASM["Project process · Assembly layer (standalone-specific)"]
     api["Expose the project HTTP / SSE data port<br/>project/api.Server"]
 
-    subgraph CP["worker.ControlPlane (worker control plane)"]
+    subgraph CP["worker.ControlPlane (control plane + CreateWorker creation transaction)"]
       manifest["Manage worker declarations: read/write / validate / archive<br/>manifestController"]
       lifecycle["Manage worker runtime instances and control actions<br/>lifecycleController: dispatch start / stop / suspend / resume by placement"]
-      creator["Orchestrate the create transaction and rollback<br/>creationController: identity seed → manifest → activation"]
       local["Hold shared control-plane dependencies and locks<br/>localState: shared dependencies · per-id locks · builtin roster"]
     end
 
@@ -98,12 +97,8 @@ flowchart TB
   eventbus -->|"live SSE events"| api
 
   userw -->|"publish events"| transport
-  host -->|"create transaction"| creator
-  host -->|"declaration operations"| manifest
-  host -->|"lifecycle operations"| lifecycle
-  creator -->|"seed identity from type defaults + opts"| identity
-  creator --> manifest
-  creator --> lifecycle
+  host -->|"declaration operations (via ControlPlane)"| manifest
+  host -->|"lifecycle operations (via ControlPlane)"| lifecycle
   manifest -.->|"shared dependencies / locks"| local
   lifecycle -.->|"shared dependencies / locks"| local
   manifest -->|"persist"| disk
@@ -190,8 +185,9 @@ flowchart TB
 ControlPlane
  ├── localState（shared dependencies and low-level state）
  ├── manifestCtl  *manifestController   → coreworker.ManifestController
- ├── lifecycleCtl *lifecycleController  → coreworker.LifecycleController
- └── creatorCtl   *creationController   → coreworker.WorkerCreator
+ └── lifecycleCtl *lifecycleController  → coreworker.LifecycleController
+
+ControlPlane.CreateWorker(ctx, manifest, opts) → coreworker.WorkerCreator (method on ControlPlane, not a separate controller)
 ```
 
 - `localState`: holds manager / supervisor / manifest store / identity table / bus control /
@@ -203,9 +199,9 @@ ControlPlane
   - `Archive` only changes archive membership and clears the live runtime projection on archive.
 - `lifecycleController`: implements the runtime plane `EnsureActive/Deactivate/Suspend/Resume/Restart/Checkpoint/Destroy`,
   dispatching by placement to the instance manager, process supervisor, or external-worker semantics.
-- `creationController`: implements `coreworker.WorkerCreator.CreateWorker` as the single create transaction:
-  resolve/validate manifest → seed bus identity through the identity module (`SeedIdentity` with type/placement defaults + `CreateOptions.Identity`) → write manifest → activate → compensate on failure (delete manifest / unregister identity). `Ephemeral` skips the manifest and durable identity and registers only a temporary runtime identity/credential.
-- The controllers share only `localState` dependencies and low-level state; there is no combined backend facade. Host worker calls `Creator.CreateWorker` instead of composing controllers.
+- `ControlPlane.CreateWorker` (defined in `controlplane.go`) is the single create transaction:
+  resolve/validate manifest → seed bus identity through the identity module (`SeedIdentity` with type/placement defaults + `CreateOptions.Identity`) → write manifest → activate → compensate on failure (delete manifest / unregister identity). `Ephemeral` skips the manifest and durable identity and registers only a temporary runtime identity/credential. It is a method on `ControlPlane`, not a separate controller abstraction.
+- The controllers share only `localState` dependencies and low-level state; there is no combined backend facade. Host worker calls `Creator.CreateWorker` (implemented by `ControlPlane`) instead of composing controllers.
 
 ### 3.3 Identity, ACL, and inbound auth boundary
 

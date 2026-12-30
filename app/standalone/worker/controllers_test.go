@@ -229,7 +229,7 @@ func newTestRig(t *testing.T, protect ...string) *testRig {
 // create declares and activates in one step, matching the old combined spawn
 // used by these tests.
 func (r *testRig) create(ctx context.Context, spec coreworker.WorkerManifest) (coreworker.WorkerInfo, error) {
-	return r.cp.creatorCtl.CreateWorker(ctx, spec, coreworker.CreateOptions{})
+	return r.cp.CreateWorker(ctx, spec, coreworker.CreateOptions{})
 }
 
 func (r *testRig) archive(ctx context.Context, id string, archived bool) error {
@@ -468,7 +468,7 @@ func TestCreateSeedsIdentityFromOptions(t *testing.T) {
 	ctx := context.Background()
 	pub := []event.PublishPattern{event.NewPublishPattern("custom.*")}
 	sub := []event.EventPattern{event.NewPattern("worker.discover")}
-	if _, err := rig.cp.creatorCtl.CreateWorker(ctx, coreworker.WorkerManifest{ID: "w1", Type: "fake"}, coreworker.CreateOptions{
+	if _, err := rig.cp.CreateWorker(ctx, coreworker.WorkerManifest{ID: "w1", Type: "fake"}, coreworker.CreateOptions{
 		Identity: corebus.IdentitySeed{
 			PublishAllow:   pub,
 			SubscribeAllow: sub,
@@ -493,7 +493,7 @@ func TestCreateEphemeralUsesOptionsIdentity(t *testing.T) {
 	rig := newTestRig(t)
 	ctx := context.Background()
 	pub := []event.PublishPattern{event.NewPublishPattern("custom.*")}
-	info, err := rig.cp.creatorCtl.CreateWorker(ctx, coreworker.WorkerManifest{
+	info, err := rig.cp.CreateWorker(ctx, coreworker.WorkerManifest{
 		ID: "eph", Type: "mcp", Placement: coreworker.PlacementUnmanagedProcess,
 	}, coreworker.CreateOptions{
 		Identity:  corebus.IdentitySeed{PublishAllow: pub},

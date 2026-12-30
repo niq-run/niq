@@ -17,9 +17,9 @@ import (
 func (b *manifestController) Protected(id string) bool { return b.isProtected(id) }
 
 // Create validates and records a declaration only. It does not touch bus
-// identity, credentials, or runtime; the unified creation transaction lives in
-// creationController. It does not start an instance; callers compose activation
-// through LifecycleController.EnsureActive or WorkerCreator.CreateWorker.
+// identity, credentials, or runtime; the unified creation transaction is
+// ControlPlane.CreateWorker. It does not start an instance; callers compose
+// activation through LifecycleController.EnsureActive or ControlPlane.CreateWorker.
 func (b *manifestController) Create(_ context.Context, spec coreworker.WorkerManifest) (coreworker.WorkerInfo, error) {
 	resolved, err := b.resolveCreate(spec)
 	if err != nil {
