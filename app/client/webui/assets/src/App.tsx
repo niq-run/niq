@@ -1737,8 +1737,11 @@ export default function App() {
   const workersURL = projectBase + '/api/workers'
   // Poll only while an agent view (not a management panel) is showing. The
   // immediate first load is required so the talk mention dropdown has the
-  // worker list right away.
-  usePolling<WorkerInfo[]>(workersURL, 5000, (list) => {
+  // worker list right away. Idle rosters poll slowly; as soon as any worker has
+  // live activity (working / compacting / rate-limited), poll five times faster
+  // so the sidebar status pill appears and clears without a long tail.
+  const workersPollMs = workers.some(workerIsWorking) ? 1000 : 5000
+  usePolling<WorkerInfo[]>(workersURL, workersPollMs, (list) => {
     setWorkers(list)
     setWorkersReady(true)
   }, mode === 'project' && !panel)
