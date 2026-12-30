@@ -1743,10 +1743,12 @@ export default function App() {
   const workersURL = projectBase + '/api/workers'
   // Poll only while an agent view (not a management panel) is showing. The
   // immediate first load is required so the talk mention dropdown has the
-  // worker list right away. Idle rosters poll slowly; as soon as any worker has
-  // live activity (working / compacting / rate-limited), poll five times faster
-  // so the sidebar status pill appears and clears without a long tail.
-  const workersPollMs = workers.some(workerIsWorking) || workersPollBoosted ? 1000 : 5000
+  // worker list right away. Rosters poll slowly at rest; sending a message
+  // opens a short fast-poll window until the worker reports working. A long
+  // turn does not need continuous fast polling: when its completion (or an
+  // approval) triggers a notification, the notify callback refreshes the
+  // roster once right then (see useApprovalNotifications below).
+  const workersPollMs = workersPollBoosted ? 1000 : 5000
   usePolling<WorkerInfo[]>(workersURL, workersPollMs, (list) => {
     setWorkers(list)
     setWorkersReady(true)
@@ -1782,9 +1784,9 @@ export default function App() {
       }
     } catch { /* next poll retries */ }
   }, [workersURL])
-  // After a send, poll fast for 15 s (or until the worker reports working, at
-  // which point the activity-based fast polling keeps it up) and nudge twice
-  // so the first state change lands right away instead of at the next tick.
+  // After a send, poll fast for 15 s and nudge twice so the first state
+  // change (the worker reporting working) lands right away instead of at the
+  // next slow tick.
   const boostWorkerPolling = useCallback(() => {
     setWorkersPollBoosted(true)
     window.clearTimeout(workersPollBoostTimer.current)
@@ -1824,7 +1826,7 @@ export default function App() {
     setTone: setNotifyTone,
     announce: announceApprovals,
     announceResponse,
-  } = useApprovalNotifications(notifyScope, view, openAllApprovals)
+  } = useApprovalNotifications(notifyScope, view, openAllApprovals, refreshWorkers)
   announceResponseRef.current = announceResponse
   const applyElicitations = useCallback((r: ElicitationListResult) => {
     const next: ElicitationListResult = { pending: r.pending ?? [], decided: r.decided ?? [] }

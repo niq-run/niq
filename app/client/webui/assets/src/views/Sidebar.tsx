@@ -2744,10 +2744,100 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
     // active (band + dots) while the group's own menu is open.
     const hovered = !dragActive && (hoverId === 'ws:' + g.id || unitMenu?.workspace === g.id)
     const collapsed = collapsedWorkspaceGroups.has(g.id) && !searchActive
-    // Alt held over the hovered header: its plus and dots step aside for the
-    // 查看详情 hint, and a click opens the workspace's detail dialog instead of
-    // folding the group.
     const showDetailHint = g.detail && hovered && modDown
+    // Branch placement follows the worker row layout: single-line keeps only
+    // the copy icon so the workspace name keeps priority; double-line gives the
+    // primary branch its own second line where the full name can wrap instead
+    // of competing with the title. A workspace made only of git subdirectories
+    // has no single branch to display: keep one icon placeholder beside the
+    // title and list the child repos in its hover tooltip.
+    const doubleLine = workerFilter.rowLayout !== 'single'
+    const subBranches = g.subBranches ?? []
+    const multiRepo = !g.branch && subBranches.length > 0
+    const hasBranch = !!g.branch || multiRepo
+    const secondLineBranch = doubleLine && !!g.branch
+    const branchLabel = g.branch ?? ''
+    const branchPayload = g.branch ?? subBranches.map((repo) => `${repo.dir}\t${repo.branch}`).join('\n')
+    const branchAria = g.branch
+      ? t('sidebar.workerSelector.workspaceBranch.copy', { branch: g.branch })
+      : t('sidebar.workerSelector.workspaceBranch.copyList')
+    const branchButton = (secondLine: boolean) => (
+      <span
+        role="button"
+        className="workspace-branch-copy"
+        aria-label={branchAria}
+        data-workspace-branch={secondLine ? 'line' : (multiRepo ? 'multi' : 'icon')}
+        onMouseEnter={(e) => showBranchTip(e, g.id, g.branch, g.subBranches)}
+        onMouseLeave={() => setBranchTip((cur) => (cur?.id === g.id ? null : cur))}
+        onMouseDown={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          e.stopPropagation()
+          copyWorkspaceBranch(g.id, branchPayload)
+        }}
+        style={{
+          flexShrink: 0,
+          minWidth: 0,
+          ...(secondLine
+            ? { display: 'flex', alignItems: 'flex-start', gap: 4, maxWidth: '100%' }
+            : { padding: 2, margin: -2, display: 'inline-flex', alignItems: 'center', gap: 3 }),
+          color: withAlphaColor(colors.textDimmed, 0.65), fontSize: fontSizes.xs,
+          lineHeight: '16px', cursor: 'pointer', whiteSpace: 'nowrap',
+        }}
+      >
+        <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" style={{ flexShrink: 0, display: 'block', marginTop: secondLine ? 2.5 : 0, transform: secondLine ? undefined : 'translateY(1px)' }}>
+          {copiedBranchId === g.id ? (
+            <path d="M3 8.5l3.2 3.2L13 4.8" />
+          ) : (
+            <>
+              <circle cx="4" cy="3" r="1.5" />
+              <circle cx="12" cy="3" r="1.5" />
+              <circle cx="4" cy="13" r="1.5" />
+              <path d="M4 4.5v7M12 4.5c0 3-8 2-8 5" />
+            </>
+          )}
+        </svg>
+        {secondLine && branchLabel && (
+          <span
+            className="workspace-branch-copy-label"
+            style={{ minWidth: 0, whiteSpace: 'normal', overflowWrap: 'anywhere', lineHeight: '16px' }}
+          >
+            {branchLabel}
+          </span>
+        )}
+        {branchTip?.id === g.id && branchTipMounted && createPortal(
+          <span
+            aria-hidden
+            style={{
+              position: 'fixed',
+              ...(branchTip.left != null ? { left: branchTip.left } : { right: branchTip.right }),
+              ...(branchTip.top != null ? { top: branchTip.top } : { bottom: branchTip.bottom }),
+              zIndex: 500,
+              padding: branchTip.repos?.length ? '5px 9px' : '3px 8px',
+              borderRadius: 4, pointerEvents: 'none',
+              ...(branchTip.repos?.length
+                ? { display: 'flex', flexDirection: 'column', gap: 3 }
+                : { whiteSpace: 'nowrap' }),
+              background: colors.overlayBg, border: '1px solid ' + colors.border,
+              boxShadow: 'var(--niq-popup-shadow)',
+              color: colors.textDim, fontSize: fontSizes.xs, fontWeight: 'normal',
+              fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif",
+              opacity: branchTipVisible ? 1 : 0,
+              transition: 'opacity 0.15s ease',
+            }}
+          >
+            {branchTip.repos?.length ? branchTip.repos.map(repo => (
+              <span key={repo.dir} style={{ display: 'flex', gap: 12, justifyContent: 'space-between', alignItems: 'baseline', whiteSpace: 'nowrap' }}>
+                <span style={{ color: colors.textDimmed }}>{middleEllipsis(repo.dir, 240)}</span>
+                <span style={{ flexShrink: 0, maxWidth: 140, overflow: 'hidden', textOverflow: 'ellipsis' }}>{repo.branch}</span>
+              </span>
+            )) : (copiedBranchId === g.id
+              ? t('sidebar.workerSelector.workspaceBranch.copied')
+              : t('sidebar.workerSelector.workspaceBranch.copy', { branch: g.branch ?? '' }))}
+          </span>,
+          document.body,
+        )}
+      </span>
+    )
     return (
       <ContextMenuSurface
         key={'grp:' + g.id}
@@ -2785,7 +2875,8 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
         // overlap it.
         title={branchTip?.id === g.id ? undefined : (g.detail ? g.id : g.label)}
         style={{
-          display: 'flex', alignItems: 'center', gap: 6,
+          display: 'flex', flexDirection: 'column', alignItems: 'stretch',
+          ...(secondLineBranch ? { gap: 4 } : null),
           padding: `${workerItemPadY}px ${contentPadX}px`,
           // Sticks to the top of the worker list while its group scrolls, then
           // is pushed out by the next group's header (the group wrapper bounds
@@ -2801,194 +2892,149 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
           userSelect: 'none', minWidth: 0, cursor: 'pointer',
         }}
       >
-        <span className="workspace-group-title" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0, fontWeight: 600 }}>{g.label}</span>
-        {(g.branch || g.subBranches?.length) && (
-          <span
-            role="button"
-            className="workspace-branch-copy"
-            aria-label={g.branch
-              ? t('sidebar.workerSelector.workspaceBranch.copy', { branch: g.branch })
-              : t('sidebar.workerSelector.workspaceBranch.copyList')}
-            onMouseEnter={(e) => showBranchTip(e, g.id, g.branch, g.subBranches)}
-            onMouseLeave={() => setBranchTip((cur) => (cur?.id === g.id ? null : cur))}
-            onMouseDown={(e) => e.stopPropagation()}
-            onClick={(e) => {
-              e.stopPropagation()
-              const payload = g.branch ?? (g.subBranches ?? []).map(r => `${r.dir}\t${r.branch}`).join('\n')
-              copyWorkspaceBranch(g.id, payload)
-            }}
-            style={{
-              flexShrink: g.branch ? 1 : 0,
-              minWidth: 0,
-              ...(g.branch ? { maxWidth: '45%' } : { padding: 2, margin: -2 }),
-              display: 'inline-flex', alignItems: 'center', gap: 3,
-              color: withAlphaColor(colors.textDimmed, 0.65), fontSize: fontSizes.xs,
-              lineHeight: 1, cursor: 'pointer', whiteSpace: 'nowrap',
-            }}
-          >
-            <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" style={{ flexShrink: 0, display: 'block', transform: 'translateY(1px)' }}>
-              {copiedBranchId === g.id ? (
-                <path d="M3 8.5l3.2 3.2L13 4.8" />
-              ) : (
-                <>
-                  <circle cx="4" cy="3" r="1.5" />
-                  <circle cx="12" cy="3" r="1.5" />
-                  <circle cx="4" cy="13" r="1.5" />
-                  <path d="M4 4.5v7M12 4.5c0 3-8 2-8 5" />
-                </>
-              )}
-            </svg>
-            {g.branch && (
-              <span className="workspace-branch-copy-label" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0, paddingBottom: 2, marginBottom: -2 }}>{g.branch}</span>
-            )}
-            {branchTip?.id === g.id && branchTipMounted && createPortal(
+        <span style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0, flex: '0 1 auto' }}>
+            <span className="workspace-group-title" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0, fontWeight: 600 }}>{g.label}</span>
+            {hasBranch && !secondLineBranch && branchButton(false)}
+            {/* An outlined chevron, not a solid triangle: down while open, right
+                while folded. A folded group keeps its arrow on screen — it is the
+                only remaining sign that rows are hidden there — while an open one
+                reveals it on hover, matching the dots at the far right. */}
+            <span
+              style={{
+                width: 16, height: 16, flexShrink: 0,
+                display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                opacity: hovered || collapsed || isMobile ? 1 : 0,
+                transition: 'opacity 0.12s',
+              }}
+            >
               <span
-                aria-hidden
                 style={{
-                  position: 'fixed',
-                  ...(branchTip.left != null ? { left: branchTip.left } : { right: branchTip.right }),
-                  ...(branchTip.top != null ? { top: branchTip.top } : { bottom: branchTip.bottom }),
-                  zIndex: 500,
-                  padding: branchTip.repos?.length ? '5px 9px' : '3px 8px',
-                  borderRadius: 4, pointerEvents: 'none',
-                  ...(branchTip.repos?.length
-                    ? { display: 'flex', flexDirection: 'column', gap: 3 }
-                    : { whiteSpace: 'nowrap' }),
-                  background: colors.overlayBg, border: '1px solid ' + colors.border,
-                  boxShadow: 'var(--niq-popup-shadow)',
-                  color: colors.textDim, fontSize: fontSizes.xs, fontWeight: 'normal',
-                  fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif",
-                  opacity: branchTipVisible ? 1 : 0,
-                  transition: 'opacity 0.15s ease',
+                  width: 6, height: 6,
+                  borderRight: '1.5px solid ' + colors.textDimmed,
+                  borderBottom: '1.5px solid ' + colors.textDimmed,
+                  transform: collapsed ? 'rotate(-45deg)' : 'rotate(45deg)',
+                  transition: 'transform 0.12s',
                 }}
-              >
-                {branchTip.repos?.length ? branchTip.repos.map(repo => (
-                  <span key={repo.dir} style={{ display: 'flex', gap: 12, justifyContent: 'space-between', alignItems: 'baseline', whiteSpace: 'nowrap' }}>
-                    <span style={{ color: colors.textDimmed }}>{middleEllipsis(repo.dir, 240)}</span>
-                    <span style={{ flexShrink: 0, maxWidth: 140, overflow: 'hidden', textOverflow: 'ellipsis' }}>{repo.branch}</span>
-                  </span>
-                )) : (copiedBranchId === g.id
-                  ? t('sidebar.workerSelector.workspaceBranch.copied')
-                  : t('sidebar.workerSelector.workspaceBranch.copy', { branch: g.branch ?? '' }))}
-              </span>,
-              document.body,
-            )}
+              />
+            </span>
           </span>
-        )}
-        {/* An outlined chevron, not a solid triangle: down while open, right
-            while folded. A folded group keeps its arrow on screen — it is the
-            only remaining sign that rows are hidden there — while an open one
-            reveals it on hover, matching the dots at the far right. */}
-        {/* Boxed, so the rotated square keeps its centre and needs no nudge. */}
-        <span
-          style={{
-            width: 16, height: 16, flexShrink: 0,
-            display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-            opacity: hovered || collapsed || isMobile ? 1 : 0,
-            transition: 'opacity 0.12s',
-          }}
-        >
-          <span
-            style={{
-              width: 6, height: 6,
-              borderRight: '1.5px solid ' + colors.textDimmed,
-              borderBottom: '1.5px solid ' + colors.textDimmed,
-              transform: collapsed ? 'rotate(-45deg)' : 'rotate(45deg)',
-              transition: 'transform 0.12s',
-            }}
-          />
+          <span style={{ flex: 1, minWidth: 0 }} />
+          {g.detail && (
+            // A unit can be created straight from the workspace's row. The plus
+            // follows the same reveal as the dots: the row is a caption, and the
+            // controls stay out of the way until the pointer is on it. Its slot
+            // is kept either way, so the title does not shift on hover.
+            <span
+              onClick={(e) => {
+                e.stopPropagation()
+                setUnitMenu(null)
+                setCreateUnit({ workspace: g.id })
+              }}
+              title={t('sidebar.createMenu.unit')}
+              aria-label={t('sidebar.createMenu.unit')}
+              aria-hidden={showDetailHint || undefined}
+              className="btn-hover"
+              style={{
+                flexShrink: 0, cursor: 'pointer', userSelect: 'none', position: 'relative',
+                display: 'inline-block', width: DOTS_BTN, height: DOTS_BTN, borderRadius: 4,
+                opacity: showDetailHint ? 0 : (hovered || isMobile ? 1 : 0),
+                pointerEvents: showDetailHint ? 'none' : (hovered || isMobile ? 'auto' : 'none'),
+                transition: 'opacity 0.12s',
+              }}
+            >
+              <div style={{ position: 'absolute', left: '50%', top: '50%', width: 10, height: 1.5, background: colors.textDimmed, transform: 'translate(-50%, -50%)' }} />
+              <div style={{ position: 'absolute', left: '50%', top: '50%', width: 1.5, height: 10, background: colors.textDimmed, transform: 'translate(-50%, -50%)' }} />
+            </span>
+          )}
+          {g.detail && (
+            <span
+              data-context-menu-trigger=""
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation()
+                const r = e.currentTarget.getBoundingClientRect()
+                setUnitMenu(prev => prev ? null : { x: r.left + r.width / 2, y: r.bottom + 2, workspace: g.id })
+              }}
+              title={t('sidebar.rowMenu.open')}
+              aria-hidden={showDetailHint || undefined}
+              className={unitMenu?.workspace === g.id ? 'btn-hover is-active' : 'btn-hover'}
+              style={{
+                flexShrink: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                gap: 1.5, width: DOTS_BTN, height: DOTS_BTN, borderRadius: 4, cursor: 'pointer',
+                color: colors.textDimmed,
+                // Revealed by hovering the row; it keeps its slot either way, so
+                // the title does not shift when it appears. Phones have no hover,
+                // so keep it visible there for direct tapping.
+                opacity: showDetailHint ? 0 : (hovered || isMobile ? 1 : 0),
+                pointerEvents: showDetailHint ? 'none' : (hovered || isMobile ? 'auto' : 'none'),
+                transition: 'opacity 0.12s',
+              }}
+            >
+              {dotsGlyph}
+            </span>
+          )}
         </span>
-        <span style={{ flex: 1 }} />
-        {showDetailHint ? (
-          <span style={{
-            position: 'relative', top: 1, zIndex: 1, flexShrink: 0,
-            display: 'inline-flex', alignItems: 'center', gap: 4,
-          }}>
-            {onOpenDetail && (
-              <span
-                role="button"
-                className="text-action"
-                title={t('badge.menu.detail')}
-                onClick={(e) => { e.stopPropagation(); onOpenDetail(g.id) }}
-                style={{ fontSize: fontSizes.sm, lineHeight: '18px', padding: '0 4px' }}
-              >
-                {t('badge.menu.detail')}
-              </span>
-            )}
-            {!splitShown && onOpenDetailInSplit && (
-              <span
-                role="button"
-                className="text-action"
-                title={t('sidebar.openSplitHint')}
-                onClick={(e) => { e.stopPropagation(); onOpenDetailInSplit(g.id) }}
-                style={{ fontSize: fontSizes.sm, lineHeight: '18px', padding: '0 4px' }}
-              >
-                {t('sidebar.openSplitHint')}
-              </span>
-            )}
-            {splitShown && onOpenDetailInPane && ([0, 1] as const).map((pi) => (
-              <span
-                key={pi}
-                role="button"
-                className="text-action"
-                title={t(pi === 0 ? 'badge.menu.openLeft' : 'badge.menu.openRight')}
-                onClick={(e) => { e.stopPropagation(); onOpenDetailInPane(g.id, pi) }}
-                style={{ fontSize: fontSizes.sm, lineHeight: '18px', padding: '0 4px' }}
-              >
-                {t(pi === 0 ? 'sidebar.pane.left' : 'sidebar.pane.right')}
-              </span>
-            ))}
-          </span>
-        ) : g.detail && (
-          // A unit can be created straight from the workspace's row. The plus
-          // follows the same reveal as the dots: the row is a caption, and the
-          // controls stay out of the way until the pointer is on it. Its slot
-          // is kept either way, so the title does not shift on hover.
-          <span
-            onClick={(e) => {
-              e.stopPropagation()
-              setUnitMenu(null)
-              setCreateUnit({ workspace: g.id })
-            }}
-            title={t('sidebar.createMenu.unit')}
-            aria-label={t('sidebar.createMenu.unit')}
-            className="btn-hover"
-            style={{
-              flexShrink: 0, cursor: 'pointer', userSelect: 'none', position: 'relative',
-              display: 'inline-block', width: DOTS_BTN, height: DOTS_BTN, borderRadius: 4,
-              opacity: hovered || isMobile ? 1 : 0,
-              pointerEvents: hovered || isMobile ? 'auto' : 'none',
-              transition: 'opacity 0.12s',
-            }}
-          >
-            <div style={{ position: 'absolute', left: '50%', top: '50%', width: 10, height: 1.5, background: colors.textDimmed, transform: 'translate(-50%, -50%)' }} />
-            <div style={{ position: 'absolute', left: '50%', top: '50%', width: 1.5, height: 10, background: colors.textDimmed, transform: 'translate(-50%, -50%)' }} />
+        {secondLineBranch && (
+          <span data-workspace-branch-line="" style={{ display: 'flex', alignItems: 'flex-start', minWidth: 0 }}>
+            {branchButton(true)}
           </span>
         )}
-        {g.detail && !showDetailHint && (
+        {showDetailHint && (
+          // Cmd/Ctrl action hint: absolutely positioned inside the fixed-height
+          // header so showing it never changes the row height, matching the
+          // selector rows' overlay hint.
           <span
-            data-context-menu-trigger=""
-            onMouseDown={(e) => e.stopPropagation()}
-            onClick={(e) => {
-              e.stopPropagation()
-              const r = e.currentTarget.getBoundingClientRect()
-              setUnitMenu(prev => prev ? null : { x: r.left + r.width / 2, y: r.bottom + 2, workspace: g.id })
-            }}
-            title={t('sidebar.rowMenu.open')}
-            className={unitMenu?.workspace === g.id ? 'btn-hover is-active' : 'btn-hover'}
             style={{
-              flexShrink: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-              gap: 1.5, width: DOTS_BTN, height: DOTS_BTN, borderRadius: 4, cursor: 'pointer',
-              color: colors.textDimmed,
-              // Revealed by hovering the row; it keeps its slot either way, so
-              // the title does not shift when it appears. Phones have no hover,
-              // so keep it visible there for direct tapping.
-              opacity: hovered || isMobile ? 1 : 0,
-              pointerEvents: hovered || isMobile ? 'auto' : 'none',
-              transition: 'opacity 0.12s',
+              position: 'absolute', right: contentPadX, top: 0, bottom: 0, zIndex: 2,
+              display: 'inline-flex', alignItems: 'center', whiteSpace: 'nowrap',
+              color: colors.textDim, fontSize: fontSizes.sm, userSelect: 'none',
             }}
           >
-            {dotsGlyph}
+            <span
+              aria-hidden="true"
+              style={{
+                position: 'absolute', right: 0, top: 0, bottom: 0, left: -28,
+                background: `linear-gradient(to right, transparent 0, ${colors.bgLight} 28px, ${colors.bgLight} 100%)`,
+                pointerEvents: 'none', zIndex: 0,
+              }}
+            />
+            <span style={{ position: 'relative', top: 1, zIndex: 1, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+              {onOpenDetail && (
+                <span
+                  role="button"
+                  className="text-action"
+                  title={t('badge.menu.detail')}
+                  onClick={(e) => { e.stopPropagation(); onOpenDetail(g.id) }}
+                  style={{ fontSize: fontSizes.sm, lineHeight: '18px', padding: '0 4px' }}
+                >
+                  {t('badge.menu.detail')}
+                </span>
+              )}
+              {!splitShown && onOpenDetailInSplit && (
+                <span
+                  role="button"
+                  className="text-action"
+                  title={t('sidebar.openSplitHint')}
+                  onClick={(e) => { e.stopPropagation(); onOpenDetailInSplit(g.id) }}
+                  style={{ fontSize: fontSizes.sm, lineHeight: '18px', padding: '0 4px' }}
+                >
+                  {t('sidebar.openSplitHint')}
+                </span>
+              )}
+              {splitShown && onOpenDetailInPane && ([0, 1] as const).map((pi) => (
+                <span
+                  key={pi}
+                  role="button"
+                  className="text-action"
+                  title={t(pi === 0 ? 'badge.menu.openLeft' : 'badge.menu.openRight')}
+                  onClick={(e) => { e.stopPropagation(); onOpenDetailInPane(g.id, pi) }}
+                  style={{ fontSize: fontSizes.sm, lineHeight: '18px', padding: '0 4px' }}
+                >
+                  {t(pi === 0 ? 'sidebar.pane.left' : 'sidebar.pane.right')}
+                </span>
+              ))}
+            </span>
           </span>
         )}
       </ContextMenuSurface>

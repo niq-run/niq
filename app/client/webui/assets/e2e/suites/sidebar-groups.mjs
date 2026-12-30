@@ -1,0 +1,233 @@
+// Sidebar workspace groups: the branch obeys the single/double row layout
+// (single-line = icon only, double-line = full branch on its own second line)
+// and the Cmd/Ctrl detail hint overlays the header without changing its height.
+import {
+  openBrowserPage, openTalk, mouseMove, storageKey,
+} from '../lib/harness.mjs'
+
+export const meta = {
+  name: 'sidebar-groups',
+  description: 'workspace group header: single-line branch icon, double-line full branch, stable height under Cmd hover',
+}
+
+const BRANCH = 'feat/sidebar-workspace-branch-full-name'
+
+// Answer the workspace's branch bash query locally so the header content is
+// deterministic and can include a long branch name that would previously have
+// truncated the workspace title.
+async function installBranchMock(page) {
+  await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
+    const orig = window.fetch.bind(window)
+    const tag = 'e2e-branch-'
+    window.fetch = async (input, init) => {
+      const url = typeof input === 'string' ? input : (input && input.url) || ''
+      const method = (init && init.method) || (input && input.method) || 'GET'
+      if (String(method).toUpperCase() === 'POST' && /\\/api\\/workers\\/[^/]+\\/event(?:\\?|$)/.test(url) && init && typeof init.body === 'string') {
+        try {
+          const body = JSON.parse(init.body)
+          if (body && body.type === 'bash' && String(body.payload && body.payload.command || '').includes('git symbolic-ref')) {
+            const id = decodeURIComponent(url.match(/\\/api\\/workers\\/([^/]+)\\/event/)[1])
+            return new Response(JSON.stringify({ request_id: tag + id }), {
+              status: 200, headers: { 'Content-Type': 'application/json' },
+            })
+          }
+        } catch { /* not a branch query */ }
+      }
+      if (String(method).toUpperCase() === 'GET') {
+        const m = url.match(/\\/api\\/events\\/by-request\\/(e2e-branch-[^/?]+)/)
+        if (m) {
+          const id = decodeURIComponent(m[1].slice(tag.length))
+          const multi = localStorage.getItem('niq-e2e-branch-mode') === 'multi'
+          const repos = multi
+            ? '/app/repo/frontend\\tfeature/auth-refresh\\n/app/repo/backend\\tmain\\n'
+            : '.\\t${BRANCH}\\n'
+          return new Response(JSON.stringify([{
+            id: 'e2e-branch-reply',
+            type: 'request.completed',
+            worker_id: id,
+            timestamp: Date.now(),
+            payload: { result: 'Exit code: 0\\nSTDOUT:\\n' + repos + 'STDERR:\\n' },
+          }]), { status: 200, headers: { 'Content-Type': 'application/json' } })
+        }
+      }
+      return orig(input, init)
+    }
+  })()` })
+}
+
+export default async function run({ check, log }) {
+  const page = await openBrowserPage({ width: 1440, height: 1000 })
+  try {
+    await installBranchMock(page)
+    await openTalk(page, { clear: true, extra: { 'niq-sidebar-worker-select-mode': 'multi' } })
+    const filterKey = storageKey('niq-sidebar-worker-filter')
+    const setLayout = async (rowLayout) => {
+      await page.js(`(() => {
+        const k = ${JSON.stringify(filterKey)}
+        let f = {}
+        try { f = JSON.parse(localStorage.getItem(k) || '{}') } catch { f = {} }
+        f.groupBy = 'workspace'
+        f.showWorkspaceBranch = true
+        f.rowLayout = ${JSON.stringify(rowLayout)}
+        localStorage.setItem(k, JSON.stringify(f))
+      })()`)
+      await page.js('window.__e2eReloadMark = true; setTimeout(() => location.reload(), 0); true')
+      await page.waitFor(`window.__e2eReloadMark !== true && document.readyState === 'complete' && !!document.querySelector('[data-group-id] .workspace-branch-copy')`, 10000)
+      await page.wait(250)
+    }
+    const headerInfo = () => page.js(`(() => {
+      const row = document.querySelector('[data-group-id] .workspace-branch-copy')?.closest('[data-group-id]')
+      if (!row) return null
+      const title = row.querySelector('.workspace-group-title')
+      const branch = row.querySelector('.workspace-branch-copy')
+      const label = row.querySelector('.workspace-branch-copy-label')
+      const rr = row.getBoundingClientRect(), tr = title.getBoundingClientRect(), br = branch.getBoundingClientRect()
+      const lr = label ? label.getBoundingClientRect() : null
+      return {
+        rowH: rr.height, rowW: rr.width, rowTop: rr.top, rowRight: rr.right,
+        title: title.textContent, titleRect: { l: tr.left, r: tr.right, t: tr.top, b: tr.bottom, w: tr.width },
+        titleOverflow: title.scrollWidth > title.clientWidth + 1,
+        branchMode: branch.getAttribute('data-workspace-branch'),
+        branchText: branch.textContent.trim(),
+        branchRect: { l: br.left, r: br.right, w: br.width, h: br.height, t: br.top, b: br.bottom },
+        label: label ? label.textContent : null,
+        labelRect: lr ? { l: lr.left, r: lr.right, t: lr.top, b: lr.bottom, w: lr.width, h: lr.height } : null,
+        labelStyle: label ? { whiteSpace: getComputedStyle(label).whiteSpace, overflowWrap: getComputedStyle(label).overflowWrap, textOverflow: getComputedStyle(label).textOverflow } : null,
+        labelOverflow: label ? (label.scrollWidth > label.clientWidth + 1 || label.scrollHeight > label.clientHeight + 1) : false,
+        hasSvg: !!branch.querySelector('svg'),
+        hasSecondLine: !!row.querySelector('[data-workspace-branch-line]'),
+        rowOverflow: row.scrollWidth > row.clientWidth + 1,
+      }
+    })()`)
+    const isMac = await page.js(`/Mac|iPhone|iPad/.test(navigator.platform)`)
+    const mod = isMac
+      ? { key: 'Meta', code: 'MetaLeft', vk: 91, native: 55, modifiers: 4 }
+      : { key: 'Control', code: 'ControlLeft', vk: 17, native: 59, modifiers: 2 }
+    const cmdHover = async () => {
+      const pt = await page.js(`(() => {
+        const row = document.querySelector('[data-group-id] .workspace-branch-copy')?.closest('[data-group-id]')
+        const r = row.getBoundingClientRect()
+        return { x: r.left + 96, y: r.top + r.height / 2 }
+      })()`)
+      await mouseMove(page, pt.x, pt.y)
+      await page.wait(180)
+      const before = await page.js(`(() => {
+        const row = document.querySelector('[data-group-id] .workspace-branch-copy').closest('[data-group-id]')
+        const r = row.getBoundingClientRect()
+        return { h: r.height, w: r.width, top: r.top }
+      })()`)
+      await page.send('Input.dispatchKeyEvent', {
+        type: 'rawKeyDown', key: mod.key, code: mod.code,
+        windowsVirtualKeyCode: mod.vk, nativeVirtualKeyCode: mod.native, modifiers: mod.modifiers,
+      })
+      await page.wait(220)
+      const during = await page.js(`(() => {
+        const row = document.querySelector('[data-group-id] .workspace-branch-copy').closest('[data-group-id]')
+        const r = row.getBoundingClientRect()
+        const hint = [...row.querySelectorAll('.text-action')].map((e) => ({ text: (e.textContent || '').trim(), abs: getComputedStyle(e.parentElement.parentElement).position }))
+        return { h: r.height, w: r.width, top: r.top, hint }
+      })()`)
+      await page.send('Input.dispatchKeyEvent', {
+        type: 'keyUp', key: mod.key, code: mod.code,
+        windowsVirtualKeyCode: mod.vk, nativeVirtualKeyCode: mod.native,
+      })
+      await page.wait(120)
+      const after = await page.js(`(() => {
+        const row = document.querySelector('[data-group-id] .workspace-branch-copy').closest('[data-group-id]')
+        const r = row.getBoundingClientRect()
+        return { h: r.height, w: r.width, top: r.top, hintCount: row.querySelectorAll('.text-action').length }
+      })()`)
+      return { before, during, after }
+    }
+
+    // ── Single-line layout: the branch is an icon only and never a label pill
+    // that eats the workspace title's width. ──
+    await setLayout('single')
+    const single = await headerInfo()
+    log('single-line header:', JSON.stringify(single))
+    check(!!single, 'workspace group header with branch rendered')
+    if (!single) return
+    check(single.branchMode === 'icon' && single.hasSvg, 'single-line group header shows a git icon for the branch')
+    check(single.label === null && single.branchText === '', 'single-line group header omits the branch name', { label: single.label, text: single.branchText })
+    check(single.branchRect.w <= 20 && !single.hasSecondLine, 'single-line branch icon is compact and has no second line', single.branchRect)
+    check(!single.titleOverflow, 'single-line workspace title is not truncated by the branch', { title: single.title, titleRect: single.titleRect, overflow: single.titleOverflow })
+
+    const singleCmd = await cmdHover()
+    log('single-line Cmd hover:', JSON.stringify(singleCmd))
+    check(singleCmd.during.hint.length > 0, 'Cmd/Ctrl hover reveals the workspace detail actions')
+    check(singleCmd.during.h === singleCmd.before.h && singleCmd.after.h === singleCmd.before.h,
+      'Cmd/Ctrl hover does not change the single-line group header height',
+      { before: singleCmd.before, during: singleCmd.during, after: singleCmd.after })
+    check(singleCmd.during.w === singleCmd.before.w && singleCmd.during.top === singleCmd.before.top && singleCmd.after.hintCount === 0,
+      'Cmd/Ctrl hint overlays without shifting the header and clears on release',
+      { before: singleCmd.before, during: singleCmd.during, after: singleCmd.after })
+
+    // ── Double-line layout: the full branch moves to its own second line,
+    // wrapping when needed; the title keeps the first line to itself. ──
+    await setLayout('double')
+    const double = await headerInfo()
+    log('double-line header:', JSON.stringify(double))
+    check(!!double, 'double-line workspace group header rendered')
+    if (!double) return
+    check(double.branchMode === 'line' && double.hasSvg && double.hasSecondLine, 'double-line group header places the branch on a second line with its icon', double)
+    check(double.label === BRANCH && double.branchText === BRANCH, 'double-line branch label carries the full branch name', { label: double.label, text: double.branchText })
+    check(double.labelStyle && double.labelStyle.whiteSpace !== 'nowrap' && double.labelStyle.textOverflow !== 'ellipsis' && !double.labelOverflow && !double.rowOverflow,
+      'double-line branch name is fully visible instead of truncated', { style: double.labelStyle, labelOverflow: double.labelOverflow, rowOverflow: double.rowOverflow, labelRect: double.labelRect })
+    check(double.labelRect && double.labelRect.t >= double.titleRect.b - 1 && Math.abs(double.branchRect.l - double.titleRect.l) <= 1,
+      'double-line branch sits below and aligns with the workspace title', { titleRect: double.titleRect, branchRect: double.branchRect })
+    check(!double.titleOverflow, 'double-line workspace title is not truncated by the branch', { title: double.title, titleRect: double.titleRect })
+
+    const doubleCmd = await cmdHover()
+    log('double-line Cmd hover:', JSON.stringify(doubleCmd))
+    check(doubleCmd.during.hint.length > 0, 'Cmd/Ctrl hover reveals the workspace detail actions on the double-line header')
+    check(doubleCmd.during.h === doubleCmd.before.h && doubleCmd.after.h === doubleCmd.before.h,
+      'Cmd/Ctrl hover does not change the double-line group header height',
+      { before: doubleCmd.before, during: doubleCmd.during, after: doubleCmd.after })
+    check(doubleCmd.during.w === doubleCmd.before.w && doubleCmd.during.top === doubleCmd.before.top && doubleCmd.after.hintCount === 0,
+      'Cmd/Ctrl hint overlays the double-line header without shifting it', { before: doubleCmd.before, during: doubleCmd.during, after: doubleCmd.after })
+
+    // ── Multi-repo workspace (only git subdirectories, no primary branch):
+    // never flatten child repos into the second line. Keep one icon
+    // placeholder beside the title; hovering lists every repo and branch. ──
+    await page.js(`localStorage.setItem('niq-e2e-branch-mode', 'multi')`)
+    await setLayout('double')
+    const multi = await headerInfo()
+    log('double-line multi-repo header:', JSON.stringify(multi))
+    check(!!multi && multi.branchMode === 'multi' && multi.hasSvg, 'multi-repo double-line header shows one branch placeholder icon', multi)
+    if (!multi) return
+    check(multi.label === null && multi.branchText === '' && !multi.hasSecondLine,
+      'multi-repo double-line header does not flatten child branches onto a second line', multi)
+    check(multi.rowH < double.rowH, 'multi-repo header stays compact without a branch second line', { multi: multi.rowH, double: double.rowH })
+    check(!multi.titleOverflow, 'multi-repo workspace title is not truncated by the placeholder', { title: multi.title, titleRect: multi.titleRect })
+    const branchPt = await page.js(`(() => {
+      const b = document.querySelector('[data-group-id] .workspace-branch-copy')
+      const r = b.getBoundingClientRect()
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+    })()`)
+    await mouseMove(page, branchPt.x, branchPt.y)
+    await page.wait(320)
+    const tip = await page.js(`(() => {
+      const tip = [...document.body.children].find((el) =>
+        el instanceof HTMLSpanElement && el.hasAttribute('aria-hidden') &&
+        getComputedStyle(el).position === 'fixed' && el.querySelectorAll('span').length >= 4)
+      return tip ? {
+        text: tip.textContent,
+        rows: [...tip.children].map((c) => c.textContent),
+      } : null
+    })()`)
+    log('multi-repo hover tip:', JSON.stringify(tip))
+    check(!!tip && tip.rows.length === 2,
+      'hovering the multi-repo placeholder opens the repo list tooltip', tip)
+    check(!!tip && tip.text.includes('frontend') && tip.text.includes('feature/auth-refresh') &&
+      tip.text.includes('backend') && tip.text.includes('main'),
+      'multi-repo tooltip lists each child repo and its branch', tip)
+
+    await setLayout('single')
+    const multiSingle = await headerInfo()
+    check(!!multiSingle && multiSingle.branchMode === 'multi' && multiSingle.label === null &&
+      multiSingle.branchText === '' && !multiSingle.hasSecondLine,
+      'multi-repo single-line header keeps only the placeholder icon', multiSingle)
+  } finally {
+    await page.close()
+  }
+}
