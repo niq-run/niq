@@ -205,15 +205,9 @@ html, body {
   text-underline-offset: 2px;
 }
 
-/* Workspace group header title: a fine, dense dotted underline that stays
-   continuous under descenders. */
+/* Workspace group header title: plain caption text, no underline. */
 .workspace-group-title {
-  text-decoration-line: underline;
-  text-decoration-style: dotted;
-  text-decoration-thickness: 1px;
-  text-underline-offset: 3px;
-  text-decoration-skip-ink: none;
-  text-decoration-color: currentColor;
+  text-decoration: none;
 }
 
 /* Workspace branch copy pill: like the avatar badge, a dotted underline on
