@@ -2317,6 +2317,32 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
   // measuring the sidebar at runtime. Keep these metrics in sync if either
   // the band/footer spacing or the composer chrome changes.
 
+  // A project-nav body stays mounted and animates its height between 0 and
+  // its natural size (grid 0fr ↔ 1fr), so both an individual section toggle
+  // and the block-wide collapse-all glide instead of snapping. The outer
+  // wrapper bleeds to the sidebar edges and the inner one pads back in, so the
+  // rows' full-width hover bands are not clipped by the overflow guard.
+  const projectNavSectionBody = (id: string, content: ReactNode) => {
+    const open = sectionOpen(id)
+    return (
+      <div
+        className="sidebar-section-collapse"
+        data-section-body={id}
+        data-open={open ? 'true' : 'false'}
+        aria-hidden={!open ? true : undefined}
+        inert={!open ? true : undefined}
+        style={{ margin: `0 -${contentPadX}px` }}
+      >
+        <div
+          className="sidebar-section-collapse-inner"
+          style={{ boxSizing: 'border-box', minHeight: 0, overflow: 'hidden', padding: `0 ${contentPadX}px` }}
+        >
+          {content}
+        </div>
+      </div>
+    )
+  }
+
   // The project nav (views + resources) as one block: it is rendered either
   // above or below the worker selector, and it carries the collapse-all control
   // in its top-right corner while the pointer is inside it.
@@ -2355,9 +2381,9 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
         8,
         isMobile ? { onLongPress: toggleAllProjectSections } : undefined,
       )}
-      {sectionOpen('projectViews') && PROJECT_VIEW_MODES.map((v, i, all) => navRow(v, i === all.length - 1))}
+      {projectNavSectionBody('projectViews', PROJECT_VIEW_MODES.map((v, i, all) => navRow(v, i === all.length - 1)))}
       {sectionHeader('projectResources', t('sidebar.projectResources'), 16, undefined, 8, isMobile ? { onLongPress: toggleAllProjectSections } : undefined)}
-      {sectionOpen('projectResources') && PROJECT_RESOURCE_MODES.map((v, i, all) => navRow(v, i === all.length - 1))}
+      {projectNavSectionBody('projectResources', PROJECT_RESOURCE_MODES.map((v, i, all) => navRow(v, i === all.length - 1)))}
     </div>
   )
 

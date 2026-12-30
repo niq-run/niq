@@ -1,10 +1,11 @@
-import { Children, isValidElement, useMemo } from 'react'
+import { Children, isValidElement, useMemo, useState, type CSSProperties } from 'react'
 import { defaultUrlTransform } from 'react-markdown'
 import SyntaxHighlighter from '../ui/LazySyntaxHighlighter'
 import MermaidBlock from './MermaidBlock'
 import MarkdownTable from './MarkdownTable'
 import { syntaxTheme } from '../theme/syntaxTheme'
-import { useTheme } from '../../theme'
+import { fontSizes, useTheme } from '../../theme'
+import { useI18n } from '../../i18n'
 import { filePreviewUrlFromText } from '../../services/filePreview'
 import { useOpenFilePreview } from './filePreviewContext'
 import { usePaneIndex } from './fullscreen'
@@ -69,6 +70,8 @@ function MdCode({ className, children, ...props }: any) {
 // wrapper for it (the raw source is read off the code element directly).
 function MdPre({ children }: any) {
   const { dark, colors } = useTheme()
+  const { t } = useI18n()
+  const [wrap, setWrap] = useState(true)
   const kids = Children.toArray(children)
   const codeEl: any = kids.find(
     k => isValidElement(k) && /language-mermaid/.test(((k as any).props?.className as string) || ''),
@@ -77,7 +80,37 @@ function MdPre({ children }: any) {
     const src = String((codeEl.props as any)?.children ?? '').replace(/\n$/, '')
     return <MermaidBlock code={src} dark={dark} colors={colors} />
   }
-  return <pre>{children}</pre>
+  const toggleStyle: CSSProperties = {
+    cursor: 'pointer', userSelect: 'none', fontSize: fontSizes.xs,
+    color: wrap ? colors.accent : colors.textDim,
+    // Sit on a solid panel matching the code surface so the code beneath never
+    // shows through; the active tint is layered as a gradient over it.
+    backgroundColor: 'var(--niq-md-code-bg, #1f1f1f)',
+    backgroundImage: wrap ? `linear-gradient(${colors.accentBg}, ${colors.accentBg})` : undefined,
+    border: '1px solid ' + (wrap ? colors.accent : colors.border),
+    borderRadius: 'var(--niq-control-radius)',
+    boxSizing: 'border-box', height: 24, padding: '0 8px', lineHeight: 1,
+    display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+    whiteSpace: 'nowrap', flexShrink: 0,
+  }
+  return (
+    <div className="md-code-block" data-wrap={wrap ? 'true' : 'false'}>
+      <div className="md-code-toolbar">
+        <button
+          type="button"
+          className="seg-tint md-code-wrap-toggle"
+          data-code-wrap-toggle=""
+          aria-pressed={wrap}
+          title={t('talk.wrap.tooltip')}
+          style={toggleStyle}
+          onClick={(e) => { e.stopPropagation(); setWrap(v => !v) }}
+        >
+          {t(wrap ? 'markdown.wrap.on' : 'markdown.wrap.off')}
+        </button>
+      </div>
+      <pre>{children}</pre>
+    </div>
+  )
 }
 
 function MdHr() {

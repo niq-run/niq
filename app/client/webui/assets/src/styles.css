@@ -95,6 +95,37 @@ html, body {
   padding: 0 !important;
   margin: 0 !important;
 }
+/* Fenced code blocks carry a per-block soft-wrap toggle. The wrapper owns the
+   outer spacing while the <pre> stays the scrollable panel. With wrapping off,
+   long lines keep their natural single-line shape and scroll horizontally. */
+.md-content .md-code-block { position: relative; margin: 8px 0; }
+.md-content .md-code-block > pre { margin: 0; }
+/* The wrap button overlays the code block's top-right corner and stays out of
+   the reading flow until the pointer is over the block (or keyboard focus is
+   inside it). Touch devices, which have no hover, keep it visible. */
+.md-content .md-code-toolbar {
+  position: absolute; top: 6px; right: 6px; z-index: 1;
+  display: flex; justify-content: flex-end;
+  opacity: 0; pointer-events: none;
+  transition: opacity 120ms ease;
+}
+.md-content .md-code-block:hover .md-code-toolbar,
+.md-content .md-code-block:focus-within .md-code-toolbar {
+  opacity: 1; pointer-events: auto;
+}
+@media (hover: none) {
+  .md-content .md-code-toolbar { opacity: 1; pointer-events: auto; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .md-content .md-code-toolbar { transition: none; }
+}
+.md-content .md-code-block[data-wrap="false"] pre,
+.md-content .md-code-block[data-wrap="false"] pre > div,
+.md-content .md-code-block[data-wrap="false"] pre code {
+  white-space: pre !important;
+  word-break: normal !important;
+  overflow-wrap: normal !important;
+}
 /* oneLight paints a light-grey background on many token spans; in light
    mode the block must read as one flat surface, so clear any background its
    descendants add and let the <pre> colour win. (Dark keeps the theme's own
@@ -242,6 +273,33 @@ html, body {
    on the accent colour. */
 .section-arrow { color: var(--section-arrow); transition: color 0.12s; }
 .section-header:hover .section-arrow { color: var(--section-arrow-hover); }
+/* Section title spacing participates in the body's height transition, so a
+   collapse does not lose its bottom margin in a single snapped frame. */
+.section-header { transition: margin-bottom 240ms cubic-bezier(0.2, 0, 0, 1); }
+
+/* Project-nav section bodies animate between 0 and their natural height using
+   a grid row track. The child must be allowed to shrink and clip vertically;
+   its horizontal padding leaves room for the rows' full-width hover bands. */
+.sidebar-section-collapse {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 240ms cubic-bezier(0.2, 0, 0, 1), opacity 240ms cubic-bezier(0.2, 0, 0, 1);
+}
+.sidebar-section-collapse[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+.sidebar-section-collapse > * {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+@media (prefers-reduced-motion: reduce) {
+  .section-header { transition: none; }
+  .sidebar-section-collapse { transition: none; }
+}
 
 /* Drag grips (sidebar edge, panel edge, composer's top rule) and the nav swap
    grip brighten through :hover for the same reason, and it keeps the hit area
