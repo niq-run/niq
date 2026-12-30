@@ -28,7 +28,7 @@ The diagram shows **module responsibilities and runtime relationships**, with th
 
 - **Assembly layer** (blue): standalone-specific entry points, control plane, type registry/builders, identity, and process supervision; it wires core modules into a runnable project process.
 - **Worker runtime layer** (green): core-reused bus, transport, inbox, lifecycle management, and worker execution bodies; it cares only about routing, delivering, and executing events.
-- **Surroundings**: gateway, external participants, and project disk.
+- **Surroundings**: gateway (the single HTTP entry: control APIs, auth/tokens, UI mount, and project proxying), external participants, and local disk.
 
 Arrows represent runtime calls, event flow, or data flow — not Go interface dependencies. `project.runAssembly` is
 the composition root: at startup it opens stores, creates and wires modules in both layers, registers built-in types,
@@ -42,46 +42,52 @@ flowchart TB
   classDef storage fill:#fff7e6,stroke:#b45309,color:#78350f
 
   subgraph EXT["External participants / host boundary"]
-    human["User · CLI · WebUI"]
-    third["Third-party / unmanaged worker"]
-    child["managed-process child<br/>npx / codex / pi ..."]
-    llm["LLM provider"]
+    human["Drive interaction and observe results<br/>User · CLI · WebUI"]
+    third["Provide external capability over the HTTP bus<br/>Third-party / unmanaged worker"]
+    child["Run an external worker in its own process<br/>managed-process child (npx / codex / pi ...)"]
+    llm["Provide model inference<br/>LLM provider"]
   end
 
-  subgraph GW["gateway process (single-machine control plane)"]
-    gateway["gateway<br/>project registry · auth · static assets · reverse proxy"]
+  subgraph GW["gateway process (single-machine HTTP control plane)"]
+    gateway["Provide the single HTTP entry and control APIs<br/>gateway: projects · templates · providers · context<br/>Basic Auth / API tokens / login sessions · UI mount · /p/{id}/ project proxy"]
+    launcher["Manage project instance processes and run state<br/>launcher: list / start / stop / restart (durable port in project.json)"]
   end
 
   subgraph ASM["Project process · Assembly layer (standalone-specific)"]
-    api["project/api.Server<br/>project HTTP / SSE data port"]
+    api["Expose the project HTTP / SSE data port<br/>project/api.Server"]
 
     subgraph CP["worker.ControlPlane (worker control plane)"]
-      manifest["manifestController<br/>declaration read/write · validation · archive"]
-      lifecycle["lifecycleController<br/>dispatch by placement: start / stop / suspend / resume"]
-      local["localState<br/>shared dependencies · per-id locks · builtin roster"]
+      manifest["Manage worker declarations: read/write / validate / archive<br/>manifestController"]
+      lifecycle["Manage worker runtime instances and control actions<br/>lifecycleController: dispatch start / stop / suspend / resume by placement"]
+      local["Hold shared control-plane dependencies and locks<br/>localState: shared dependencies · per-id locks · builtin roster"]
     end
 
-    builtin["builtin.Registry + Builders<br/>build workers by type · inject mailbox / credentials / hooks"]
-    identity["busidentity.Controller<br/>identity · ACL · credentials · runtime projection"]
-    process["worker/process.Supervisor<br/>managed-process spawn · supervise · restart"]
+    builtin["Build workers by type and inject capabilities<br/>builtin.Registry + Builders (mailbox / credentials / hooks)"]
+    identity["Manage identities / ACL / credentials and project runtime identity<br/>busidentity.Controller"]
+    process["Supervise local worker child processes<br/>worker/process.Supervisor: spawn · supervise · restart"]
   end
 
   subgraph RT["Project process · Worker runtime layer (core reused)"]
-    eventbus["eventbus.Engine<br/>routing · subscription matching · ACL · event log"]
-    transport["transport<br/>in-process channel · HTTP / SSE bus"]
-    lifecycleMgr["core/runtime/lifecycle<br/>local in-process instance management: connect · build · start · snapshot"]
-    inbox["mailbox + baseworker Inbox<br/>per activation: bounded FIFO · window=1 · Ack"]
-    host["host worker (core/workers/host)<br/>worker declaration / lifecycle protocol entry"]
-    userw["user worker (core/workers/user)<br/>bus handle for the human voice"]
-    workers["Other core/workers/*<br/>directory · history · timer · program<br/>reason · workspace · mcp · niq · credential ..."]
+    eventbus["Route events and enforce subscription / ACL checks<br/>eventbus.Engine"]
+    transport["Connect workers and transport events<br/>transport: in-process channel · HTTP / SSE bus"]
+    lifecycleMgr["Manage local in-process instance lifecycle<br/>core/runtime/lifecycle: connect · build · start · snapshot"]
+    inbox["Buffer events per activation and control delivery acknowledgment<br/>mailbox + baseworker Inbox: bounded FIFO · window 1 · Ack"]
+    host["Handle worker declaration / lifecycle protocol requests<br/>host worker (core/workers/host)"]
+    userw["Bridge human input and approvals onto the bus<br/>user worker (core/workers/user)"]
+    workers["Provide built-in domain capabilities<br/>Other core/workers/*: directory · history · timer · program<br/>reason · workspace · mcp · niq · credential ..."]
   end
 
-  subgraph STORE["Project disk"]
-    disk[("workers.json · identities.json<br/>state/ · events.db · root_secret")]
+  subgraph STORE["Local disk"]
+    hostDisk[("Persist gateway-managed host configuration<br/>niq home: templates · provider config · gateway auth / tokens")]
+    disk[("Persist project instance runtime state<br/>project directory: project.json · workers.json · identities.json<br/>state/ · events.db · root_secret")]
   end
 
-  human -->|"HTTP / SSE"| gateway
-  gateway -->|"reverse proxy to project port"| api
+  human -->|"HTTP / SSE · /login · /p/{id}/..."| gateway
+  gateway -->|"project operations: list / create / link / start / stop / restart"| launcher
+  gateway -->|"/p/{id}/api/* reverse proxy (per-request port · unbuffered SSE)"| api
+  gateway -->|"templates / provider config / auth and tokens"| hostDisk
+  launcher -->|"read/write project.json / durable port"| disk
+  launcher -->|"exec / stop / restart project process"| api
 
   api -->|"human input / events / approvals"| userw
   api -->|"worker control / declaration requests"| host
@@ -119,9 +125,9 @@ flowchart TB
   third <-->|"HTTP / SSE bus"| transport
 
   class human,third,child,llm external
-  class gateway,api,manifest,lifecycle,local,builtin,identity,process standalone
+  class gateway,launcher,api,manifest,lifecycle,local,builtin,identity,process standalone
   class eventbus,transport,lifecycleMgr,inbox,host,userw,workers core
-  class disk storage
+  class hostDisk,disk storage
 ```
 
 ### Module responsibilities
@@ -129,7 +135,8 @@ flowchart TB
 | Module | Layer | Responsibility |
 |---|---|---|
 | `project.runAssembly` | Assembly (composition root) | Open project stores, create and wire modules in both layers, register built-in types, recover active workers |
-| `gateway` | Surrounding edge | Single-machine control plane: project list, auth, static assets, reverse proxy to project ports |
+| `gateway` | Surrounding edge (single HTTP entry) | UI static asset mounting; control APIs (projects / templates / providers / context); Basic Auth, API tokens, login sessions (loopback bypass); `/p/{id}/` proxies only project `/api/*` (unbuffered SSE, per-request port resolution), other paths fall back to the embedded project UI; startup template seeding/migration and port-conflict detection |
+| `launcher` | Assembly (control plane) | Project instance list / start / stop / restart; probe and switch via durable port in `project.json`; keeps no parent/child table |
 | `project/api.Server` | Assembly (entry) | Project HTTP / SSE data port: read events and worker views; write input, events, approvals, ACLs, and worker control requests |
 | `worker.ControlPlane` | Assembly | Worker control plane: `manifestController` owns declarations, `lifecycleController` owns running instances, `localState` provides shared dependencies and locks |
 | `builtin.Registry + Builders` | Assembly | Type table and constructors: build workers by type and inject mailbox, credentials, activity/durable hooks |
@@ -141,7 +148,8 @@ flowchart TB
 | `mailbox + baseworker Inbox` | Worker runtime | Per-activation inbox: bounded FIFO, window 1, expiry filtering, full-queue rejection, Ack advancement |
 | `host worker` / `user worker` | Worker runtime (built-in / app-hosted) | Control protocol entry / human-voice handle; both are workers on the bus |
 | Other `core/workers/*` | Worker runtime | Built-in finished workers: directory, history, timer, program, reason, workspace, mcp, niq, credential, etc. |
-| Project disk | Persistence | All standalone durable state: declarations, identities, snapshots, events, signing root secret |
+| `niq home` | Persistence | Templates, provider config, and auth/token stores managed by gateway |
+| Project directory | Persistence | Project instance state: `project.json`, declarations, identities, snapshots, events, signing root secret |
 
 ### Main runtime paths
 
@@ -284,8 +292,14 @@ All state for a project instance lives in the project directory (`~/.niq/project
   - `/api/events/...` reads events;
   - `/api/workers/{id}/...` goes through the host worker/lifecycle control;
   - SSE `/api/stream` pushes live events.
-- Gateway (`app/standalone/gateway`) is the single-machine control plane: project list, gateway auth,
-  proxying to each project port's WebUI/API, and WebUI static assets.
+- Gateway (`app/standalone/gateway`) is the single HTTP entry:
+  - UI mounting: serves the embedded SPA/static assets by the longest `UIMount` prefix; `/api/context` reports control mode;
+  - control APIs: `/api/projects` (list, directory picker, link, create/start, stop, restart, template preview),
+    `/api/templates` (CRUD, zip import, preview), `/api/providers` (read/write provider config);
+  - auth and sessions: Basic Auth, API tokens (digest storage, revocable/rotatable), `/login` and HttpOnly cookies; loopback bypass;
+  - `/p/{id}/` proxy: proxies only project `/api/*` (preserves query, `X-Forwarded-*`, unbuffered SSE, resolves port per request);
+    other paths always fall back to the embedded project UI, so even a stopped project renders its shell with a start button;
+  - seeds built-in templates and runs a one-time compatibility migration at startup, detects port conflicts; delegates project process operations to `launcher` and never runs a project in the gateway process.
 - CLI/TUI/WebUI all connect through the HTTP contract exposed by the gateway and do not depend directly on project internal packages.
 
 ---

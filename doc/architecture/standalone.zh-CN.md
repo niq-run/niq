@@ -27,7 +27,7 @@ standalone 是 niq 的单机部署形态：
 
 - **装配层**（蓝色）：standalone 专属的入口、控制面、类型注册/构建、身份与进程监管，负责把 core 模块装成可运行的项目进程；
 - **Worker 运行层**（绿色）：core 复用的总线、传输、收件箱、生命周期管理与 worker 执行体，只关心事件如何路由、投递和执行；
-- **外围**：gateway、外部参与者与项目磁盘。
+- **外围**：gateway（唯一 HTTP 入口：控制 API、认证/Token、UI 挂载与项目代理）、外部参与者与本地磁盘。
 
 箭头表示运行时调用、事件流或数据流，而不是 Go 接口依赖关系。`project.runAssembly` 是组合根，启动时打开存储、创建并接线两层模块、注册内建类型并恢复 active worker。
 
@@ -39,46 +39,52 @@ flowchart TB
   classDef storage fill:#fff7e6,stroke:#b45309,color:#78350f
 
   subgraph EXT["外部参与者 / 宿主边界"]
-    human["用户 · CLI · WebUI"]
-    third["三方 / unmanaged worker"]
-    child["managed-process 子进程<br/>npx / codex / pi ..."]
-    llm["LLM Provider"]
+    human["发起对话 / 操作并查看事件结果<br/>用户 · CLI · WebUI"]
+    third["通过 HTTP 总线提供外部能力<br/>三方 / unmanaged worker"]
+    child["在独立进程中运行外部 worker<br/>managed-process 子进程（npx / codex / pi ...）"]
+    llm["提供模型推理能力<br/>LLM Provider"]
   end
 
-  subgraph GW["gateway 进程（单机控制平面）"]
-    gateway["gateway<br/>项目列表 · 认证 · 静态资源 · 反向代理"]
+  subgraph GW["gateway 进程（单机 HTTP 控制平面）"]
+    gateway["提供唯一 HTTP 入口与控制面 API<br/>gateway：projects · templates · providers · context<br/>Basic Auth / API Token / 登录会话 · UI 挂载 · /p/{id}/ 项目代理"]
+    launcher["管理项目实例进程与运行状态<br/>launcher：list / start / stop / restart（按 project.json 持久端口）"]
   end
 
   subgraph ASM["项目进程 · 装配层（standalone 专属）"]
-    api["project/api.Server<br/>项目 HTTP / SSE 数据端口"]
+    api["暴露项目 HTTP / SSE 数据端口<br/>project/api.Server"]
 
     subgraph CP["worker.ControlPlane（worker 控制面）"]
-      manifest["manifestController<br/>声明读写 · 校验 · 归档"]
-      lifecycle["lifecycleController<br/>按 placement 分发启动 / 停止 / 挂起 / 恢复"]
-      local["localState<br/>共享依赖 · per-id 锁 · builtin 名册"]
+      manifest["管理 worker 声明：读写 / 校验 / 归档<br/>manifestController"]
+      lifecycle["管理 worker 运行实例与控制动作<br/>lifecycleController：按 placement 分发启动 / 停止 / 挂起 / 恢复"]
+      local["持有控制面共享依赖与并发锁<br/>localState：共享依赖 · per-id 锁 · builtin 名册"]
     end
 
-    builtin["builtin.Registry + Builders<br/>按类型构建 worker · 注入 mailbox / 凭据等能力"]
-    identity["busidentity.Controller<br/>身份 · ACL · 凭据 · 运行时投影"]
-    process["worker/process.Supervisor<br/>managed-process 启动 · 监管 · 重启"]
+    builtin["按类型构建 worker 并注入能力<br/>builtin.Registry + Builders（mailbox / 凭据 / hooks）"]
+    identity["管理身份 / ACL / 凭据并投影运行时身份<br/>busidentity.Controller"]
+    process["监管本地 worker 子进程<br/>worker/process.Supervisor：spawn · supervise · restart"]
   end
 
   subgraph RT["项目进程 · Worker 运行层（core 复用）"]
-    eventbus["eventbus.Engine<br/>事件路由 · 订阅匹配 · ACL · 事件记录"]
-    transport["transport<br/>进程内 channel · HTTP / SSE 总线"]
-    lifecycleMgr["core/runtime/lifecycle<br/>本地 in-process 实例管理：connect · build · start · snapshot"]
-    inbox["mailbox + baseworker Inbox<br/>每次激活：有界 FIFO · 窗口=1 · Ack"]
-    host["host worker（core/workers/host）<br/>worker 声明 / 生命周期协议入口"]
-    userw["user worker（core/workers/user）<br/>代表人类声音的总线句柄"]
-    workers["其他 core/workers/*<br/>directory · history · timer · program<br/>reason · workspace · mcp · niq · credential ..."]
+    eventbus["路由事件并执行订阅 / ACL 检查<br/>eventbus.Engine"]
+    transport["连接 worker 并传输事件<br/>transport：in-process channel · HTTP / SSE 总线"]
+    lifecycleMgr["管理本地 in-process 实例生命周期<br/>core/runtime/lifecycle：connect · build · start · snapshot"]
+    inbox["按激活缓冲事件并控制投递确认<br/>mailbox + baseworker Inbox：有界 FIFO · 窗口 1 · Ack"]
+    host["处理 worker 声明 / 生命周期协议请求<br/>host worker（core/workers/host）"]
+    userw["把人类输入与审批接入总线<br/>user worker（core/workers/user）"]
+    workers["提供内建领域能力<br/>其他 core/workers/*：directory · history · timer · program<br/>reason · workspace · mcp · niq · credential ..."]
   end
 
-  subgraph STORE["项目磁盘"]
-    disk[("workers.json · identities.json<br/>state/ · events.db · root_secret")]
+  subgraph STORE["本地磁盘"]
+    hostDisk[("持久化 gateway 管理的主机配置<br/>niq home：templates · provider 配置 · gateway auth / tokens")]
+    disk[("持久化项目实例运行状态<br/>项目目录：project.json · workers.json · identities.json<br/>state/ · events.db · root_secret")]
   end
 
-  human -->|"HTTP / SSE"| gateway
-  gateway -->|"反向代理到项目端口"| api
+  human -->|"HTTP / SSE · /login · /p/{id}/..."| gateway
+  gateway -->|"项目操作：list / create / link / start / stop / restart"| launcher
+  gateway -->|"/p/{id}/api/* 反向代理（逐请求解析端口 · SSE 不缓冲）"| api
+  gateway -->|"模板 / provider 配置 / 认证与 token"| hostDisk
+  launcher -->|"读写 project.json / 持久端口"| disk
+  launcher -->|"exec / stop / restart 项目进程"| api
 
   api -->|"人类输入 / 事件 / 审批"| userw
   api -->|"worker 控制 / 声明请求"| host
@@ -116,9 +122,9 @@ flowchart TB
   third <-->|"HTTP / SSE 总线"| transport
 
   class human,third,child,llm external
-  class gateway,api,manifest,lifecycle,local,builtin,identity,process standalone
+  class gateway,launcher,api,manifest,lifecycle,local,builtin,identity,process standalone
   class eventbus,transport,lifecycleMgr,inbox,host,userw,workers core
-  class disk storage
+  class hostDisk,disk storage
 ```
 
 ### 模块职责
@@ -126,7 +132,8 @@ flowchart TB
 | 模块 | 所属层 | 负责什么 |
 |---|---|---|
 | `project.runAssembly` | 装配层（组合根） | 打开项目存储、创建并接线两层模块、注册内建类型、恢复 active worker |
-| `gateway` | 外围接入 | 单机控制平面：项目列表、认证、静态资源、把请求反向代理到项目端口 |
+| `gateway` | 外围接入（唯一 HTTP 入口） | UI 静态资源挂载；控制 API（projects / templates / providers / context）；Basic Auth、API Token、登录会话（loopback 免认证）；`/p/{id}/` 只代理项目 `/api/*`（SSE 不缓冲、逐请求解析端口），其余路径回落内嵌项目 UI；启动时模板 seed/迁移与端口冲突检测 |
+| `launcher` | 装配层（控制平面） | 项目实例 list / start / stop / restart；按 `project.json` 持久端口探测和切换，不维护父子关系表 |
 | `project/api.Server` | 装配层（入口） | 项目 HTTP / SSE 数据端口：读事件与 worker 视图，写入输入、事件、审批、ACL 与 worker 控制请求 |
 | `worker.ControlPlane` | 装配层 | worker 控制面：`manifestController` 管声明，`lifecycleController` 管运行实例，`localState` 提供共享依赖与锁 |
 | `builtin.Registry + Builders` | 装配层 | 类型表与构造器：按类型构建 worker，注入 mailbox、凭据、活动/持久化回调等能力 |
@@ -138,7 +145,8 @@ flowchart TB
 | `mailbox + baseworker Inbox` | Worker 运行层 | 每次激活的收件箱：有界 FIFO、窗口 1、过期过滤、满队列拒绝、Ack 推进 |
 | `host worker` / `user worker` | Worker 运行层（内建 / app-hosted） | 控制协议入口 / 人类声音句柄，本身都是总线上的 worker |
 | 其他 `core/workers/*` | Worker 运行层 | 内建成品 worker：directory、history、timer、program、reason、workspace、mcp、niq、credential 等 |
-| 项目磁盘 | 持久化 | standalone 的所有持久状态：声明、身份、状态快照、事件、签名根密钥 |
+| `niq home` | 持久化 | gateway 管理的模板、provider 配置、认证与 token 存储 |
+| 项目目录 | 持久化 | 项目实例状态：`project.json`、声明、身份、状态快照、事件、签名根密钥 |
 
 ### 主要运行链路
 
@@ -280,7 +288,14 @@ core worker 并不感知 placement。
   - `/api/events/...` 读事件；
   - `/api/workers/{id}/...` 走 host worker/生命周期控制；
   - SSE `/api/stream` 推送实时事件。
-- gateway（`app/standalone/gateway`）是单机控制平面：管理项目列表、网关认证、代理到各项目端口的 WebUI/API、WebUI 静态资源。
+- gateway（`app/standalone/gateway`）是唯一 HTTP 入口：
+  - UI 挂载：按 `UIMount` 最长前缀提供内嵌 SPA/静态资源，`/api/context` 返回 control 模式；
+  - 控制 API：`/api/projects`（列表、目录选择、link、create/start、stop、restart、模板预览）、
+    `/api/templates`（增删改查、zip 导入、预览）、`/api/providers`（读写 provider 配置）；
+  - 认证与会话：Basic Auth、API Token（digest 存储、可吊销/轮换）、`/login` 与 HttpOnly cookie；loopback 免认证；
+  - `/p/{id}/` 代理：只代理项目 `/api/*`（保留 query、`X-Forwarded-*`、SSE 不缓冲，逐请求解析端口）；
+    其他路径始终回落到内嵌项目 UI，即使项目停止也能渲染带启动按钮的壳；
+  - 启动时 seed 内建模板并做一次兼容迁移、绑定端口与端口冲突检测；项目进程操作交给 `launcher`，不在 gateway 进程内运行项目。
 - CLI/TUI/WebUI 都通过 gateway 提供的 HTTP contract 连接，不直接依赖项目内部包。
 
 ---
