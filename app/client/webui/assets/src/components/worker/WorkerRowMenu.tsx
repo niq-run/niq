@@ -58,7 +58,7 @@ interface WorkerRowMenuProps {
 export default function WorkerRowMenu({ x, y, anchor = 'point', pinned, asleep, mentionable, onMention, onDetail, onOpenSplit, onOpenLeft, onOpenRight, onReadme, onContext, onRename, temporary, onToggleTemporary, onTogglePin, onMoveTop, onToggleSleep, title, onClose }: WorkerRowMenuProps) {
   const { t } = useI18n()
   const items: ContextMenuItem[] = []
-  if (mentionable) items.push({ key: 'mention', label: t('picker.mention'), onSelect: () => onMention?.() })
+  if (mentionable) items.push({ key: 'mention', label: t('badge.menu.mention'), onSelect: () => onMention?.() })
   if (onDetail) items.push({ key: 'detail', label: t('badge.menu.detail'), onSelect: onDetail })
   if (onOpenSplit) items.push({ key: 'openSplit', label: t('badge.menu.openSplit'), onSelect: onOpenSplit })
   if (onOpenLeft) items.push({ key: 'openLeft', label: t('badge.menu.openLeft'), onSelect: onOpenLeft })

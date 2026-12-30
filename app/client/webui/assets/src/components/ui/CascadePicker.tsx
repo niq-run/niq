@@ -21,6 +21,7 @@ import MenuSearchInput from './MenuSearchInput'
 import MenuListScroller from './MenuListScroller'
 import { scrollMenuRow } from '../../keyboard/menuKeys'
 import { useMenuNavigation } from '../../keyboard/useMenuNavigation'
+import { lastInputModality } from '../../services/inputModality'
 
 export type CascadeOption = PickerOption
 
@@ -126,9 +127,10 @@ export default function CascadePicker({
     typeof searchable === 'function' ? searchable(p) : searchable
   const effectiveQuery = (p: string[], depth: number) =>
     levelSearchable(p) ? (levelQueries[depth] ?? '') : ''
-  // -1 means no row is focused yet. A freshly opened picker has no highlight
-  // and no preview until the pointer hovers a row or keyboard navigation begins.
-  const [activeIndex, setActiveIndex] = useState(-1)
+  // -1 means no row is focused yet. A keyboard-opened picker (typing "@" or
+  // activating its trigger with the keyboard) starts on the first row; a
+  // pointer-opened one stays unhighlighted until hover or keyboard movement.
+  const [activeIndex, setActiveIndex] = useState(() => lastInputModality() === 'keyboard' ? 0 : -1)
   // Hover/keyboard navigation opens the side panels; opening alone keeps them
   // closed even when a row later gets focus.
   const [sideEngaged, setSideEngaged] = useState(false)
@@ -529,7 +531,7 @@ export default function CascadePicker({
       cancelMainPending()
       intentRef.current.origin = null
       setLevelQueries([value])
-      setActiveIndex(-1)
+      setActiveIndex(value.trim() ? 0 : -1)
       setSideHover([])
       setSideEngaged(false)
       setFocusDepth(0)

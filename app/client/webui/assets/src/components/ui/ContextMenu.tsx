@@ -11,6 +11,7 @@ import { useIsMobile } from '../../hooks/useIsMobile'
 import Modal from './Modal'
 import { scrollMenuRow } from '../../keyboard/menuKeys'
 import { useMenuNavigation } from '../../keyboard/useMenuNavigation'
+import { lastInputModality } from '../../services/inputModality'
 
 export interface ContextMenuItem {
   // Optional stable key; defaults to the label + index.
@@ -79,7 +80,9 @@ export default function ContextMenu({
   const isMobile = useIsMobile()
   const ref = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null)
-  const [activeRow, setActiveRow] = useState(0)
+  // -1 = no row highlighted yet (pointer-opened menus until hover/arrow keys).
+  const [activeRow, setActiveRow] = useState(-1)
+  const keyboardOpened = useRef(lastInputModality() === 'keyboard').current
   const closeRef = useRef(onClose)
   closeRef.current = onClose
   const itemAttr = itemDataAttr ?? 'data-context-menu-idx'
@@ -141,17 +144,19 @@ export default function ContextMenu({
   }, [x, y, items.length, heading, direction, align, anchor, isMobile])
 
   // Keep the keyboard cursor on a real, enabled row as the list changes.
+  // Pointer-opened menus start unselected and stay that way until the pointer
+  // hovers a row or the keyboard moves the cursor.
   useEffect(() => {
     setActiveRow((i) => {
       if (i >= 0 && i < items.length && !items[i].disabled) return i
-      const first = items.findIndex((it) => !it.disabled)
-      return first >= 0 ? first : 0
+      if (!keyboardOpened) return -1
+      return items.findIndex((it) => !it.disabled)
     })
-  }, [items])
+  }, [items, keyboardOpened])
 
   // Keep the highlighted row inside the panel's scrolled viewport.
   useLayoutEffect(() => {
-    if (!pos) return
+    if (!pos || activeRow < 0) return
     scrollMenuRow(ref.current, ref.current?.querySelector<HTMLElement>(`[${itemAttr}="${activeRow}"]`), 'nearest')
   }, [activeRow, pos, itemAttr])
 
@@ -180,8 +185,8 @@ export default function ContextMenu({
         close()
         return
       }
-      if (e.key === 'Enter') {
-        const it = items[Math.min(Math.max(activeRow, 0), items.length - 1)]
+      if (e.key === 'Enter' && activeRow >= 0) {
+        const it = items[Math.min(activeRow, items.length - 1)]
         if (it && !it.disabled) {
           e.preventDefault()
           e.stopPropagation()

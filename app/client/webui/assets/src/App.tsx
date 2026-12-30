@@ -30,7 +30,7 @@ import ShortcutHelp from './components/shell/ShortcutHelp'
 import { isEditableTarget, isMacPlatform, isMacOS } from './shortcuts'
 import { mentionsIn, mentionPlaceholders, mergeTargets, latestRoundUsages, TURN_USAGE_EVENT_TYPES } from './components/talk/talk-utils'
 import ApprovalsView from './views/ApprovalsView'
-import TalkInput from './components/talk/TalkInput'
+import TalkInput, { type SlashCommand } from './components/talk/TalkInput'
 import { OtherPaneFullscreenContext, PaneIndexContext, SplitShownContext } from './components/talk/fullscreen'
 import { FilePreviewOpenContext, type OpenFilePreviewOptions } from './components/talk/filePreviewContext'
 import { QuickSendDraftContext } from './components/talk/QuickSend'
@@ -2144,6 +2144,45 @@ export default function App() {
     for (const id of stopTargets) abortWorker(id)
   }, [workers, mentionTarget, talkWorkers, input, targets])
 
+  // Slash commands in the composer are control events or canned inputs, not
+  // draft text. Stop reuses the same target resolution as the Stop button;
+  // compact asks the addressed reason worker(s) to compact with the manual
+  // reason; continue sends a normal localized input in the default mode.
+  const handleSlashCommand = useCallback((command: SlashCommand) => {
+    if (command === 'stop') {
+      handleAbort()
+      return
+    }
+    if (command === 'continue') {
+      const reasonWorkers = workers.filter(w => isTalkPartnerType(w.type))
+      const single = workerSelectMode === 'single'
+      const msgTargets = single ? targets : mergeTargets(targets, mentionsIn(input, reasonWorkers))
+      if (msgTargets.length === 0) {
+        if (reasonWorkers.length > 0) setTargetPromptPane(activePane)
+        return
+      }
+      const text = t('slash.continue.input')
+      setMentionTarget(msgTargets[0])
+      lastSendRef.current = { t: Date.now(), text: text.slice(0, 80) }
+      boostWorkerPolling()
+      setSendPulse(p => p + 1)
+      void sendInput(composeInput(text, [], msgTargets), msgTargets, DEFAULT_INPUT_MODE).catch(() => {})
+      return
+    }
+    const reasonWorkers = workers.filter(w => isReasonFamilyType(w.type))
+    const isReason = (id: string) => reasonWorkers.some(r => r.id === id)
+    let compactTargets = targets.filter(isReason)
+    if (compactTargets.length === 0) {
+      const fallback = isReason(mentionTarget)
+        ? mentionTarget
+        : ([...talkWorkers].find(isReason) ?? reasonWorkers[0]?.id ?? '')
+      compactTargets = fallback ? [fallback] : []
+    }
+    for (const id of compactTargets) {
+      void sendWorkerEvent(id, 'context.compress', { reason: 'manual' }).catch(() => {})
+    }
+  }, [workers, mentionTarget, talkWorkers, input, targets, workerSelectMode, activePane, handleAbort, t])
+
   // Sidebar worker selector (talk view): multi-select toggle. This also keeps
   // `mentionTarget` — the worker the input-mode selector and the abort fallback
   // are anchored on (NOT the message's target set: that is `targets`, seeded
@@ -3310,6 +3349,7 @@ export default function App() {
       onInputChange={composerApi[pi].onInputChange}
       onSend={sendMessage}
       onAbort={handleAbort}
+      onSlashCommand={handleSlashCommand}
       onModeChange={composerApi[pi].onModeChange}
       workers={workers}
       archived={archived}

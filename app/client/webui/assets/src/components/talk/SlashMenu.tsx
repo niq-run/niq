@@ -68,9 +68,11 @@ export function handleSlashMenuKey(e: MenuKeyEvent, s: SlashMenuKeyState): boole
   if (key === 'Enter' || key === 'Tab') {
     // While the menu is open, Enter/Tab belong to the menu even when the
     // current filter has no match: it must not fall through to "send" or
-    // insert a newline behind an open command popup.
+    // insert a newline behind an open command popup. A pointer-opened menu
+    // starts with no active row, so Enter only commits after a row has been
+    // chosen by hover or keyboard navigation.
     e.preventDefault()
-    if (n > 0) {
+    if (n > 0 && s.activeIndex >= 0) {
       const idx = Math.min(Math.max(s.activeIndex, 0), n - 1)
       s.page.onSelect(s.page.options[idx].id)
     }

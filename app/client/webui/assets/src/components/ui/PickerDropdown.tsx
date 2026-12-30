@@ -131,8 +131,10 @@ export default function PickerDropdown({
   )
   // Where the floating hint goes: beside the ACTIVE row. Hover moves the
   // active row too, so one position serves both the mouse and Ctrl+N/P -- the
-  // keyboard needs the details just as much as the pointer does.
-  const [hintPos, setHintPos] = useState<{ idx: number; left: number; top: number } | null>(null)
+  // keyboard needs the details just as much as the pointer does. The row's
+  // full horizontal span is kept so the card can flip to the left when there
+  // is not enough room on the right.
+  const [hintPos, setHintPos] = useState<{ idx: number; left: number; right: number; top: number } | null>(null)
   useLayoutEffect(() => {
     if (activeIndex == null || activeIndex < 0) {
       setHintPos(null)
@@ -144,7 +146,7 @@ export default function PickerDropdown({
       return
     }
     const r = el.getBoundingClientRect()
-    setHintPos({ idx: activeIndex, left: r.right + 8, top: r.top })
+    setHintPos({ idx: activeIndex, left: r.left, right: r.right, top: r.top })
   }, [activeIndex, options])
 
   // A keyboard-driven picker owns the keyboard as soon as it becomes active:
@@ -409,7 +411,7 @@ export default function PickerDropdown({
             title={opt.hint}
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => onSelect(opt.id)}
-            onMouseEnter={(e) => onActivate?.(i, e)}
+            onMouseEnter={(e) => (onActivate ?? onActiveIndexChange)?.(i, e)}
             style={{
               padding: isMobile ? '12px' : '7px 12px',
               cursor: 'pointer',
@@ -487,14 +489,30 @@ export default function PickerDropdown({
       {!hideHint && hintPos && (() => {
         const opt = options[hintPos.idx]
         if (!opt || (!opt.description && !opt.hint && !opt.group)) return null
-        const width = 280
-        const left = Math.min(hintPos.left, (window.innerWidth || width) - width - 8)
-        const top = Math.min(hintPos.top, (window.innerHeight || 400) - 140)
+        const vw = typeof window !== 'undefined' ? window.innerWidth : 1280
+        const vh = typeof window !== 'undefined' ? window.innerHeight : 800
+        const margin = 8
+        const gap = 8
+        const width = Math.min(280, Math.max(120, vw - margin * 2))
+        // Default to the right of the active row; when the card would cross
+        // the viewport edge, flip to the row's left side. If neither side has
+        // the full width, pick the roomier side and clamp inside the viewport.
+        const rightStart = hintPos.right + gap
+        const leftStart = hintPos.left - gap - width
+        const fitsRight = rightStart + width <= vw - margin
+        const fitsLeft = leftStart >= margin
+        let left: number
+        if (fitsRight) left = rightStart
+        else if (fitsLeft) left = leftStart
+        else left = (vw - margin - rightStart) >= (leftStart - margin) ? rightStart : leftStart
+        left = Math.max(margin, Math.min(left, vw - margin - width))
+        const top = Math.max(margin, Math.min(hintPos.top, vh - 140))
         return createPortal(
           <div
             aria-hidden
+            data-picker-hint=""
             style={{
-              position: 'fixed', left: Math.max(8, left), top: Math.max(8, top), width,
+              position: 'fixed', left, top, width,
               zIndex: 1000, pointerEvents: 'none',
               background: colors.overlayBg, border: '1px solid ' + colors.border,
               borderRadius: POPUP_RADIUS, boxShadow: 'var(--niq-popup-shadow)',

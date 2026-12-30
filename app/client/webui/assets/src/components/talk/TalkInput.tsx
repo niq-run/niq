@@ -20,11 +20,16 @@ import { prefetchPrograms, programEntry, useProgramsVersion } from '../../servic
 import { registerReference, type ReferenceInfo } from '../../services/references'
 import { isDesktopShell, readDesktopPaste } from '../../services/desktop'
 import { getProjectStorage, setProjectStorage, useProjectScope } from '../../services/projectStorage'
+import { lastInputModality } from '../../services/inputModality'
 import { TALK_COMPOSER_EDITOR_H } from '../../layoutMetrics'
 import { isReasonFamilyType, isTalkPartnerType, REASONING_EFFORTS, type ProgramInfo, type ProviderListResult, type StagedAttachment, type WorkerContextStatus, type WorkerDetailTab, type WorkerInfo, type WorkerSkill } from '../../types'
 import type { RoundUsagePoint, UsageMeta } from './talk-utils'
 import { mentionsIn, leadingMentions, mergeTargets, mentionName, mentionSpellings } from './talk-utils'
 import { showChipHover, hideChipHover, imageHoverContent, fileHoverContent } from './placeholderChipStyle'
+
+// Commands typed with a leading "/" are control events or canned inputs, not
+// draft text.
+export type SlashCommand = 'stop' | 'compact' | 'continue'
 
 // Attachment limits: images ride inline as base64, files go through
 // /api/upload and only their path enters the message content; the draft
@@ -249,9 +254,12 @@ interface TalkInputProps {
   // Refresh the worker list after the picker's sleep/wake action (a suspend or
   // resume over the bus), so the rows re-derive from the new lifecycle state.
   onRefreshWorkers?: () => void
+  // A "/" command chosen from the slash menu: dispatch the event instead of
+  // sending draft text.
+  onSlashCommand?: (command: SlashCommand) => void
 }
 
-function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbort, onModeChange, workers, archived, mentionKey, targets, onTargetsChange, isMobile, attachments, onAttachmentsChange, onFocus, contentWidth, singleSelect = false, fixedWorker, onOpenDetail, roundUsages, promptTarget = false, onTargetPrompt, promptChoices, onRefreshWorkers }: TalkInputProps) {
+function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbort, onModeChange, workers, archived, mentionKey, targets, onTargetsChange, isMobile, attachments, onAttachmentsChange, onFocus, contentWidth, singleSelect = false, fixedWorker, onOpenDetail, roundUsages, promptTarget = false, onTargetPrompt, promptChoices, onRefreshWorkers, onSlashCommand }: TalkInputProps) {
   const { colors, inputBg } = useTheme()
   const { t } = useI18n()
   const composerRef = useRef<MarkdownComposerHandle>(null)
@@ -286,6 +294,7 @@ function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbo
     setTargetPrompt(true)
     setPickerFor('target')
     setPickerQuery('')
+    setMentionIndex(lastInputModality() === 'keyboard' ? 0 : -1)
     const caret = composerRef.current?.getCaretRect(input.length)
     if (caret) setPickerAnchor({ left: caret.left, top: caret.top, bottom: caret.bottom, above: false })
     setPickerOpen(true)
@@ -302,16 +311,17 @@ function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbo
   const [mentionIndex, setMentionIndex] = useState(0)
   // ── Slash command menu (generic multi-level dropdown) ──
   // Opens from a "/" typed in the draft (source 'slash', anchored beside the
-  // slash token) or from the Skill button (source 'button', anchored to the
-  // button). `menuPath` is the path into the slash command tree:
-  //   []                                     slash root: pick skill or program
+  // slash token) or from the "/ 命令" button (source 'button', anchored above
+  // the button just like the @ mention picker). `menuPath` is the path into
+  // the slash command tree:
+  //   []                                     slash root: direct commands
   //   ['experience']                         experience page (button opens here)
   //   ['experience', 'skills']               pick a workspace worker
   //   ['experience', 'skills', workerId]     pick one of that worker's skills
   //   ['experience', 'programs']             pick a slash-name program group
   //   ['experience', 'programs', groupKey]   pick a program in that group
-  // A pick on the leaf inserts the reference sentence as a placeholder chip,
-  // replacing the "/query" token when the menu was opened by typing "/".
+  // A slash-root command dispatches an event and strips the "/query" token.
+  // Experience leaves insert a reference sentence as a placeholder chip.
   const [menuOpen, setMenuOpen] = useState(false)
   const [menuSource, setMenuSource] = useState<'button' | 'slash'>('button')
   const [menuPath, setMenuPath] = useState<string[]>([])
@@ -577,10 +587,11 @@ function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbo
     // punctuation), and only the pick's own name list can tell how much of it is
     // the name.
     const beforeCursor = val.slice(0, cursorPos)
-    // Typed "/" is just a character in the composer: the slash command line is
-    // an ex command (":" or "/") opened from normal mode, outside the input.
-    // The @ picker is the composer's one reference menu.
+    // "@" opens the reference picker; a whitespace-led "/token" opens the
+    // command menu. Keeping "/" out of mid-word paths (URLs, relative paths)
+    // avoids hijacking ordinary prose.
     const atMatch = beforeCursor.match(/@([^\s@]*)$/)
+    const slashMatch = atMatch ? null : beforeCursor.match(/(^|\s)\/([^\s]*)$/)
     // A complete mention spelling before the caret is an existing placeholder
     // (or a token the user just finished typing), not a new query. Without
     // this, deleting the space after an inserted @mention reopens the cascade
@@ -611,6 +622,20 @@ function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbo
       }
     } else {
       setPickerOpen(false)
+      if (slashMatch) {
+        setModeOpen(false)
+        setMoreOpen(false)
+        setMenuSource('slash')
+        setMenuPath([])
+        setMenuQuery(slashMatch[2])
+        setMenuIndex(0)
+        setMenuOpen(true)
+        const tokenStart = (slashMatch.index ?? 0) + slashMatch[1].length
+        const caret = composerRef.current?.getCaretRect(tokenStart)
+        if (caret) setSlashAnchor(caret)
+      } else if (menuOpen && menuSource === 'slash') {
+        closeSlashMenu()
+      }
     }
   }
 
@@ -995,6 +1020,23 @@ function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbo
     setMenuIndex(0)
     setSlashAnchor(null)
   }
+  // The "/ 命令" button opens the same root command menu as typing "/",
+  // anchored above the trigger like the @ mention button's picker. A
+  // keyboard-initiated open highlights the first command; a mouse click
+  // leaves the list unselected until hover/arrow keys.
+  const openCommandButtonMenu = (rect: { left: number; top: number; bottom: number }) => {
+    setPickerOpen(false)
+    setPickerQuery('')
+    setMentionIndex(-1)
+    setModeOpen(false)
+    setMoreOpen(false)
+    setMenuSource('button')
+    setMenuPath([])
+    setMenuQuery('')
+    setMenuIndex(lastInputModality() === 'keyboard' ? 0 : -1)
+    setSlashAnchor({ left: rect.left, top: rect.top, bottom: rect.bottom })
+    setMenuOpen(true)
+  }
   // Escape inside the search box closes the menu and hands the keyboard back
   // to the composer, so typing continues where the user left off.
   const closeSlashMenuAndFocus = () => {
@@ -1137,13 +1179,30 @@ function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbo
     fileInputRef.current?.click()
   }
 
+  // Direct slash commands: consume the typed "/token" and dispatch the
+  // command event instead of putting anything into the draft.
+  const runSlashCommand = (command: SlashCommand) => {
+    if (menuSource === 'slash') {
+      const cursorPos = composerRef.current?.getCaret() ?? input.length
+      const beforeCursor = input.slice(0, cursorPos)
+      const afterCursor = input.slice(cursorPos)
+      const tokenMatch = beforeCursor.match(/(^|\s)\/([^\s]*)$/)
+      if (tokenMatch) {
+        const head = beforeCursor.slice(0, (tokenMatch.index ?? 0) + tokenMatch[1].length)
+        onInputChange(head + afterCursor)
+        requestAnimationFrame(() => composerRef.current?.setCaret(head.length))
+      }
+    }
+    closeSlashMenuAndFocus()
+    onSlashCommand?.(command)
+  }
+
   const menuSelect = (id: string) => {
     if (menuPath.length === 0) {
-      // Slash root: skills, programs and attachments are the top level; there
-      // is no separate "experience" page on the slash popup.
-      if (id === 'attach') openAttachmentPicker()
-      else if (id === 'skills') openSkillPicker()
-      else if (id === 'programs') openProgramPicker()
+      // Slash root: direct control commands (events) and canned inputs.
+      if (id === 'command:continue') runSlashCommand('continue')
+      else if (id === 'command:stop') runSlashCommand('stop')
+      else if (id === 'command:compact') runSlashCommand('compact')
       return
     }
     if (menuPath[0] === 'experience' && menuPath.length === 1) {
@@ -1211,8 +1270,8 @@ function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbo
       getRow: (i) => document.querySelector<HTMLElement>(`[data-picker-idx="${i}"]`),
     })) return true
     if (e.key === 'Enter' || e.key === 'Tab') {
-      if (list.length > 0) {
-        const idx = Math.min(Math.max(mentionIndex, 0), list.length - 1)
+      if (list.length > 0 && mentionIndex >= 0) {
+        const idx = Math.min(mentionIndex, list.length - 1)
         commitPicker(list[idx].id, false)
         return true
       }
@@ -1355,13 +1414,13 @@ function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbo
   // while visible and remembered), so the same composer adapts to a wide view,
   // a half, or a third without a breakpoint.
   const collapseOrder = loneTarget
-    ? (ctxPercent !== null ? ['stop', 'mention', 'pct', 'model'] : ['stop', 'mention', 'model'])
-    : ['stop', 'mention']
+    ? (ctxPercent !== null ? ['command', 'mention', 'pct', 'model'] : ['command', 'mention', 'model'])
+    : ['command', 'mention']
   const isCollapsed = (key: string) => {
     const i = collapseOrder.indexOf(key)
     return i >= 0 && i < collapsedCount
   }
-  const hideStop = isCollapsed('stop')
+  const hideCommand = isCollapsed('command')
   const hideMention = isCollapsed('mention')
   const hidePct = isCollapsed('pct')
   const hideModel = isCollapsed('model')
@@ -1381,7 +1440,7 @@ function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbo
     })
     const rowW = row.clientWidth
     if (rowW <= 0) return
-    const stopW = w.stop ?? 0
+    const commandW = w.command ?? 0
     const send = w.send ?? 0
     const more = w.more ?? 30
     const mentionW = w.mention ?? 0
@@ -1390,8 +1449,8 @@ function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbo
     const pctW = w.pct ?? 0
     const chipW = w.chip ?? 0
     const order = loneTarget
-      ? (ctxPercent !== null ? ['stop', 'mention', 'pct', 'model'] : ['stop', 'mention', 'model'])
-      : ['stop', 'mention']
+      ? (ctxPercent !== null ? ['command', 'mention', 'pct', 'model'] : ['command', 'mention', 'model'])
+      : ['command', 'mention']
     const needFor = (n: number) => {
       const hidden = new Set(order.slice(0, n))
       let total = 0
@@ -1407,7 +1466,7 @@ function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbo
         items++
       }
       if (!hidden.has('mention')) { total += mentionW; items++ }
-      if (!hidden.has('stop')) { total += stopW; items++ }
+      if (!hidden.has('command')) { total += commandW; items++ }
       if (n > 0) { total += more; items++ }
       total += send
       items++
@@ -1794,22 +1853,50 @@ function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbo
     return programDescendantMatches(menuQ)
   })
 
-  // The slash root adds an attachment entry beside skills and programs: both
-  // are ways to add a resource to the message. The Experience button's own
-  // menu keeps only skills/programs.
-  const attachOption: PickerOption = {
-    id: 'attach',
-    label: t('slash.attach'),
-    description: t('slash.attach.desc'),
-    hint: t('talk.attach.add'),
-  }
-  const attachMatches = !menuQ ||
-    attachOption.label.toLowerCase().includes(menuQ) ||
-    (attachOption.description ?? '').toLowerCase().includes(menuQ) ||
-    'attach'.includes(menuQ) || 'file'.includes(menuQ) || 'upload'.includes(menuQ)
-  // The @ picker now carries workers AND experience (skills/programs), so the
-  // slash root is only the attachment entry -- one reference namespace.
-  const slashRootOptions: PickerOption[] = attachMatches ? [attachOption] : []
+  // The slash root lists direct control commands. Resource references live
+  // in the @ picker (workers, skills, programs, attachments); these entries
+  // dispatch an event and never become draft text.
+  const slashCommands: Array<{
+    id: SlashCommand
+    label: string
+    sublabel: string
+    description: string
+    keywords: string
+  }> = [
+    {
+      id: 'continue',
+      label: t('slash.continue'),
+      sublabel: 'worker.input',
+      description: t('slash.continue.desc'),
+      keywords: 'continue resume 继续',
+    },
+    {
+      id: 'stop',
+      label: t('slash.stop'),
+      sublabel: 'worker.abort',
+      description: t('slash.stop.desc'),
+      keywords: 'stop abort 停止',
+    },
+    {
+      id: 'compact',
+      label: t('slash.compact'),
+      sublabel: 'context.compress',
+      description: t('slash.compact.desc'),
+      keywords: 'compact compress 压缩',
+    },
+  ]
+  const slashRootOptions: PickerOption[] = slashCommands
+    .filter(c => !menuQ
+      || c.label.toLowerCase().includes(menuQ)
+      || c.sublabel.toLowerCase().includes(menuQ)
+      || c.description.toLowerCase().includes(menuQ)
+      || c.keywords.toLowerCase().includes(menuQ))
+    .map(c => ({
+      id: 'command:' + c.id,
+      label: c.label,
+      sublabel: c.sublabel,
+      description: c.description,
+    }))
 
   const programEmptyMessage = (total: number) => {
     if (programsState.status === 'loading' || programsState.status === 'idle') return t('talk.program.loading')
@@ -1879,8 +1966,8 @@ function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbo
     }
   }
   const menuOptionIds = menuPage.options.map(o => o.id)
-  const menuActiveIndex = menuOptionIds.length > 0
-    ? Math.min(Math.max(menuIndex, 0), menuOptionIds.length - 1)
+  const menuActiveIndex = menuOptionIds.length > 0 && menuIndex >= 0
+    ? Math.min(menuIndex, menuOptionIds.length - 1)
     : -1
   // Slash root ([]) shows skills/programs directly; the next page is two deep
   // (['experience', 'skills'|'programs']), so both sources allow back past 1.
@@ -2262,7 +2349,7 @@ function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbo
             if (menuOpen) closeSlashMenu()
             setPickerFor('target')
             setPickerQuery('')
-            setMentionIndex(0)
+            setMentionIndex(-1)
             anchorAbove(e.currentTarget)
             setPickerOpen(v => !v)
           }}
@@ -2530,7 +2617,7 @@ function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbo
               header={targetPrompt ? t('talk.targetPrompt.title') : ''}
               options={pickList}
               selectedIds={checkedTargets}
-              activeIndex={pickList.length > 0 ? Math.min(Math.max(mentionIndex, 0), pickList.length - 1) : -1}
+              activeIndex={pickList.length > 0 && mentionIndex >= 0 ? Math.min(mentionIndex, pickList.length - 1) : -1}
               onActiveIndexChange={setMentionIndex}
               onSelect={(id) => commitPicker(id, true)}
               width={isMobile ? 480 : 280}
@@ -2646,8 +2733,39 @@ function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbo
           {'@ ' + t('talk.mention')}
         </span>
         )}
-        {/* Narrow pane: everything that is not Stop/Send here. Attach is
-            still one press away, in one small menu. */}
+        {/* Mirror of the @ mention button: the same bordered trigger opens
+            the slash-command menu above it. In a narrow pane it folds into
+            the More menu instead. */}
+        {!hideCommand && (
+        <span
+          data-w="command"
+          data-picker-trigger="command"
+          className="btn-hover"
+          onClick={(e) => {
+            e.stopPropagation()
+            if (menuOpen && menuSource === 'button') {
+              closeSlashMenu()
+              return
+            }
+            openCommandButtonMenu(e.currentTarget.getBoundingClientRect())
+          }}
+          title={t('talk.command.tooltip')}
+          aria-haspopup="listbox"
+          aria-expanded={menuOpen && menuSource === 'button'}
+          style={{
+            cursor: 'pointer', userSelect: 'none',
+            color: menuOpen && menuSource === 'button' ? colors.text : colors.textDim,
+            fontSize: actionFont, lineHeight: '20px',
+            padding: '4px 10px',
+            border: '1px solid ' + (menuOpen && menuSource === 'button' ? colors.accent : colors.border),
+            borderRadius: 'var(--niq-control-radius)', whiteSpace: 'nowrap', flexShrink: 0,
+          }}
+        >
+          {'/ ' + t('talk.command')}
+        </span>
+        )}
+        {/* Narrow pane: everything that is not the command/mention triggers
+            and Send here. Attach is still one press away, in one small menu. */}
         {hasCollapsed && (
           <div data-w="more" style={{ position: 'relative', display: 'inline-block' }}>
             <span
@@ -2703,52 +2821,18 @@ function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbo
                       setPickerOpen(true)
                     },
                   }] : []),
-                  ...(hideStop ? [{
-                    label: t('talk.input.stop'),
-                    onSelect: () => onAbort(),
+                  ...(hideCommand ? [{
+                    label: t('talk.command'),
+                    onSelect: () => {
+                      if (!moreAt) return
+                      setMoreOpen(false)
+                      openCommandButtonMenu(moreAt)
+                    },
                   }] : []),
                 ]}
               />
             )}
-            {menuOpen && menuSource === 'button' && (
-              <div style={{ position: 'absolute', right: 0, bottom: '100%', marginBottom: 4, zIndex: 100 }}>
-                <SlashMenu
-                  page={menuPage}
-                  query={menuQuery}
-                  onQueryChange={(v) => { setMenuQuery(v); setMenuIndex(0) }}
-                  activeIndex={menuActiveIndex}
-                  onActiveIndexChange={setMenuIndex}
-                  onBack={menuCanGoBack ? menuBack : undefined}
-                  backLabel={t('talk.skill.back')}
-                  onClose={closeSlashMenuAndFocus}
-                  onDismiss={closeSlashMenu}
-                  onEmptyBackspace={dismissSlashMenuOnEmptyBackspace}
-                  width={320}
-                />
-              </div>
-            )}
           </div>
-        )}
-        {/* Stop sits left of the split Send/mode control on the right. */}
-        {!hideStop && (
-        <button
-          data-w="stop"
-          onClick={onAbort}
-          className="btn-stop"
-          style={{
-            background: 'none',
-            color: colors.textDim,
-            border: '1px solid ' + colors.border,
-            padding: '4px 8px',
-            borderRadius: 'var(--niq-control-radius)',
-            cursor: 'pointer',
-            fontSize: actionFont,
-            lineHeight: '20px',
-            flexShrink: 0,
-          }}
-        >
-          {t('talk.input.stop')}
-        </button>
         )}
         {/* Send and mode are one split control: the main button sends with the
             current mode, and the arrow's small right-hand segment opens the
@@ -2868,11 +2952,10 @@ function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbo
         </div>
       </div>
       </div>
-      {/* Slash-triggered command menu: floats beside the slash character in
-          the composer. It starts at the generic command root; selecting a
-          command drills into its own pages (currently Experience → skill /
-          program). */}
-      {menuOpen && menuSource === 'slash' && (
+      {/* Command menu: floats beside a typed "/" (source 'slash') or above
+          the "/ 命令" button (source 'button'). Both share the same root
+          command page and anchored panel. */}
+      {menuOpen && (
         <SlashMenu
           page={menuPage}
           query={menuQuery}
