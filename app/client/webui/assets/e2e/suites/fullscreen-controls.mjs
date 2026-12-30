@@ -16,6 +16,13 @@ export default async function run({ check, log }) {
     await page.waitFor(`!!document.querySelector('[data-response-card]')`, 20000)
     await page.wait(800)
 
+    // Reply action buttons (copy / full screen) follow the same global control
+    // radius as the rest of the compact controls.
+    const radius = await page.js(`getComputedStyle(document.documentElement).getPropertyValue('--niq-control-radius').trim()`)
+    const actions = await page.js(`(() => [...document.querySelectorAll('[data-response-actions] [role="button"]')].map(e => ({ text: e.textContent.trim(), radius: getComputedStyle(e).borderRadius, tl: getComputedStyle(e).borderTopLeftRadius })))()`)
+    check(/^\d+(\.\d+)?px$/.test(radius) && parseFloat(radius) > 0, 'global control radius variable is defined', radius)
+    check(actions.length > 0 && actions.every(a => a.radius === radius && a.tl === radius), 'reply copy/full-screen action buttons use the global control radius', actions)
+
     // Open full screen on the tallest answer (so the reader scrolls).
     const opened = await page.js(`(() => {
       const cards = [...document.querySelectorAll('[data-response-card]')]
@@ -58,7 +65,7 @@ export default async function run({ check, log }) {
         fontText: fontBtn.textContent.trim(),
         fontBg: fcs.backgroundColor, fontBorder: fcs.borderTopWidth + ' ' + fcs.borderTopStyle + ' ' + fcs.borderTopColor,
         fontRadius: fcs.borderTopLeftRadius, fontColor: fcs.color,
-        closeBg: ccs.backgroundColor, closeBorder: ccs.borderTopWidth,
+        closeBg: ccs.backgroundColor, closeBorder: ccs.borderTopWidth, closeRadius: ccs.borderTopLeftRadius,
         fontH: Math.round(fr.height), closeH: Math.round(cr.height),
         rect: { x: fr.left + fr.width / 2, y: fr.top + fr.height / 2, top: Math.round(fr.top), bottom: Math.round(fr.bottom) },
         hitIsButton: hit === fontBtn || fontBtn.contains(hit),
@@ -73,7 +80,7 @@ export default async function run({ check, log }) {
     check(opaque(ctl.fontBg), 'font-size button has an opaque background colour (not transparent text over content)', ctl.fontBg)
     check(ctl.fontBg === ctl.closeBg, 'font-size button uses the same surface colour as the close button', { font: ctl.fontBg, close: ctl.closeBg })
     check(ctl.fontBorder.startsWith('1px solid') && ctl.closeBorder === '1px', 'font-size button has the same 1px border as the close button', { font: ctl.fontBorder, close: ctl.closeBorder })
-    check(ctl.fontRadius === '0px' && Math.abs(ctl.fontH - ctl.closeH) <= 1, 'font-size button matches the close button height and sharp corners', { fontH: ctl.fontH, closeH: ctl.closeH, radius: ctl.fontRadius })
+    check(ctl.fontRadius === radius && ctl.closeRadius === radius && Math.abs(ctl.fontH - ctl.closeH) <= 1, 'font-size button matches the close button height and shared control radius', { fontH: ctl.fontH, closeH: ctl.closeH, radius: ctl.fontRadius, closeRadius: ctl.closeRadius, expected: radius })
     check(/^rgb\(/.test(ctl.fontColor) && ctl.fontColor !== ctl.fontBg, 'label colour contrasts with the button surface', { color: ctl.fontColor, bg: ctl.fontBg })
     check(ctl.hitIsButton, 'the font-size button is the top hit target over scrolled content')
 

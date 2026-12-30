@@ -74,7 +74,7 @@ export function FullscreenSizeControl({
           // Same opaque chrome as the close button beside it: the controls sit
           // over the scrolling reply, so plain text would vanish wherever a
           // line of content passes underneath.
-          padding: '1px 8px', borderRadius: 0, userSelect: 'none', whiteSpace: 'nowrap',
+          padding: '1px 8px', borderRadius: 'var(--niq-control-radius)', userSelect: 'none', whiteSpace: 'nowrap',
           lineHeight: '20px', display: 'inline-flex', alignItems: 'center',
           background: colors.bg, border: '1px solid ' + colors.border,
         }}
@@ -235,7 +235,7 @@ export default function FullscreenReader({
           className="btn-hover"
           style={{
             cursor: 'pointer', userSelect: 'none',
-            border: '1px solid ' + colors.border, borderRadius: 0,
+            border: '1px solid ' + colors.border, borderRadius: 'var(--niq-control-radius)',
             padding: '1px 8px', lineHeight: '20px',
             fontSize: fontSizes.sm, color: colors.textDim,
             background: colors.bg,

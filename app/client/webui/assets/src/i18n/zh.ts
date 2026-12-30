@@ -871,6 +871,11 @@ export const zh: Record<StringKey, string> = {
   'mermaid.copyFailed': '复制失败',
   'mermaid.wheelZoom': '滚轮缩放',
   'mermaid.wheelZoomHint': '开启后无需按键直接用滚轮缩放图表',
+  'mermaid.position': '按钮位置',
+  'mermaid.corner.topLeft': '左上角',
+  'mermaid.corner.topRight': '右上角',
+  'mermaid.corner.bottomLeft': '左下角',
+  'mermaid.corner.bottomRight': '右下角',
 
   'payload.copy.tooltip': '复制原始载荷到剪贴板',
   'payload.copied': '已复制',

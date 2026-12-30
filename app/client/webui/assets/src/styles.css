@@ -1,5 +1,12 @@
 /* One shadow for every floating menu / dropdown / popover / tooltip card. */
-:root { --niq-popup-shadow: 0 8px 24px rgba(0, 0, 0, 0.38); --niq-drawer-shadow: -8px 0 24px rgba(0, 0, 0, 0.38); }
+:root {
+  --niq-popup-shadow: 0 8px 24px rgba(0, 0, 0, 0.38);
+  --niq-drawer-shadow: -8px 0 24px rgba(0, 0, 0, 0.38);
+  /* One corner radius for buttons, fields and compact toolbars (composer,
+     response actions, diagram/table toolbars). Tune this value to restyle
+     all of them together. */
+  --niq-control-radius: 5px;
+}
 
 /* Selected text uses the active scheme's accent as a translucent tint. The
    colour is set on :root from the palette so it also covers portals (menus,
@@ -270,29 +277,31 @@ html, body {
 .dropdown-opt:hover { background: rgba(128,128,128,0.15) !important; }
 .btn-send:hover { opacity: 0.75; }
 .btn-stop:hover { opacity: 0.75; }
-/* Split send + mode arrow: the left half keeps the send affordance while the
-   right segment is the mode dropdown. The composer's controls are all sharp
-   (no rounded corners), matching the rest of the input box. */
-.btn-send-split-main { border-radius: 0 !important; }
-.btn-send-split-arrow { border-radius: 0 !important; }
 .btn-send-split-arrow:hover { opacity: 0.75; }
 
 /* ── Controls: one small radius ──
-   Fields and buttons share the same 4px corner, so an input + button row has
-   one outline language. Native controls carry their own inline styles from the
-   components (and from future ones), so these rules have to win outright.
-   Containers (cards, dialogs, popovers) keep their own radius decisions.
-   Only real <button> elements are matched: role="button" is also used for
-   clickable rows and collapsible blocks, which are containers, not buttons. */
-input, textarea, select { border-radius: 4px !important; }
-button { border-radius: 4px !important; }
+   Fields and buttons share the same --niq-control-radius corner, so an input +
+   button row has one outline language. Native controls carry their own inline
+   styles from the components (and from future ones), so these rules have to
+   win outright. Containers (cards, dialogs, popovers) keep their own radius
+   decisions. Only real <button> elements are matched: role="button" is also
+   used for clickable rows and collapsible blocks, which are containers, not
+   buttons. */
+input, textarea, select { border-radius: var(--niq-control-radius) !important; }
+button { border-radius: var(--niq-control-radius) !important; }
 /* Pill switches are real <button> elements for direct click handling; opt out
-   of the global 4px button corners so the 18px-tall track stays a pill. */
+   of the global button corners so the 18px-tall track stays a pill. */
 button.niq-switch { border-radius: 9px !important; }
 /* Conversation content blocks/controls (tables, Mermaid, full-screen readers)
-   and the composer's controls use square corners, overriding the global
-   button rounding. `[data-niq-sharp]` marks such a surface. */
-.talk-scroll button, [data-niq-sharp] button { border-radius: 0 !important; }
+   and the composer's controls also use the shared control radius (the
+   `[data-niq-sharp]` marker just lets them share the same native-button rule
+   instead of the default container radius). */
+.talk-scroll button, [data-niq-sharp] button { border-radius: var(--niq-control-radius) !important; }
+/* Split send + mode arrow: the left half keeps the send affordance while the
+   right segment is the mode dropdown. Only the outer corners round, so the
+   two halves still read as one control. */
+[data-niq-sharp] button.btn-send-split-main { border-radius: var(--niq-control-radius) 0 0 var(--niq-control-radius) !important; }
+[data-niq-sharp] button.btn-send-split-arrow { border-radius: 0 var(--niq-control-radius) var(--niq-control-radius) 0 !important; }
 /* A control that is a circle by design (the floating jump-to-bottom arrows):
    the global button rule above must not square it off. */
 button.btn-round { border-radius: 50% !important; }

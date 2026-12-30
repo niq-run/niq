@@ -1,10 +1,9 @@
-// Composer (input box): every control inside it is square (no rounded
-// corners) — target chip, mention button, stop, the split send + mode arrow,
-// the expand chevron and any staged-attachment chips — unified with the
-// conversation's sharp content controls. Popup panels keep their own radius.
+// Composer (input box): its controls share the global --niq-control-radius
+// corner — target chip, mention button, stop, the split send + mode arrow and
+// the expand chevron. Popup panels keep their own larger radius.
 import { openBrowserPage, openTalk, clickAt, pressEscape, mouseMove } from '../lib/harness.mjs'
 
-export const meta = { name: 'composer-controls', description: 'composer controls are square; mode dropdown opens on arrow hover with an upward chevron' }
+export const meta = { name: 'composer-controls', description: 'composer controls share the global control radius; mode dropdown opens on arrow hover with an upward chevron' }
 
 export default async function run({ check, log }) {
   const page = await openBrowserPage({ width: 1440, height: 1000 })
@@ -13,36 +12,46 @@ export default async function run({ check, log }) {
     await page.waitFor(`!!document.querySelector('.cm-content')`, 12000)
     await page.wait(300)
 
+    const radius = await page.js(`getComputedStyle(document.documentElement).getPropertyValue('--niq-control-radius').trim()`)
     const collect = () => page.js(`(() => {
       const root = document.querySelector('[data-niq-sharp]:not([role])')
       if (!root) return { error: 'no composer root' }
-      const row = [...root.querySelectorAll('button, [data-w], [data-picker-trigger]')].map(e => ({
-        tag: e.tagName,
-        ident: e.getAttribute('data-w') || e.getAttribute('data-picker-trigger') || (typeof e.className === 'string' ? e.className : '') || (e.getAttribute('title') || ''),
-        cls: typeof e.className === 'string' ? e.className : '',
-        radius: getComputedStyle(e).borderRadius,
-        text: (e.textContent || '').trim().slice(0, 14),
-      }))
+      const row = [...root.querySelectorAll('button, [data-w], [data-picker-trigger]')].map(e => {
+        const cs = getComputedStyle(e)
+        return {
+          tag: e.tagName,
+          ident: e.getAttribute('data-w') || e.getAttribute('data-picker-trigger') || (typeof e.className === 'string' ? e.className : '') || (e.getAttribute('title') || ''),
+          cls: typeof e.className === 'string' ? e.className : '',
+          radius: cs.borderRadius,
+          tl: cs.borderTopLeftRadius, tr: cs.borderTopRightRadius,
+          bl: cs.borderBottomLeftRadius, br: cs.borderBottomRightRadius,
+          text: (e.textContent || '').trim().slice(0, 14),
+        }
+      })
       return { row }
     })()`)
     const info = await collect()
-    log('composer controls:', JSON.stringify(info.row.map((r) => ({ id: r.ident, r: r.radius, text: r.text }))))
+    log('composer controls:', JSON.stringify({ radius, row: info.row.map((r) => ({ id: r.ident, r: r.radius, text: r.text })) }))
     check(!info.error, 'composer root found', info.error)
     if (info.error) return
+    check(/^\d+(\.\d+)?px$/.test(radius) && parseFloat(radius) > 0, 'global control radius variable is defined', radius)
 
     const byId = (id) => info.row.find((r) => r.ident === id)
-    for (const id of ['chip', 'mention', 'stop', 'send']) {
+    for (const id of ['chip', 'mention', 'stop']) {
       const c = byId(id)
-      check(!!c && c.radius === '0px', `${id} control has square corners`, c)
+      check(!!c && c.radius === radius, `${id} control uses the global control radius`, c)
     }
-    check(info.row.filter((r) => r.tag === 'BUTTON').every((r) => r.radius === '0px'), 'every real button in the composer (stop, send, mode arrow, expand chevron) is square', info.row.filter((r) => r.tag === 'BUTTON'))
     const sendMain = info.row.find((r) => r.cls.includes('btn-send-split-main'))
     const sendArrow = info.row.find((r) => r.cls.includes('btn-send-split-arrow'))
-    check(!!sendMain && sendMain.radius === '0px' && !!sendArrow && sendArrow.radius === '0px', 'both halves of the split send/mode control are square', { main: sendMain && sendMain.radius, arrow: sendArrow && sendArrow.radius })
-    check(info.row.every((r) => r.radius === '0px'), 'no rounded control remains inside the input box', info.row.filter((r) => r.radius !== '0px'))
+    check(!!sendMain && sendMain.tl === radius && sendMain.bl === radius && sendMain.tr === '0px' && sendMain.br === '0px', 'send half rounds only its outer corners', sendMain)
+    check(!!sendArrow && sendArrow.tr === radius && sendArrow.br === radius && sendArrow.tl === '0px' && sendArrow.bl === '0px', 'mode arrow rounds only its outer corners', sendArrow)
+    const otherButtons = info.row.filter((r) => r.tag === 'BUTTON' && !r.cls.includes('btn-send-split'))
+    check(otherButtons.length > 0 && otherButtons.every((r) => r.radius === radius), 'every other real button in the composer (stop, expand chevron) uses the global control radius', otherButtons)
+    const expand = otherButtons.find((r) => r.ident === '展开输入框' || r.ident === '折叠输入框')
+    check(!!expand && expand.radius === radius, 'expand/collapse input button uses the global control radius', expand)
 
-    // The target picker still opens from the square chip (and its panel is
-    // portaled out of the sharp scope, keeping its own popup surface).
+    // The target picker still opens from the rounded chip (and its panel is
+    // portaled out of the composer, keeping its own larger popup surface).
     const chip = await page.js(`(() => { const el = document.querySelector('[data-picker-trigger="target"]'); const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 } })()`)
     await clickAt(page, chip.x, chip.y)
     await page.wait(250)

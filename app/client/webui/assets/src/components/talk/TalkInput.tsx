@@ -2149,7 +2149,7 @@ function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbo
         band
         onClick={(e) => { e.stopPropagation(); onOpenDetail?.(loneTarget) }}
         title={t('badge.menu.detail')}
-        style={{ color: colors.accent, whiteSpace: 'nowrap', borderRadius: 0 }}
+        style={{ color: colors.accent, whiteSpace: 'nowrap', borderRadius: 'var(--niq-control-radius)' }}
       >
         @{nameOf(loneTarget)}
       </TextButton>
@@ -2165,7 +2165,7 @@ function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbo
             toggleModelOpen()
           }}
           title={t('talk.target.modelTooltip', { name: nameOf(loneTarget) })}
-          style={{ borderRadius: 0 }}
+          style={{ borderRadius: 'var(--niq-control-radius)' }}
         >
           {modelBusy && !modelInfo ? (
             <span className="niq-spinner" style={{ width: 11, height: 11, borderWidth: 1.5, borderColor: colors.textDimmed, borderTopColor: 'transparent' }} />
@@ -2231,7 +2231,7 @@ function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbo
             setCtxAnchor((prev) => prev ? null : { left: r.left, right: r.right, top: r.top, bottom: r.bottom })
           }}
           title={t('talk.usage.tooltipLast')}
-          style={{ fontVariantNumeric: 'tabular-nums', borderRadius: 0 }}
+          style={{ fontVariantNumeric: 'tabular-nums', borderRadius: 'var(--niq-control-radius)' }}
         >
           {Math.round(ctxPercent)}%
         </TextButton>
@@ -2273,7 +2273,7 @@ function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbo
             display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: actionFont, lineHeight: '20px',
             color: recipients.length > 0 ? colors.accent : colors.textDimmed,
             border: '1px solid ' + (recipients.length > 0 ? colors.accentBorder : colors.border),
-            borderRadius: 0, padding: '4px 10px', cursor: 'pointer', userSelect: 'none',
+            borderRadius: 'var(--niq-control-radius)', padding: '4px 10px', cursor: 'pointer', userSelect: 'none',
             // A narrow pane squeezes the chip, never the controls beside it.
             minWidth: 0,
           }}
@@ -2316,7 +2316,7 @@ function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbo
               marginLeft: 6, minWidth: 0, flexShrink: 1,
               fontSize: actionFont, lineHeight: '20px',
               color: colors.warn,
-              border: '1px solid ' + colors.warn, borderRadius: 0,
+              border: '1px solid ' + colors.warn, borderRadius: 'var(--niq-control-radius)',
               padding: '4px 10px', userSelect: 'none',
             }}
           >
@@ -2352,9 +2352,9 @@ function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbo
         dragDepth.current = 0
         setDragging(false)
       }}
-      // The composer's controls are square throughout: every real <button>
-      // inside opts out of the global 4px rounding via [data-niq-sharp], and
-      // the span-based triggers set borderRadius 0 themselves.
+      // The composer's controls share the global --niq-control-radius corner:
+      // real <button>s take it via [data-niq-sharp], and the span-based
+      // triggers set the same variable themselves.
       data-niq-sharp=""
       // flexShrink 0: a taller input box takes its room from the message
       // list above, never from the input itself.
@@ -2397,9 +2397,7 @@ function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbo
             width={isMobile ? 30 : GRIP_LENGTH}
             height={isMobile ? 18 : GRIP_THICKNESS}
             halo={colors.inputBg}
-            // Sharp like the composer's other controls (the shared chevron
-            // keeps its rounded default for the sidebar edge grip).
-            style={{ position: 'absolute', top: 6, right: 0, zIndex: 3, borderRadius: 0 }}
+            style={{ position: 'absolute', top: 6, right: 0, zIndex: 3 }}
           />
         )}
       </div>
@@ -2642,7 +2640,7 @@ function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbo
             fontSize: actionFont, lineHeight: '20px',
             padding: '4px 10px',
             border: '1px solid ' + (pickerOpen && pickerFor === 'text' ? colors.accent : colors.border),
-            borderRadius: 0, whiteSpace: 'nowrap', flexShrink: 0,
+            borderRadius: 'var(--niq-control-radius)', whiteSpace: 'nowrap', flexShrink: 0,
           }}
         >
           {'@ ' + t('talk.mention')}
@@ -2666,7 +2664,7 @@ function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbo
               style={{
                 display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: actionFont, lineHeight: '20px',
                 color: moreOpen ? colors.text : colors.textDim,
-                border: '1px solid ' + (moreOpen ? colors.accent : colors.border), borderRadius: 0,
+                border: '1px solid ' + (moreOpen ? colors.accent : colors.border), borderRadius: 'var(--niq-control-radius)',
                 padding: '4px 8px',
                 cursor: 'pointer', userSelect: 'none', flexShrink: 0,
               }}
@@ -2742,7 +2740,7 @@ function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbo
             color: colors.textDim,
             border: '1px solid ' + colors.border,
             padding: '4px 8px',
-            borderRadius: 0,
+            borderRadius: 'var(--niq-control-radius)',
             cursor: 'pointer',
             fontSize: actionFont,
             lineHeight: '20px',

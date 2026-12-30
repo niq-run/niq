@@ -112,7 +112,7 @@ function TurnChip({ turnUsage, colors, t }: {
           fontSize: fontSizes.xs, color: colors.textDimmed,
           whiteSpace: 'nowrap', fontStyle: 'normal', userSelect: 'none',
           fontVariantNumeric: 'tabular-nums',
-          cursor: canOpen ? 'pointer' : undefined, borderRadius: 4,
+          cursor: canOpen ? 'pointer' : undefined, borderRadius: 'var(--niq-control-radius)',
         }}
       >
         {t('turn.summary', {
@@ -358,7 +358,7 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
             style={{
               flex: 1, minWidth: 0,
               display: 'flex', alignItems: 'center', gap: 8,
-              marginLeft: -6, padding: '2px 6px', borderRadius: 4,
+              marginLeft: -6, padding: '2px 6px', borderRadius: 'var(--niq-control-radius)',
               cursor: 'pointer', userSelect: 'none', overflow: 'hidden', whiteSpace: 'nowrap',
               fontSize: fontSizes.base, lineHeight: 1.5, color: colors.textDim,
             }}

@@ -67,7 +67,7 @@ export default function FullscreenCorner({ onSend, onClose, position = 'fixed' }
         }
       }}
       style={{
-        cursor: 'pointer', height: 32, padding: '0 12px', borderRadius: 0,
+        cursor: 'pointer', height: 32, padding: '0 12px', borderRadius: 'var(--niq-control-radius)',
         display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
         background: colors.bg,
         border: '1px solid ' + colors.accent,
