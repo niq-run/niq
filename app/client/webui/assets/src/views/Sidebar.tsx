@@ -283,6 +283,81 @@ function SwapDivider({ onSwap, colors, label, x }: { onSwap: () => void; colors:
   )
 }
 
+// The first mount in a workspace's declared params is its primary mount: the
+// directory relative paths resolve against. The declaration is the durable
+// mount list (mount.add/remove patch it), so the sidebar needs no extra fetch.
+function primaryMountDir(w?: WorkerInfo): string | undefined {
+  const raw = w?.params?.mounts
+  if (!Array.isArray(raw)) return undefined
+  for (const m of raw) {
+    if (typeof m === 'string' && m.trim() !== '') return m.trim()
+  }
+  return undefined
+}
+
+// The primary mount shown at the right of a workspace group's branch line.
+// When the path is wider than its slot, the line is packed against the right
+// edge so the meaningful tail stays visible; the hidden beginning fades out
+// through a mask instead of cutting hard mid-glyph.
+const WorkspaceMountDir = memo(function WorkspaceMountDir({
+  dir, copied, color, onMouseEnter, onMouseLeave, onMouseDown, onClick,
+}: {
+  dir: string
+  copied: boolean
+  color: string
+  onMouseEnter: (e: ReactMouseEvent<HTMLElement>) => void
+  onMouseLeave: () => void
+  onMouseDown: (e: ReactMouseEvent<HTMLElement>) => void
+  onClick: (e: ReactMouseEvent<HTMLElement>) => void
+}) {
+  const boxRef = useRef<HTMLSpanElement>(null)
+  const textRef = useRef<HTMLSpanElement>(null)
+  const [clipped, setClipped] = useState(false)
+  useLayoutEffect(() => {
+    const box = boxRef.current
+    const text = textRef.current
+    if (!box || !text) return
+    const measure = () => {
+      const next = text.scrollWidth > box.clientWidth + 0.5
+      setClipped((prev) => (prev === next ? prev : next))
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', measure)
+      return () => window.removeEventListener('resize', measure)
+    }
+    const ro = new ResizeObserver(measure)
+    ro.observe(box)
+    ro.observe(text)
+    return () => ro.disconnect()
+  }, [dir])
+  const fade = 'linear-gradient(to right, transparent 0, #000 12px, #000 100%)'
+  return (
+    <span
+      ref={boxRef}
+      role="button"
+      aria-label={dir}
+      data-workspace-mount-dir=""
+      data-workspace-mount-clipped={clipped ? 'true' : undefined}
+      data-workspace-mount-copied={copied ? 'true' : undefined}
+      onMouseEnter={onMouseEnter}
+      onMouseLeave={onMouseLeave}
+      onMouseDown={onMouseDown}
+      onClick={onClick}
+      style={{
+        flex: '0 0 auto', minWidth: 0, maxWidth: '48%', marginLeft: 'auto',
+        display: 'flex', justifyContent: 'flex-end', overflow: 'hidden',
+        color, fontSize: fontSizes.xs, lineHeight: '16px',
+        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+        whiteSpace: 'nowrap', cursor: 'pointer',
+        ...(clipped ? { maskImage: fade, WebkitMaskImage: fade } : null),
+      }}
+    >
+      <span ref={textRef} style={{ flexShrink: 0, whiteSpace: 'nowrap' }}>{dir}</span>
+    </span>
+  )
+})
+
 function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, filterWorkers, onToggleFilterWorker, workers, workspaceBranches = {}, talkWorkers, onToggleWorker, onSelectOnlyWorker, onSelectOnlyFilterWorker, unreadWorkers, onClearWorkerUnread, onClearTalkWorkers, onClearFilterWorkers, mode, project, onOpenResources, fromProject, onReturnToProject, panel, onSelectPanel, archived, isMobile, open, onNavigate, onHideSidebar, onWidthChange, onResizingChange, collapsed = false, pendingApprovals = 0, notifyPermission = 'unsupported', notifyOn = false, onToggleNotify, notifySound = true, onSetNotifySound, notifyTone = 'chime', onSetNotifyTone, onMention, onOpenDetail, onOpenEvent, onOpenInSplit, onOpenInPane, onOpenDetailInSplit, onOpenDetailInPane, onOpenFilePreview, activeDetailId, onSelectDetailWorker, splitShown = false, onRefreshWorkers, onKeyboardFocusWorker }: SidebarProps) {
   const {
     dark, mode: themeMode, setMode: setThemeMode, colors,
@@ -870,27 +945,42 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
       copiedBranchTimerRef.current = window.setTimeout(() => setCopiedBranchId((cur) => (cur === workspaceId ? null : cur)), 1200)
     }).catch(() => {})
   }
-  // Hover hint for the branch copy pill: same floating tip surface as the
-  // avatar badge, portalled so the sidebar's scroll clip cannot cut it off.
-  const [branchTip, setBranchTip] = useState<{
-    id: string; branch?: string; repos?: WorkspaceBranchRepo[]
+  // Workspace whose primary mount directory was just clicked: mirrors the
+  // branch copy feedback, tinting the path and showing a copied label in its
+  // floating hint without changing the path's layout.
+  const [copiedMountId, setCopiedMountId] = useState<string | null>(null)
+  const copiedMountTimerRef = useRef<number | undefined>(undefined)
+  useEffect(() => () => window.clearTimeout(copiedMountTimerRef.current), [])
+  const copyWorkspaceMount = (workspaceId: string, dir: string) => {
+    void copyText(dir).then(() => {
+      setCopiedMountId(workspaceId)
+      window.clearTimeout(copiedMountTimerRef.current)
+      copiedMountTimerRef.current = window.setTimeout(() => setCopiedMountId((cur) => (cur === workspaceId ? null : cur)), 1200)
+    }).catch(() => {})
+  }
+  // Hover hint for the branch copy pill and the primary mount directory: same
+  // floating tip surface as the avatar badge, portalled so the sidebar's
+  // scroll clip cannot cut it off.
+  const [headerTip, setHeaderTip] = useState<{
+    kind: 'branch' | 'mount'
+    id: string; branch?: string; repos?: WorkspaceBranchRepo[]; dir?: string
     left?: number; right?: number; top?: number; bottom?: number
   } | null>(null)
-  const [branchTipMounted, setBranchTipMounted] = useState(false)
-  const [branchTipVisible, setBranchTipVisible] = useState(false)
+  const [headerTipMounted, setHeaderTipMounted] = useState(false)
+  const [headerTipVisible, setHeaderTipVisible] = useState(false)
   useEffect(() => {
-    if (branchTip) {
-      setBranchTipMounted(true)
-      const raf = requestAnimationFrame(() => setBranchTipVisible(true))
+    if (headerTip) {
+      setHeaderTipMounted(true)
+      const raf = requestAnimationFrame(() => setHeaderTipVisible(true))
       return () => cancelAnimationFrame(raf)
     }
-    setBranchTipVisible(false)
-    const timer = window.setTimeout(() => setBranchTipMounted(false), 160)
+    setHeaderTipVisible(false)
+    const timer = window.setTimeout(() => setHeaderTipMounted(false), 160)
     return () => window.clearTimeout(timer)
-  }, [branchTip])
+  }, [headerTip])
   useEffect(() => {
-    if (!branchTip) return
-    const close = () => setBranchTip(null)
+    if (!headerTip) return
+    const close = () => setHeaderTip(null)
     // Only the sidebar's own scrolling (or the page moving) can detach the
     // tip; a talk-pane scroll leaves the header where it is.
     const onScroll = (e: Event) => {
@@ -903,23 +993,29 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
       window.removeEventListener('scroll', onScroll, true)
       window.removeEventListener('resize', close)
     }
-  }, [branchTip])
-  const showBranchTip = (
-    e: ReactMouseEvent<HTMLSpanElement>,
-    id: string,
-    branch: string | undefined,
-    repos: WorkspaceBranchRepo[] | undefined,
+  }, [headerTip])
+  const showHeaderTip = (
+    e: ReactMouseEvent<HTMLElement>,
+    tip: { kind: 'branch'; id: string; branch?: string; repos?: WorkspaceBranchRepo[] } | { kind: 'mount'; id: string; dir: string },
   ) => {
     const r = e.currentTarget.getBoundingClientRect()
     const rightHalf = r.left + r.width / 2 > window.innerWidth / 2
-    const tipHeight = repos?.length ? repos.length * 19 + 12 : 26
+    const tipHeight = tip.kind === 'branch' && tip.repos?.length ? tip.repos.length * 19 + 12 : 26
     const below = r.bottom + 6 + tipHeight <= window.innerHeight
-    setBranchTip({
-      id, branch, repos,
+    setHeaderTip({
+      ...tip,
       ...(rightHalf ? { right: window.innerWidth - r.right } : { left: r.left }),
       ...(below ? { top: r.bottom + 6 } : { bottom: window.innerHeight - r.top + 6 }),
     })
   }
+  const showBranchTip = (
+    e: ReactMouseEvent<HTMLElement>,
+    id: string,
+    branch: string | undefined,
+    repos: WorkspaceBranchRepo[] | undefined,
+  ) => showHeaderTip(e, { kind: 'branch', id, branch, repos })
+  const showMountTip = (e: ReactMouseEvent<HTMLElement>, id: string, dir: string) =>
+    showHeaderTip(e, { kind: 'mount', id, dir })
   useEffect(() => { saveCollapsedWorkspaceGroups(collapsedWorkspaceGroups) }, [collapsedWorkspaceGroups])
   // The user's drag order for those groups; empty until the first drag, which
   // keeps the derived order as the baseline.
@@ -1675,6 +1771,8 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
       // Child directories that are git repos when the primary mount is not;
       // listed in the single icon's hover layer.
       subBranches?: WorkspaceBranchRepo[]
+      // The workspace's primary mount directory, shown on the branch line.
+      mountDir?: string
     }[] = []
 
     if (kind === 'workspace') {
@@ -1707,6 +1805,7 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
           id, label: head?.label || id, rows, detail: !!head && !!onOpenDetail,
           branch: primary?.branch,
           subBranches: subBranches.length ? subBranches : undefined,
+          mountDir: primaryMountDir(head),
         })
       }
       if (unbound.length > 0) {
@@ -2739,7 +2838,7 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
   // usual row band and reveals an outlined chevron after the title, plus the
   // dots at the right, which open the group's own menu (a workspace also has
   // its detail dialog there).
-  const workspaceGroupHeader = (g: { id: string; label: string; rows: WorkerInfo[]; detail: boolean; branch?: string; subBranches?: WorkspaceBranchRepo[] }) => {
+  const workspaceGroupHeader = (g: { id: string; label: string; rows: WorkerInfo[]; detail: boolean; branch?: string; subBranches?: WorkspaceBranchRepo[]; mountDir?: string }) => {
     // The menu can outlive the pointer leaving the row: keep the row looking
     // active (band + dots) while the group's own menu is open.
     const hovered = !dragActive && (hoverId === 'ws:' + g.id || unitMenu?.workspace === g.id)
@@ -2747,16 +2846,18 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
     const showDetailHint = g.detail && hovered && modDown
     // Branch placement follows the worker row layout: single-line keeps only
     // the copy icon so the workspace name keeps priority; double-line gives the
-    // primary branch its own second line where the full name can wrap instead
-    // of competing with the title. A workspace made only of git subdirectories
-    // has no single branch to display: keep one icon placeholder beside the
-    // title and list the child repos in its hover tooltip.
+    // git summary its own second line instead of competing with the title. A
+    // workspace whose primary mount is not a repo but whose subdirectories are
+    // shows a compact "multiple dirs" label there instead of a branch name, and
+    // lists the child repos in its hover popover. Single-line still keeps that
+    // multi-repo placeholder as one icon beside the title.
     const doubleLine = workerFilter.rowLayout !== 'single'
     const subBranches = g.subBranches ?? []
     const multiRepo = !g.branch && subBranches.length > 0
     const hasBranch = !!g.branch || multiRepo
-    const secondLineBranch = doubleLine && !!g.branch
-    const branchLabel = g.branch ?? ''
+    const secondLineBranch = doubleLine && hasBranch
+    const branchLabel = g.branch ?? (multiRepo ? t('sidebar.workerSelector.workspaceBranch.multi') : '')
+    const mountDir = g.mountDir
     const branchPayload = g.branch ?? subBranches.map((repo) => `${repo.dir}\t${repo.branch}`).join('\n')
     const branchAria = g.branch
       ? t('sidebar.workerSelector.workspaceBranch.copy', { branch: g.branch })
@@ -2768,7 +2869,7 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
         aria-label={branchAria}
         data-workspace-branch={secondLine ? 'line' : (multiRepo ? 'multi' : 'icon')}
         onMouseEnter={(e) => showBranchTip(e, g.id, g.branch, g.subBranches)}
-        onMouseLeave={() => setBranchTip((cur) => (cur?.id === g.id ? null : cur))}
+        onMouseLeave={() => setHeaderTip((cur) => (cur?.kind === 'branch' && cur.id === g.id ? null : cur))}
         onMouseDown={(e) => e.stopPropagation()}
         onClick={(e) => {
           e.stopPropagation()
@@ -2799,33 +2900,38 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
         {secondLine && branchLabel && (
           <span
             className="workspace-branch-copy-label"
-            style={{ minWidth: 0, whiteSpace: 'normal', overflowWrap: 'anywhere', lineHeight: '16px' }}
+            style={{
+              minWidth: 0, lineHeight: '16px',
+              ...(multiRepo
+                ? { whiteSpace: 'nowrap' }
+                : { whiteSpace: 'normal', overflowWrap: 'anywhere' }),
+            }}
           >
             {branchLabel}
           </span>
         )}
-        {branchTip?.id === g.id && branchTipMounted && createPortal(
+        {headerTip?.kind === 'branch' && headerTip.id === g.id && headerTipMounted && createPortal(
           <span
             aria-hidden
             style={{
               position: 'fixed',
-              ...(branchTip.left != null ? { left: branchTip.left } : { right: branchTip.right }),
-              ...(branchTip.top != null ? { top: branchTip.top } : { bottom: branchTip.bottom }),
+              ...(headerTip.left != null ? { left: headerTip.left } : { right: headerTip.right }),
+              ...(headerTip.top != null ? { top: headerTip.top } : { bottom: headerTip.bottom }),
               zIndex: 500,
-              padding: branchTip.repos?.length ? '5px 9px' : '3px 8px',
+              padding: headerTip.repos?.length ? '5px 9px' : '3px 8px',
               borderRadius: 4, pointerEvents: 'none',
-              ...(branchTip.repos?.length
+              ...(headerTip.repos?.length
                 ? { display: 'flex', flexDirection: 'column', gap: 3 }
                 : { whiteSpace: 'nowrap' }),
               background: colors.overlayBg, border: '1px solid ' + colors.border,
               boxShadow: 'var(--niq-popup-shadow)',
               color: colors.textDim, fontSize: fontSizes.xs, fontWeight: 'normal',
               fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif",
-              opacity: branchTipVisible ? 1 : 0,
+              opacity: headerTipVisible ? 1 : 0,
               transition: 'opacity 0.15s ease',
             }}
           >
-            {branchTip.repos?.length ? branchTip.repos.map(repo => (
+            {headerTip.repos?.length ? headerTip.repos.map(repo => (
               <span key={repo.dir} style={{ display: 'flex', gap: 12, justifyContent: 'space-between', alignItems: 'baseline', whiteSpace: 'nowrap' }}>
                 <span style={{ color: colors.textDimmed }}>{middleEllipsis(repo.dir, 240)}</span>
                 <span style={{ flexShrink: 0, maxWidth: 140, overflow: 'hidden', textOverflow: 'ellipsis' }}>{repo.branch}</span>
@@ -2873,7 +2979,7 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
         // While the branch pill is hovered, its own portalled hint is the
         // only tooltip: drop the native title so the browser's bubble cannot
         // overlap it.
-        title={branchTip?.id === g.id ? undefined : (g.detail ? g.id : g.label)}
+        title={headerTip?.id === g.id ? undefined : (g.detail ? g.id : g.label)}
         style={{
           display: 'flex', flexDirection: 'column', alignItems: 'stretch',
           ...(secondLineBranch ? { gap: 4 } : null),
@@ -2976,8 +3082,52 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
           )}
         </span>
         {secondLineBranch && (
-          <span data-workspace-branch-line="" style={{ display: 'flex', alignItems: 'flex-start', minWidth: 0 }}>
-            {branchButton(true)}
+          <span data-workspace-branch-line="" style={{ display: 'flex', alignItems: 'flex-start', gap: 8, minWidth: 0 }}>
+            <span style={{ display: 'flex', minWidth: 0, flex: '1 1 auto' }}>
+              {branchButton(true)}
+            </span>
+            {mountDir && (
+              <>
+                <WorkspaceMountDir
+                  dir={mountDir}
+                  copied={copiedMountId === g.id}
+                  color={copiedMountId === g.id ? colors.accent : withAlphaColor(colors.textDimmed, 0.65)}
+                  onMouseEnter={(e) => showMountTip(e, g.id, mountDir)}
+                  onMouseLeave={() => setHeaderTip((cur) => (cur?.kind === 'mount' && cur.id === g.id ? null : cur))}
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    copyWorkspaceMount(g.id, mountDir)
+                  }}
+                />
+                {headerTip?.kind === 'mount' && headerTip.id === g.id && headerTipMounted && createPortal(
+                  <span
+                    data-workspace-mount-tip=""
+                    aria-hidden
+                    style={{
+                      position: 'fixed',
+                      ...(headerTip.left != null ? { left: headerTip.left } : { right: headerTip.right }),
+                      ...(headerTip.top != null ? { top: headerTip.top } : { bottom: headerTip.bottom }),
+                      zIndex: 500,
+                      padding: '3px 8px', borderRadius: 4, pointerEvents: 'none',
+                      maxWidth: 'min(480px, calc(100vw - 16px))',
+                      whiteSpace: 'normal', overflowWrap: 'anywhere',
+                      background: colors.overlayBg, border: '1px solid ' + colors.border,
+                      boxShadow: 'var(--niq-popup-shadow)',
+                      color: colors.textDim, fontSize: fontSizes.xs, fontWeight: 'normal',
+                      fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif",
+                      opacity: headerTipVisible ? 1 : 0,
+                      transition: 'opacity 0.15s ease',
+                    }}
+                  >
+                    {copiedMountId === g.id
+                      ? t('sidebar.workerSelector.workspaceBranch.copied')
+                      : headerTip.dir}
+                  </span>,
+                  document.body,
+                )}
+              </>
+            )}
           </span>
         )}
         {showDetailHint && (
@@ -3053,9 +3203,10 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
         height: 1,
         flexShrink: 0,
         margin: '2px 0',
-        // Full-width line whose solid stretch matches the item text column;
-        // only the insets fade out toward the sidebar edges.
-        background: `linear-gradient(to right, transparent 0, ${withAlphaColor(colors.border, 0.55)} ${contentPadX}px, ${withAlphaColor(colors.border, 0.55)} calc(100% - ${contentPadX}px), transparent 100%)`,
+        // Full-width line with a wider inset fade on each side: the solid
+        // stretch recedes further toward the middle so the line melts into
+        // the sidebar edges instead of starting at the text column.
+        background: `linear-gradient(to right, transparent 0, ${withAlphaColor(colors.border, 0.55)} 40px, ${withAlphaColor(colors.border, 0.55)} calc(100% - 40px), transparent 100%)`,
         pointerEvents: 'none',
       }}
     />

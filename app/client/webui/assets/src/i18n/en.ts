@@ -70,6 +70,7 @@ export const en = {
   'sidebar.workerSelector.workspaceBranch.copy': 'Copy branch {branch}',
   'sidebar.workerSelector.workspaceBranch.copied': 'Copied',
   'sidebar.workerSelector.workspaceBranch.copyList': 'Copy branch list',
+  'sidebar.workerSelector.workspaceBranch.multi': 'Multiple dirs',
   'sidebar.workerSelector.sort.label': 'sort',
   'sidebar.workerSelector.sort.manual': 'manual',
   'sidebar.workerSelector.sort.active': 'last active',

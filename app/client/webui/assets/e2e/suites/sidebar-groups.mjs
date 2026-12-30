@@ -2,7 +2,7 @@
 // (single-line = icon only, double-line = full branch on its own second line)
 // and the Cmd/Ctrl detail hint overlays the header without changing its height.
 import {
-  openBrowserPage, openTalk, mouseMove, storageKey,
+  openBrowserPage, openTalk, mouseMove, clickAt, storageKey,
 } from '../lib/harness.mjs'
 
 export const meta = {
@@ -11,12 +11,20 @@ export const meta = {
 }
 
 const BRANCH = 'feat/sidebar-workspace-branch-full-name'
+const MOUNT = '/Users/pin/project/niq/app/client/webui/assets'
 
 // Answer the workspace's branch bash query locally so the header content is
 // deterministic and can include a long branch name that would previously have
 // truncated the workspace title.
 async function installBranchMock(page) {
   await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
+    window.__copied = []
+    try {
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: { writeText: async (text) => { window.__copied.push(String(text)) } },
+      })
+    } catch { /* keep the browser clipboard */ }
     const orig = window.fetch.bind(window)
     const tag = 'e2e-branch-'
     window.fetch = async (input, init) => {
@@ -34,6 +42,21 @@ async function installBranchMock(page) {
         } catch { /* not a branch query */ }
       }
       if (String(method).toUpperCase() === 'GET') {
+        if (/\\/api\\/workers(?:\\?|$)/.test(url)) {
+          const res = await orig(input, init)
+          try {
+            const list = await res.clone().json()
+            if (Array.isArray(list)) {
+              for (const w of list) {
+                if (w && w.type === 'workspace') {
+                  w.params = { ...(w.params || {}), mounts: [${JSON.stringify(MOUNT)}] }
+                }
+              }
+              return new Response(JSON.stringify(list), { status: 200, headers: { 'Content-Type': 'application/json' } })
+            }
+          } catch { /* keep the real response */ }
+          return res
+        }
         const m = url.match(/\\/api\\/events\\/by-request\\/(e2e-branch-[^/?]+)/)
         if (m) {
           const id = decodeURIComponent(m[1].slice(tag.length))
@@ -81,8 +104,12 @@ export default async function run({ check, log }) {
       const title = row.querySelector('.workspace-group-title')
       const branch = row.querySelector('.workspace-branch-copy')
       const label = row.querySelector('.workspace-branch-copy-label')
+      const mount = row.querySelector('[data-workspace-mount-dir]')
       const rr = row.getBoundingClientRect(), tr = title.getBoundingClientRect(), br = branch.getBoundingClientRect()
       const lr = label ? label.getBoundingClientRect() : null
+      const mr = mount ? mount.getBoundingClientRect() : null
+      const mtext = mount ? mount.firstElementChild : null
+      const mtr = mtext ? mtext.getBoundingClientRect() : null
       return {
         rowH: rr.height, rowW: rr.width, rowTop: rr.top, rowRight: rr.right,
         title: title.textContent, titleRect: { l: tr.left, r: tr.right, t: tr.top, b: tr.bottom, w: tr.width },
@@ -97,6 +124,16 @@ export default async function run({ check, log }) {
         hasSvg: !!branch.querySelector('svg'),
         hasSecondLine: !!row.querySelector('[data-workspace-branch-line]'),
         rowOverflow: row.scrollWidth > row.clientWidth + 1,
+        mount: mount ? {
+          text: mount.textContent,
+          title: mount.getAttribute('title'),
+          clipped: mount.getAttribute('data-workspace-mount-clipped'),
+          mask: getComputedStyle(mount).maskImage,
+          rect: { l: mr.left, r: mr.right, t: mr.top, b: mr.bottom, w: mr.width, h: mr.height },
+          boxW: mount.clientWidth,
+          textW: mtr.width,
+          textRight: mtr.right,
+        } : null,
       }
     })()`)
     const isMac = await page.js(`/Mac|iPhone|iPad/.test(navigator.platform)`)
@@ -150,6 +187,7 @@ export default async function run({ check, log }) {
     check(single.branchMode === 'icon' && single.hasSvg, 'single-line group header shows a git icon for the branch')
     check(single.label === null && single.branchText === '', 'single-line group header omits the branch name', { label: single.label, text: single.branchText })
     check(single.branchRect.w <= 20 && !single.hasSecondLine, 'single-line branch icon is compact and has no second line', single.branchRect)
+    check(single.mount === null, 'single-line group header does not show the primary mount directory')
     check(!single.titleOverflow, 'single-line workspace title is not truncated by the branch', { title: single.title, titleRect: single.titleRect, overflow: single.titleOverflow })
 
     const separators = await page.js(`(() => {
@@ -179,8 +217,8 @@ export default async function run({ check, log }) {
       'group separators are a faint line that does not intercept pointer events', separators.seps)
     check(separators.seps.every((sep) => sep.left === separators.listRect.left && sep.right === separators.listRect.right && Number.parseFloat(sep.ml) === 0),
       'group separator spans the full list width', { listRect: separators.listRect, seps: separators.seps })
-    check(separators.seps.every((sep) => sep.inlineBg.includes('transparent 0') && sep.inlineBg.includes('20px') && sep.inlineBg.includes('calc(100% - 20px)') && sep.inlineBg.includes('transparent 100%')),
-      'solid stretch of the separator aligns with the item text column before fading at the edges', separators.seps)
+    check(separators.seps.every((sep) => sep.inlineBg.includes('transparent 0') && sep.inlineBg.includes('40px') && sep.inlineBg.includes('calc(100% - 40px)') && sep.inlineBg.includes('transparent 100%')),
+      'separator fades across a wider inset on each side, with the solid stretch pulled toward the middle', separators.seps)
     check(separators.seps.length > 0 && separators.seps[0].top >= separators.firstBottom && separators.seps[0].bottom <= separators.secondTop,
       'the separator sits between the neighbouring group blocks', separators)
 
@@ -208,6 +246,85 @@ export default async function run({ check, log }) {
     check(double.labelRect && double.labelRect.t >= double.titleRect.b - 1 && Math.abs(double.branchRect.l - double.titleRect.l) <= 1,
       'double-line branch sits below and aligns with the workspace title', { titleRect: double.titleRect, branchRect: double.branchRect })
     check(!double.titleOverflow, 'double-line workspace title is not truncated by the branch', { title: double.title, titleRect: double.titleRect })
+    check(!!double.mount && double.mount.text === MOUNT && double.mount.title === null,
+      'double-line second line shows the primary mount directory without a native title tooltip', double.mount)
+    if (double.mount) {
+      check(Math.abs(double.mount.rect.t - double.labelRect.t) <= 1 && double.mount.rect.l >= double.labelRect.r + 7,
+        'primary mount sits to the right of the branch on the same second line', { mount: double.mount.rect, branch: double.labelRect })
+      check(Math.abs(double.mount.rect.r - (double.rowRight - 20)) <= 1,
+        'primary mount is flush with the header content right edge', { mountRight: double.mount.rect.r, contentRight: double.rowRight - 20 })
+      check(double.mount.textW > double.mount.boxW && Math.abs(double.mount.textRight - double.mount.rect.r) <= 1,
+        'a too-long primary mount keeps its tail visible and hides the beginning', { boxW: double.mount.boxW, textW: double.mount.textW, mountRight: double.mount.rect.r, textRight: double.mount.textRight })
+      check(double.mount.clipped === 'true' && double.mount.mask.includes('linear-gradient'),
+        'a clipped primary mount fades its hidden beginning instead of cutting it hard', double.mount)
+
+      // Hovering the clipped primary mount reveals the full path in a small
+      // floating layer; clicking copies it without folding the group.
+      const mountPt = await page.js(`(() => {
+        const m = document.querySelector('[data-group-id] [data-workspace-mount-dir]')
+        const r = m.getBoundingClientRect()
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2, rows: m.closest('[data-group-id]').parentElement.querySelectorAll('[data-worker-row], [data-worker-id]').length }
+      })()`)
+      await mouseMove(page, mountPt.x, mountPt.y)
+      await page.wait(260)
+      const mountTip = await page.js(`(() => {
+        const tip = document.querySelector('[data-workspace-mount-tip]')
+        if (!tip) return null
+        const cs = getComputedStyle(tip)
+        const r = tip.getBoundingClientRect()
+        return {
+          text: tip.textContent, position: cs.position, opacity: cs.opacity, pointerEvents: cs.pointerEvents,
+          rect: { l: r.left, r: r.right, t: r.top, b: r.bottom, w: r.width, h: r.height },
+          mountRect: (() => {
+            const m = document.querySelector('[data-group-id] [data-workspace-mount-dir]')
+            const mr = m.getBoundingClientRect()
+            return { l: mr.left, r: mr.right, t: mr.top, b: mr.bottom }
+          })(),
+        }
+      })()`)
+      log('mount hover tip:', JSON.stringify(mountTip))
+      check(!!mountTip && mountTip.text === MOUNT, 'hovering the primary mount shows its full directory in a floating layer', mountTip)
+      check(!!mountTip && mountTip.position === 'fixed' && mountTip.pointerEvents === 'none' && mountTip.opacity === '1',
+        'primary mount floating layer is a non-interactive overlay', mountTip)
+      check(!!mountTip && (Math.abs(mountTip.rect.t - (mountTip.mountRect.b + 6)) <= 1 || Math.abs(mountTip.rect.b - (mountTip.mountRect.t - 6)) <= 1),
+        'primary mount floating layer is anchored directly below or above the path', mountTip)
+
+      await clickAt(page, mountPt.x, mountPt.y)
+      await page.wait(140)
+      const copyState = await page.js(`(() => {
+        const m = document.querySelector('[data-group-id] [data-workspace-mount-dir]')
+        const tip = document.querySelector('[data-workspace-mount-tip]')
+        const row = m.closest('[data-group-id]')
+        const r = row.getBoundingClientRect()
+        return {
+          copied: window.__copied.slice(),
+          mountText: m.textContent,
+          copiedFlag: m.getAttribute('data-workspace-mount-copied'),
+          tipText: tip ? tip.textContent : null,
+          rowH: r.height,
+          rowCount: row.parentElement.querySelectorAll('[data-worker-row], [data-worker-id]').length,
+        }
+      })()`)
+      log('mount copy state:', JSON.stringify(copyState))
+      check(copyState.copied.includes(MOUNT), 'clicking the primary mount copies its full directory', copyState.copied)
+      check(copyState.copiedFlag === 'true' && copyState.mountText === MOUNT && copyState.tipText === '已复制',
+        'copied primary mount keeps its layout and shows the copied feedback in the floating layer', copyState)
+      check(copyState.rowH === double.rowH && copyState.rowCount === mountPt.rows,
+        'clicking the mount keeps the group header height and does not fold the group', { before: mountPt.rows, after: copyState })
+      await page.wait(1250)
+      const reverted = await page.js(`(() => {
+        const m = document.querySelector('[data-group-id] [data-workspace-mount-dir]')
+        const tip = document.querySelector('[data-workspace-mount-tip]')
+        return { mountText: m.textContent, tipText: tip ? tip.textContent : null }
+      })()`)
+      const revertedFlag = await page.js(`document.querySelector('[data-group-id] [data-workspace-mount-dir]')?.getAttribute('data-workspace-mount-copied')`)
+      check(reverted.mountText === MOUNT && reverted.tipText === MOUNT && revertedFlag === null,
+        'primary mount feedback reverts to the full directory', { ...reverted, copiedFlag: revertedFlag })
+      await mouseMove(page, 700, 300)
+      await page.wait(120)
+      const tipGone = await page.js(`!!document.querySelector('[data-workspace-mount-tip]')`)
+      check(!tipGone, 'primary mount floating layer closes when the pointer leaves')
+    }
 
     const doubleCmd = await cmdHover()
     log('double-line Cmd hover:', JSON.stringify(doubleCmd))
@@ -219,18 +336,30 @@ export default async function run({ check, log }) {
       'Cmd/Ctrl hint overlays the double-line header without shifting it', { before: doubleCmd.before, during: doubleCmd.during, after: doubleCmd.after })
 
     // ── Multi-repo workspace (only git subdirectories, no primary branch):
-    // never flatten child repos into the second line. Keep one icon
-    // placeholder beside the title; hovering lists every repo and branch. ──
+    // double-line keeps the second line, but its git part is a compact
+    // "multiple dirs" label beside the icon instead of a child branch.
+    // Hovering still opens the popover listing every repo and branch. ──
     await page.js(`localStorage.setItem('niq-e2e-branch-mode', 'multi')`)
     await setLayout('double')
     const multi = await headerInfo()
     log('double-line multi-repo header:', JSON.stringify(multi))
-    check(!!multi && multi.branchMode === 'multi' && multi.hasSvg, 'multi-repo double-line header shows one branch placeholder icon', multi)
+    check(!!multi && multi.branchMode === 'line' && multi.hasSvg && multi.hasSecondLine,
+      'multi-repo double-line header shows the second line with its git icon', multi)
     if (!multi) return
-    check(multi.label === null && multi.branchText === '' && !multi.hasSecondLine,
-      'multi-repo double-line header does not flatten child branches onto a second line', multi)
-    check(multi.rowH < double.rowH, 'multi-repo header stays compact without a branch second line', { multi: multi.rowH, double: double.rowH })
-    check(!multi.titleOverflow, 'multi-repo workspace title is not truncated by the placeholder', { title: multi.title, titleRect: multi.titleRect })
+    check(multi.label === '多目录' && multi.branchText === '多目录',
+      'multi-repo second line shows a compact multiple-dirs label instead of a branch', multi)
+    check(!multi.branchText.includes('feature/auth-refresh') && !multi.branchText.includes('main'),
+      'multi-repo second line does not flatten child branches', multi.branchText)
+    check(multi.labelStyle && multi.labelStyle.whiteSpace === 'nowrap' && !multi.labelOverflow && !multi.rowOverflow,
+      'multiple-dirs label stays on one short line', { style: multi.labelStyle, overflow: multi.labelOverflow, rowOverflow: multi.rowOverflow })
+    check(multi.rowH > single.rowH, 'multi-repo header grows to the two-line layout', { multi: multi.rowH, single: single.rowH })
+    check(!multi.titleOverflow, 'multi-repo workspace title is not truncated by the second line', { title: multi.title, titleRect: multi.titleRect })
+    check(!!multi.mount && multi.mount.text === MOUNT, 'multi-repo second line still shows the primary mount on the right', multi.mount)
+    if (multi.mount) {
+      check(Math.abs(multi.mount.rect.t - multi.labelRect.t) <= 1 && multi.mount.rect.l >= multi.labelRect.r + 7 &&
+        Math.abs(multi.mount.rect.r - (multi.rowRight - 20)) <= 1,
+        'multi-repo primary mount sits at the right of its multiple-dirs label', { mount: multi.mount.rect, label: multi.labelRect, rowRight: multi.rowRight })
+    }
     const branchPt = await page.js(`(() => {
       const b = document.querySelector('[data-group-id] .workspace-branch-copy')
       const r = b.getBoundingClientRect()
@@ -249,15 +378,15 @@ export default async function run({ check, log }) {
     })()`)
     log('multi-repo hover tip:', JSON.stringify(tip))
     check(!!tip && tip.rows.length === 2,
-      'hovering the multi-repo placeholder opens the repo list tooltip', tip)
+      'hovering the multiple-dirs label opens the repo list popover', tip)
     check(!!tip && tip.text.includes('frontend') && tip.text.includes('feature/auth-refresh') &&
       tip.text.includes('backend') && tip.text.includes('main'),
-      'multi-repo tooltip lists each child repo and its branch', tip)
+      'multi-repo popover lists each child repo and its branch', tip)
 
     await setLayout('single')
     const multiSingle = await headerInfo()
     check(!!multiSingle && multiSingle.branchMode === 'multi' && multiSingle.label === null &&
-      multiSingle.branchText === '' && !multiSingle.hasSecondLine,
+      multiSingle.branchText === '' && !multiSingle.hasSecondLine && multiSingle.mount === null,
       'multi-repo single-line header keeps only the placeholder icon', multiSingle)
   } finally {
     await page.close()
