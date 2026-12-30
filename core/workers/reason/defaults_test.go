@@ -229,6 +229,27 @@ func TestRequestToolSchemaShape(t *testing.T) {
 	if !strings.Contains(desc, "never a string") || !strings.Contains(desc, "request/params/arguments") {
 		t.Fatalf("payload description missing shape warning: %q", desc)
 	}
+	timeout, _ := props["timeout_ms"].(map[string]any)
+	if timeout["type"] != "integer" {
+		t.Fatalf("timeout_ms schema type = %v, want integer", timeout["type"])
+	}
+	if _, ok := timeout["minimum"]; !ok {
+		t.Fatalf("timeout_ms schema missing minimum: %#v", timeout)
+	}
+	timeoutDesc, _ := timeout["description"].(string)
+	for _, want := range []string{"Optional", "milliseconds", "longest", "payload", "async=true"} {
+		if !strings.Contains(timeoutDesc, want) {
+			t.Fatalf("timeout_ms description missing %q: %q", want, timeoutDesc)
+		}
+	}
+	for _, r := range required {
+		if r == "timeout_ms" {
+			t.Fatalf("timeout_ms must be optional: %#v", required)
+		}
+	}
+	if !strings.Contains(req.Description, "timeout_ms") {
+		t.Fatalf("request description missing timeout_ms: %q", req.Description)
+	}
 }
 
 // TestDefaultToolsDeclareResponse verifies the reason toolkit's own generated

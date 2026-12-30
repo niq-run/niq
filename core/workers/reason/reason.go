@@ -1084,6 +1084,7 @@ func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.
 	// LLM) are failed immediately instead of broadcast — broadcasting confuses
 	// other workers that subscribe to those events.
 	dispatched := 0
+	maxRequestTimeoutMS := 0
 	for _, tc := range busCalls {
 		// A missing name is not a capability miss: there is nothing to resolve.
 		// Fail it explicitly so the tool_result explains the actual problem
@@ -1141,6 +1142,13 @@ func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.
 				w.failToolCall(tc, "request: "+payloadIssue+".\nRaw arguments: "+rawToolArgsForResult(tc.ToolArguments)+"\n"+requestToolShapeHint)
 				continue
 			}
+			timeoutMS, timeoutIssue, timeoutOK := requestTimeoutMS(reqArgs)
+			if !timeoutOK {
+				log.Printf("[reason %s] request call %s has invalid timeout_ms: %s (raw=%s)",
+					w.ID(), tc.ToolCallID, timeoutIssue, previewToolArgs(tc.ToolArguments))
+				w.failToolCall(tc, "request: "+timeoutIssue+".\nRaw arguments: "+rawToolArgsForResult(tc.ToolArguments)+"\n"+requestToolShapeHint)
+				continue
+			}
 			logRequestNestedPayload(w, traceID, tc.ToolCallID, target, eventType, args, tc.ToolArguments)
 			// Async (fire-and-forget): the model chose not to wait for this call.
 			// Dispatch the invocation, but park it at once instead of tracking it
@@ -1177,6 +1185,9 @@ func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.
 			// a minimal tool surface does not silently lose per-round timeouts.
 			if event.EventType(eventType) == timeoutTool {
 				w.activeTimeout = timerTicket{id: tc.ToolCallID, provider: target}
+			}
+			if timeoutMS > maxRequestTimeoutMS {
+				maxRequestTimeoutMS = timeoutMS
 			}
 			w.invokeCapability(context.Background(), event.EventType(eventType), target, args, tc.ToolCallID, traceID)
 			dispatched++ // a request-routed call is dispatched too (never enters callsByTarget)
@@ -1225,11 +1236,12 @@ func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.
 		dispatched++
 	}
 
-	// The round is now waiting on at least one reply. If the model did not arm a
-	// timeout itself, arm one from the system side: a peer that never answers
-	// would otherwise stall this worker silently — no event is coming, and
-	// nothing else would ever schedule the next round.
-	if dispatched > 0 && !w.activeTimeout.armed() {
+	// The round is now waiting on at least one reply. Explicit request.timeout_ms
+	// values are folded into one round timer using the longest duration; otherwise
+	// keep the defensive watchdog when no timeout was armed by the model.
+	if dispatched > 0 && maxRequestTimeoutMS > 0 {
+		w.armRequestTimeout(traceID, maxRequestTimeoutMS)
+	} else if dispatched > 0 && !w.activeTimeout.armed() {
 		w.armRoundWatchdog(traceID)
 	}
 

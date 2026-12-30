@@ -194,10 +194,11 @@ const (
 // tool's own default (a script program run, for instance, is capped at 120s).
 const watchdogTimeout = 10 * time.Minute
 
-// watchdogCallIDPrefix names the synthesized ids of round-watchdog timers. It
-// is a stable marker: the arm request, its reply and its cancellation all carry
-// it, so observers can recognise mechanism bookkeeping instead of mistaking it
-// for conversation. The WebUI filters live events by this prefix
+// watchdogCallIDPrefix names the synthesized ids of mechanism-armed round
+// timers (both the no-reply watchdog and an explicit request timeout_ms timer).
+// It is a stable marker: the arm request, its reply and its cancellation all
+// carry it, so observers can recognise mechanism bookkeeping instead of
+// mistaking it for conversation. The WebUI filters live events by this prefix
 // (WATCHDOG_REQUEST_PREFIX in webui/assets/src/App.tsx) — keep the two in sync.
 const watchdogCallIDPrefix = "niq_wd_"
 
@@ -278,19 +279,33 @@ func (w *BaseReasonWorker) invokeRateLimitRetryTimer(provider string, durationMS
 // Requires w.mu held. Absent a peer offering the timeout capability there is
 // nothing to arm — that absence is logged, and the round waits for its replies.
 func (w *BaseReasonWorker) armRoundWatchdog(traceID string) {
+	w.armRoundTimer(traceID, watchdogTimeout.Milliseconds(), "round watchdog: no reply from the dispatched request(s)")
+}
+
+// armRequestTimeout arms the round timer from an explicit request.timeout_ms.
+// Like the watchdog it is mechanism bookkeeping (transient), and uses the same
+// synthesized-id lifecycle so cancellation and stale-fire filtering are shared.
+func (w *BaseReasonWorker) armRequestTimeout(traceID string, timeoutMS int) {
+	w.armRoundTimer(traceID, int64(timeoutMS), "request timeout_ms")
+}
+
+// armRoundTimer sends one timeout capability invocation to the configured timer
+// worker and records the resulting ticket in activeTimeout. Requires w.mu held.
+func (w *BaseReasonWorker) armRoundTimer(traceID string, durationMS int64, purpose string) bool {
 	provider := w.timerWorkerID
 	if provider == "" {
-		log.Printf("[reason %s] no timer worker configured for %q; round watchdog not armed", w.ID(), timeoutTool)
-		return
+		log.Printf("[reason %s] no timer worker configured for %q; %s not armed", w.ID(), timeoutTool, purpose)
+		return false
 	}
 	callID := fmt.Sprintf(watchdogCallIDPrefix+"%d", time.Now().UnixNano())
 	w.activeTimeout = timerTicket{id: callID, provider: provider}
-	// Transient: the watchdog is defensive bookkeeping every round, so it is
-	// delivered live (the timer still arms it) but kept out of durable history.
+	// Transient: mechanism bookkeeping is delivered live (the timer still arms
+	// it) but kept out of durable history.
 	w.sendCapability(context.Background(), timeoutTool, provider, map[string]any{
-		"duration_ms": watchdogTimeout.Milliseconds(),
-		"purpose":     "round watchdog: no reply from the dispatched request(s)",
+		"duration_ms": durationMS,
+		"purpose":     purpose,
 	}, callID, traceID, true)
+	return true
 }
 
 // --- applying capabilities: the LLM tool surface ----------------------------
