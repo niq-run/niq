@@ -658,6 +658,12 @@ export default function App() {
 
   // ── State ──
   const [workers, setWorkers] = useState<WorkerInfo[]>([])
+  // Bumped into a short fast-poll window as soon as the user sends a message:
+  // the worker has not reported "working" yet, so waiting for the slow idle
+  // poll would leave the sidebar status pill stale for several seconds.
+  const [workersPollBoosted, setWorkersPollBoosted] = useState(false)
+  const workersPollBoostTimer = useRef<number | undefined>(undefined)
+  const workersPollNudges = useRef<number[]>([])
   // True once the current project's roster has arrived at least once. Saved
   // detail panes wait for this before deciding a worker no longer exists.
   const [workersReady, setWorkersReady] = useState(false)
@@ -1740,7 +1746,7 @@ export default function App() {
   // worker list right away. Idle rosters poll slowly; as soon as any worker has
   // live activity (working / compacting / rate-limited), poll five times faster
   // so the sidebar status pill appears and clears without a long tail.
-  const workersPollMs = workers.some(workerIsWorking) ? 1000 : 5000
+  const workersPollMs = workers.some(workerIsWorking) || workersPollBoosted ? 1000 : 5000
   usePolling<WorkerInfo[]>(workersURL, workersPollMs, (list) => {
     setWorkers(list)
     setWorkersReady(true)
@@ -1776,6 +1782,20 @@ export default function App() {
       }
     } catch { /* next poll retries */ }
   }, [workersURL])
+  // After a send, poll fast for 15 s (or until the worker reports working, at
+  // which point the activity-based fast polling keeps it up) and nudge twice
+  // so the first state change lands right away instead of at the next tick.
+  const boostWorkerPolling = useCallback(() => {
+    setWorkersPollBoosted(true)
+    window.clearTimeout(workersPollBoostTimer.current)
+    workersPollBoostTimer.current = window.setTimeout(() => setWorkersPollBoosted(false), 15000)
+    for (const id of workersPollNudges.current) window.clearTimeout(id)
+    workersPollNudges.current = [250, 900].map(ms => window.setTimeout(() => { void refreshWorkers() }, ms))
+  }, [refreshWorkers])
+  useEffect(() => () => {
+    window.clearTimeout(workersPollBoostTimer.current)
+    for (const id of workersPollNudges.current) window.clearTimeout(id)
+  }, [])
 
   // ── Human elicitations: the user worker owns one unified inbox for
   // decisions, schema-driven forms and URL/OAuth flows. The app polls it for
@@ -2036,6 +2056,9 @@ export default function App() {
     }
     if (!msgText && attachments.length === 0) return
     setSending(true)
+    // Enter was pressed: lift polling immediately so the worker's "working"
+    // status shows up without waiting for the 5 s idle poll.
+    boostWorkerPolling()
     // Returning to the live bottom: bump the signal TalkView listens for.
     setSendPulse(p => p + 1)
     // Keep the per-worker input mode (and the abort fallback) anchored on the
@@ -2056,7 +2079,7 @@ export default function App() {
     }).catch(() => {
       setSending(false)
     })
-  }, [input, currentInputMode, sending, workers, attachments, targets, workerSelectMode, activePane])
+  }, [input, currentInputMode, sending, workers, attachments, targets, workerSelectMode, activePane, boostWorkerPolling])
 
   // A one-off message from the full-screen reader's corner input. Same
   // recipients and wire shape as a composer send, but for the pane the reader
@@ -2080,11 +2103,9 @@ export default function App() {
     lastSendRef.current = { t: Date.now(), text: msgText.slice(0, 80) }
     try {
       await sendInput(composeInput(msgText, [], msgTargets), msgTargets, inputModes[msgTargets[0]] || DEFAULT_INPUT_MODE)
-      // The full-screen reader's live cue comes from the workers poll; nudge
-      // it now (and once more after the worker had a moment to pick the input
-      // up) so the reader sees the worker start working promptly.
-      void refreshWorkers()
-      window.setTimeout(() => { void refreshWorkers() }, 700)
+      // The full-screen reader's live cue comes from the workers poll; lift
+      // it now so the reader sees the worker start working promptly.
+      boostWorkerPolling()
       return true
     } catch {
       return false
