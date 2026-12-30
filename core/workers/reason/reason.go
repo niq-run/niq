@@ -852,6 +852,18 @@ func (w *BaseReasonWorker) handleContextBudget(ctx context.Context, msg llm.Mess
 	}
 	w.lastUsageTokens = msg.Usage.InputTokens + msg.Usage.OutputTokens
 
+	// A fold/restore during this round replaced the transcript the request was
+	// built from (the same generation check that invalidates the round anchor).
+	// The reported usage describes the old prompt, not the current transcript,
+	// so acting on it would immediately request another compaction right after
+	// the first one landed.
+	_, gen := w.transcript.Mark()
+	if gen != w.roundGen {
+		log.Printf("[reason %s] ignoring stale context usage %.0f%% (%d/%d tokens) - transcript was rewritten during the round",
+			w.ID(), float64(w.lastUsageTokens)/float64(w.contextWindow)*100, w.lastUsageTokens, w.contextWindow)
+		return
+	}
+
 	ratio := float64(w.lastUsageTokens) / float64(w.contextWindow)
 	switch {
 	case ratio >= w.budgetHard:
@@ -859,6 +871,15 @@ func (w *BaseReasonWorker) handleContextBudget(ctx context.Context, msg llm.Mess
 		// event and returns. The worker responds by shrinking its transcript;
 		// the mechanism performs no edit and does no bookkeeping here (it
 		// cannot observe the async handler). Single audit path via the bus.
+		if w.compaction != nil {
+			// A flight is already summarizing older history; extra hard-budget
+			// rounds must not queue duplicate context.compress events (which would
+			// only append repeated "already running" notes). The completion note
+			// wakes the worker to reassess the new transcript.
+			log.Printf("[reason %s] context hard budget %.0f%% (%d/%d tokens) - compaction already running",
+				w.ID(), ratio*100, w.lastUsageTokens, w.contextWindow)
+			return
+		}
 		log.Printf("[reason %s] context hard budget %.0f%% (%d/%d tokens) - requesting compress",
 			w.ID(), ratio*100, w.lastUsageTokens, w.contextWindow)
 		w.budgetReminded = false
@@ -875,10 +896,10 @@ func (w *BaseReasonWorker) handleContextBudget(ctx context.Context, msg llm.Mess
 		w.transcript.Apply(transcript.InputPatch{Messages: []llm.Message{{
 			Role: llm.RoleUser,
 			Content: []llm.ContentBlock{{Type: llm.ContentText,
-				Text: fmt.Sprintf("[system] Context usage is at %d%% of the model window (%d/%d tokens), at or above the compaction threshold. "+
-					"You MUST call the context_compress tool now before doing anything else. "+
-					"Do not reply with a plain-text acknowledgement and stop: a text-only reply does not reduce context and ends the turn. "+
-					"Call context_compress with {} (or {\"directive\":\"...\"} to specify what the summary must preserve), then continue after compaction completes.",
+				Text: fmt.Sprintf("[system] Context usage is at %d%% of the model window (%d/%d tokens), at or above the soft compaction threshold. "+
+					"Recommended: compact older history before continuing by calling the context_compress tool. "+
+					"To perform compression, call context_compress with {} (or {\"directive\":\"...\"} to specify what the summary must preserve). "+
+					"A plain-text acknowledgement does not reduce context and will end the turn without compressing.",
 					int(ratio*100), w.lastUsageTokens, w.contextWindow)}},
 		}}})
 		// Queue a round so the model has a chance to act on the reminder (a

@@ -764,19 +764,84 @@ func TestSoftBudgetInjectsReminder(t *testing.T) {
 	}
 	reminder := msgs[0].Content[0].Text
 	for _, want := range []string{
-		"MUST call the context_compress tool now",
-		"Do not reply with a plain-text acknowledgement and stop",
-		"text-only reply does not reduce context",
+		"soft compaction threshold",
+		"Recommended: compact older history before continuing by calling the context_compress tool",
+		"call context_compress with {}",
+		"A plain-text acknowledgement does not reduce context",
 	} {
 		if !strings.Contains(reminder, want) {
 			t.Fatalf("soft-budget reminder missing %q: %q", want, reminder)
 		}
+	}
+	if strings.Contains(reminder, "MUST") {
+		t.Fatalf("soft-budget reminder must remain advisory: %q", reminder)
 	}
 
 	// Same side of the threshold: no duplicate reminder.
 	w.handleContextBudget(context.Background(), llm.Message{Usage: &llm.Usage{InputTokens: 950, OutputTokens: 5}})
 	if got := len(w.transcript.Render()); got != 1 {
 		t.Fatalf("reminder should fire once per crossing, got %d messages", got)
+	}
+}
+
+// TestStaleRoundUsageIgnoredAfterTranscriptRewrite verifies a round whose
+// request predates a compaction fold does not act on its now-stale usage: the
+// high occupancy describes the pre-fold prompt, so it must not queue another
+// context.compress event (which would start a redundant compaction).
+func TestStaleRoundUsageIgnoredAfterTranscriptRewrite(t *testing.T) {
+	prov := &summarizeProvider{summarized: "unused",
+		chatMessage: llm.Message{Role: llm.RoleAssistant, StopReason: "stop",
+			Usage:   &llm.Usage{InputTokens: 900, OutputTokens: 10},
+			Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "ok"}}}}
+	ch := newTestChannel()
+	w := NewBaseReasonWorker(Config{ID: "r1", Provider: prov, Bus: ch,
+		Providers: windowSources(prov, 1000), ProviderName: "p", ProviderModel: "m",
+		BudgetSoft: 0.85, BudgetHard: 0.97})
+	w.tailTokens = 1
+	seedHistory(w, 2)
+
+	w.prepareReasoning()
+	_, before := w.transcript.Mark()
+	res := w.foldTranscript(w.transcript.Fork(-1), digestForTest("digest"))
+	if !res.Applied {
+		t.Fatal("expected the fold to rewrite the transcript")
+	}
+	if _, after := w.transcript.Mark(); after == before {
+		t.Fatal("the fold must advance the transcript generation")
+	}
+
+	w.mu.Lock()
+	w.handleContextBudget(context.Background(), llm.Message{
+		Usage: &llm.Usage{InputTokens: 990, OutputTokens: 10}})
+	w.mu.Unlock()
+
+	if got := len(ch.eventsOf(TypeContextCompress)); got != 0 {
+		t.Fatalf("stale round usage queued %d context.compress event(s), want 0", got)
+	}
+	if noteIn(w, "Context usage is at") {
+		t.Fatal("stale round usage must not inject a soft-budget reminder")
+	}
+}
+
+// TestHardBudgetSkipsDuplicateRequestWhileCompactionRunning verifies repeated
+// hard-budget rounds do not emit duplicate context.compress requests while a
+// compaction flight is already active; its completion note wakes the worker.
+func TestHardBudgetSkipsDuplicateRequestWhileCompactionRunning(t *testing.T) {
+	prov := &summarizeProvider{summarized: "unused"}
+	ch := newTestChannel()
+	w := NewBaseReasonWorker(Config{ID: "r1", Provider: prov, Bus: ch,
+		Providers: windowSources(prov, 1000), ProviderName: "p", ProviderModel: "m",
+		BudgetSoft: 0.85, BudgetHard: 0.97})
+
+	w.mu.Lock()
+	w.compaction = &compaction{}
+	w.handleContextBudget(context.Background(), llm.Message{
+		Usage: &llm.Usage{InputTokens: 990, OutputTokens: 10}})
+	w.compaction = nil
+	w.mu.Unlock()
+
+	if got := len(ch.eventsOf(TypeContextCompress)); got != 0 {
+		t.Fatalf("hard-budget round emitted %d context.compress event(s) during a flight, want 0", got)
 	}
 }
 
