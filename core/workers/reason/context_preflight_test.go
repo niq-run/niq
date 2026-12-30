@@ -179,6 +179,41 @@ func TestPreflightHardBudgetYieldsBeforeSending(t *testing.T) {
 	}
 }
 
+// TestPreflightIgnoresUsageFromOldGeneration verifies a fold invalidates the
+// previous round's usage for the pre-flight hard-budget gate without deleting
+// the recorded value: the next request proceeds once the transcript fits.
+func TestPreflightIgnoresUsageFromOldGeneration(t *testing.T) {
+	ch := newTestChannel()
+	w := NewBaseReasonWorker(Config{ID: "r1", Bus: ch, Provider: &staticProvider{},
+		BudgetSoft: 0.85, BudgetHard: 0.97})
+	seedHistory(w, 2)
+	w.tailTokens = 1
+	w.mu.Lock()
+	w.contextWindow = 1_000_000
+	w.lastUsageTokens = 980_000
+	w.lastUsageGen = 0
+	w.mu.Unlock()
+
+	res := w.foldTranscript(w.transcript.Fork(-1), digestForTest("digest"))
+	if !res.Applied {
+		t.Fatal("expected the fold to rewrite the transcript")
+	}
+
+	_, req := w.prepareReasoning()
+	if req == nil {
+		t.Fatal("usage from a previous transcript generation must not block the request")
+	}
+	if got := len(ch.eventsOf(TypeContextCompress)); got != 0 {
+		t.Fatalf("context.compress events = %d, want 0", got)
+	}
+	w.mu.Lock()
+	gotUsage, gotGen := w.lastUsageTokens, w.lastUsageGen
+	w.mu.Unlock()
+	if gotUsage != 980_000 || gotGen != 0 {
+		t.Fatalf("recorded usage = (%d, gen %d), want preserved (980000, gen 0)", gotUsage, gotGen)
+	}
+}
+
 // TestPreflightRejectsHopelessWindow verifies a window that cannot fit even a
 // fully compacted transcript ends the round with an actionable error instead of
 // compressing forever or sending a request that must fail.

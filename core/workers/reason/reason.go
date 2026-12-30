@@ -199,7 +199,7 @@ func (w *BaseReasonWorker) prepareReasoning() (traceID string, req *llm.Completi
 	// looks sendable (tokenizer/estimator drift). Do not send another request at
 	// that occupancy; yield the round to compaction, which wakes the worker on
 	// the shrunk transcript. This runs before the window-fit check below.
-	if w.contextWindow > 0 && w.lastUsageTokens > 0 {
+	if w.contextWindow > 0 && w.lastUsageTokens > 0 && w.lastUsageGen == gen {
 		if ratio := float64(w.lastUsageTokens) / float64(w.contextWindow); ratio >= w.budgetHard {
 			w.budgetReminded = false
 			running := w.compaction != nil
@@ -891,6 +891,7 @@ func (w *BaseReasonWorker) handleContextBudget(ctx context.Context, msg llm.Mess
 		return
 	}
 	w.lastUsageTokens = usageTokens
+	w.lastUsageGen = gen
 
 	ratio := float64(w.lastUsageTokens) / float64(w.contextWindow)
 	switch {

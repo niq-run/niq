@@ -116,12 +116,6 @@ func (w *BaseReasonWorker) finishCompaction(c *compaction, out compactionOutcome
 			Content: []llm.ContentBlock{{Type: llm.ContentText, Text: n}},
 		}}})
 	}
-	if out.applied {
-		// The transcript was folded, so the previous round's usage describes a
-		// prompt that no longer exists. Clearing it keeps the pre-flight hard
-		// budget check from requesting another compaction on the new transcript.
-		w.lastUsageTokens = 0
-	}
 	switch {
 	case out.applied:
 		w.compactionFailures = 0

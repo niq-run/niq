@@ -176,22 +176,23 @@ func waitFlightDone(t *testing.T, w *BaseReasonWorker) {
 	}, "the compaction flight to end")
 }
 
-// TestAppliedCompactionClearsLastUsage verifies a completed fold resets the
-// stale usage ledger so the next pre-flight hard-budget check does not request
-// another compaction on the already-shrunk transcript.
-func TestAppliedCompactionClearsLastUsage(t *testing.T) {
+// TestAppliedCompactionKeepsUsageValue verifies finishCompaction no longer
+// discards the recorded usage: invalidation is by transcript generation, so
+// the historical value stays available for status/diagnostics.
+func TestAppliedCompactionKeepsUsageValue(t *testing.T) {
 	w := newTestWorker(nil, nil)
 	w.lastUsageTokens = 990_000
+	w.lastUsageGen = 7
 	c := &compaction{req: compactionRequest{reason: ReasonPreflight}}
 	w.compaction = c
 	w.finishCompaction(c, compactionOutcome{applied: true})
 
 	w.mu.Lock()
-	got := w.lastUsageTokens
+	got, gotGen := w.lastUsageTokens, w.lastUsageGen
 	flight := w.compaction
 	w.mu.Unlock()
-	if got != 0 {
-		t.Fatalf("lastUsageTokens after applied compaction = %d, want 0", got)
+	if got != 990_000 || gotGen != 7 {
+		t.Fatalf("usage after applied compaction = (%d, gen %d), want (990000, gen 7)", got, gotGen)
 	}
 	if flight != nil {
 		t.Fatal("the compaction flight must be retired")
