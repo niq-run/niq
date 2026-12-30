@@ -35,10 +35,10 @@ External dependencies: Kubernetes, RocketMQ, Redis, Postgres, LLM providers.
 
 ```mermaid
 flowchart LR
-  user["End user"] -->|"HTTP / SSE"| agent["agent<br/>webui / HIW is one form"]
+  user["End user"] -->|"HTTP / SSE"| agent["agent: application ingress gateway<br/>user auth / session · webui / HIW is one form"]
   firstparty["First-party service"] -->|"Publish / Subscribe"| bus["niq cluster bus"]
   agent -->|"Publish / Subscribe"| bus
-  thirdparty["Third-party worker"] -->|"SSE / WS"| gateway["bus-gateway"]
+  thirdparty["Third-party worker"] -->|"SSE / WS"| gateway["bus-gateway: worker/bus ingress gateway<br/>external worker auth · SSE / WS bridge"]
   gateway --> bus
   bus <--> workers["worker host pool<br/>worker-runtime + mailbox"]
   workers --> llm["LLM provider"]
@@ -71,7 +71,7 @@ The three horizontal bands are logical boundaries, not hard isolation. They can 
 ```mermaid
 flowchart TB
   subgraph AGENT["agent layer"]
-    agent["agent<br/>webui / HIW is one form"]
+    agent["agent: application ingress gateway<br/>end-user auth / session · webui / HIW is one form"]
     domain["Other domain services"]
   end
 
@@ -83,8 +83,8 @@ flowchart TB
   subgraph INFRA["Infrastructure layer (niq platform)"]
     router["event-router"]
     eventsapi["events-api"]
-    busgw["bus-gateway"]
-    identsvc["bus-identity service"]
+    busgw["bus-gateway<br/>external worker auth + SSE/WS bridge"]
+    identsvc["bus-identity service<br/>identity + ACL"]
     directory["worker-directory<br/>owner lease + runtime"]
     runtime["worker-runtime<br/>activation + mailbox × N"]
     reaper["reaper"]
@@ -97,14 +97,14 @@ flowchart TB
     k8s[("Kubernetes")]
   end
 
-  agent -->|"Publish / Subscribe"| router
+  agent -->|"after user auth: publish / subscribe"| router
   agent -->|"query / SSE"| eventsapi
   domain -->|"Publish / Subscribe"| router
   console -->|"write manifests"| manifestsvc
   console -->|"EnsureActive<br/>(LifecycleController)"| directory
   console -->|"activation request"| runtime
   manifestsvc -->|"declarations"| pg
-  identsvc -->|"identity / ACL / credentials"| pg
+  identsvc -->|"identity / ACL"| pg
   runtime -->|"register / heartbeat"| directory
   runtime -->|"direct / mailbox delivery"| mq
   router -->|"consume / publish"| mq
@@ -112,7 +112,7 @@ flowchart TB
   eventsapi -->|"read events"| pg
   eventsapi -->|"online state"| redis
   busgw -->|"SSE/WS ↔ LiteTopic"| mq
-  busgw -->|"unmanaged access"| identsvc
+  busgw -->|"authenticate worker / read ACL"| identsvc
   reaper -->|"leases / heartbeats"| directory
   reaper -->|"re-EnsureActive"| directory
 ```
@@ -121,24 +121,27 @@ flowchart TB
 
 | Service | Only answers | Does not do |
 |---|---|---|
-| `agent` | Where humans enter and how messages reach the bus | No bus routing; no direct broker access |
+| `agent` | Application-layer ingress gateway: where humans enter, end-user authentication/session, and how messages reach the bus | No bus routing; no worker bus credentials; no direct broker access |
 | `console` | What the desired scopes/workers are | Does not run workers; does not touch the data plane |
 | `manifest` | What a worker's declaration is and what generation it is at | Does not start workers; does not check liveness |
-| `bus-identity` | Who may publish/subscribe to what and what the credentials are | No event routing; no lifecycle |
+| `bus-identity` | Who may publish/subscribe to what (identity + ACL) | No credential authentication; no event routing; no lifecycle |
 | `worker-directory` | Which runtime holds the worker's owner lease and what runtime endpoints are | Does not run workers; does not manage worker processes |
 | `worker-runtime` | How a worker is activated on this host and receives events (mailbox) | No placement decisions; not frontend-facing |
 | `reaper` | Which worker leases/heartbeats expired and who should be woken again | No regular reconciliation; does not run workers directly |
 | `event-router` | How events route within a scope and how first parties connect | No business queries; not frontend-facing |
 | `events-api` | How events are queried | No writes; no cross-scope queries |
-| `bus-gateway` | How third-party/unmanaged workers connect | No business queries; does not carry first-party traffic |
+| `bus-gateway` | Bus/worker ingress gateway: how third-party/unmanaged workers authenticate and connect (SSE/WS) | No application user sessions; no business queries; does not carry first-party traffic |
 
 ### Three boundaries
 
-1. **agent layer → infrastructure layer**: only through `event-router` (Publish / Subscribe) and `events-api` (reads).
+1. **agent layer → infrastructure layer**: `agent` is the application-layer ingress gateway (end-user auth / session and message intake);
+   after authentication it reaches the bus only through `event-router` (Publish / Subscribe) and `events-api` (reads).
 2. **management domain → infrastructure layer**: console writes manifests; activation goes through the `LifecycleController` adapter,
    where directory selects the owner runtime and then calls worker-runtime's activation API; there is no worker-control layer.
 3. **first-party / third-party**: first-party services use standard APIs and worker-runtime connects to the bus internally;
-   third-party/unmanaged workers only use `bus-gateway`.
+   third-party/unmanaged workers only use `bus-gateway`, which owns worker/bus access authentication (credential verification/revocation)
+   and SSE/WS bridging. Credentials are a gateway concern: `bus-gateway` authenticates worker access, `agent` authenticates application users;
+   `bus-identity` owns identity + ACL only. (Current bus-identity skeleton still exposes credential endpoints as transitional state.)
 
 ---
 
@@ -170,7 +173,7 @@ Three participant classes, three explicit entry boundaries:
 |---|---|---|
 | First-party service (webui, etc.) | `event-router` Publish / Subscribe | The service never touches the broker; inbound boxes (such as approvals) are carried by Subscribe |
 | First-party worker (host pool) | Direct bus channel → `worker-runtime` mailbox | Trusted infrastructure domain; one less hop keeps worker send/receive simple |
-| Third-party / unmanaged worker | `bus-gateway` | External protocol adaptation; transparent to niq internals |
+| Third-party / unmanaged worker | `bus-gateway` | Worker/bus access authentication + external protocol adaptation; transparent to niq internals |
 
 Routing itself stays in niq's Engine semantics: targeting, subscription matching, and ACL all happen inside a scope.
 Broadcast is multiple deliveries to multiple egresses, not handing routing responsibility to the broker.
@@ -282,7 +285,7 @@ flowchart TB
 | **Availability** | `reaper` revival; owner-lease single activation; durable worker identities; mailbox backpressure/rejection protection |
 | **Evolvability** | Stable core contracts; LiteTopic is only transport; a dedicated actor runtime can replace it later |
 | **Operability** | One responsibility per service; externally managed middleware; declarative desired state |
-| **Security** | Tokens carry scope claims; first-/third-party boundaries; `Subscribe ⊆ SubscribeAllow` authoritatively checked by identity |
+| **Security** | Ingress auth at `agent` (end users) and `bus-gateway` (external workers); tokens carry scope claims; first-/third-party boundaries; `Subscribe ⊆ SubscribeAllow` authoritatively checked by identity |
 
 ---
 
@@ -300,10 +303,10 @@ Implemented in the first version (`app/distributed`):
 Still skeleton / to be implemented:
 
 - Postgres / Redis / RocketMQ provider adapters are not implemented yet (services currently default to in-memory providers; no cross-process state sharing).
-- `bus-identity` credentials are still skeleton tokens; signing, revocation-list persistence, and runtime projection APIs are not wired.
+- Credential authentication is not migrated yet: the `bus-identity` skeleton still exposes token issue/revoke endpoints; target ownership is the `bus-gateway` (worker/bus access auth) and `agent` (application ingress auth), including signing, revocation persistence, and runtime projection.
 - `reaper` automatic detection and revival are not implemented; `event-router` ACL/broker adapters are still TODO.
 - Stateful lifecycle semantics such as distributed runtime `Suspend` / `Checkpoint` remain to be defined;
-  `bus-gateway` SSE/WS bidirectional bridging and unmanaged identity onboarding remain to be implemented.
+  `bus-gateway` worker authentication, SSE/WS bidirectional bridging, and unmanaged identity onboarding remain to be implemented; `agent` end-user authentication/session remains to be implemented.
 - Scope contracts moving into `core/itfs` are not complete; target clusters need RocketMQ 5.5+ LiteTopic.
 
 ---

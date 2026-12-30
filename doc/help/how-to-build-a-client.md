@@ -532,6 +532,6 @@ flowchart TD
 | understand the user worker (approvals inbox) | `core/workers/user/worker.go`, `core/kit/baseworker/approval.go` |
 | see the data port and its bus half | `app/standalone/project/api/README.md`, `bus.go`, `server.go` |
 | wire the WebUI worker in | `app/standalone/project/run.go` (`joinWebUIWorker`, `runAssembly`) |
-| declare a third-party process | `app/standalone/worker/README.md`, `backend.go`, `process/` |
+| declare a third-party process | `app/standalone/worker/README.md`, `lifecycle_controller.go`, `process/` |
 | build a worker (any language) | `sdk/ts/README.md`; reference: https://github.com/niq-run/workers (`hello`, `lark`, `msp`, `codex`, `pi`, `interface`) |
 | the bus protocol itself | `core/itfs/bus/README.md` |

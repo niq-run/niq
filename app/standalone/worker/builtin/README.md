@@ -29,7 +29,7 @@ accepted-key list each registration recorded.
 
 | method | who calls it |
 |---|---|
-| `Build(cfg)` | `workerctl.Manager`, as its one injected `Build` function |
+| `Build(cfg)` | `lifecycle.Controller`, as its one injected `Build` function |
 | `Validate(cfg)` | the backend, at the two write boundaries (create, update) |
 | `RegisterType(typ, accepted, ctx, build)` | the entries, through `workers.Register` |
 | `RegisterBuilder(typ, build, check)` | the seam for out-of-tree types and tests |
@@ -37,7 +37,7 @@ accepted-key list each registration recorded.
 `Validate` is deliberately not called on recovery: a manifest already accepted
 must not be stranded by a stricter check added later.
 
-`Build` receiving one function is why `workerctl` never learns that types
+`Build` receiving one function is why `lifecycle.Controller` never learns that types
 exist — and why the entries can move without touching it.
 
 ## The contract machinery
@@ -77,7 +77,7 @@ this package does not ship, and their builders need the same path.
   not a mirror of the assembly: a field nobody reads is removed rather than
   filled.
 - **One build function out.** `Registry.Build` is the single `Build` that
-  `workerctl` sees.
+  `lifecycle.Controller` sees.
 - **Validation is a write-boundary check.** Unknown parameters fail before a
   worker exists and before a manifest is persisted; recovery skips the check.
 - **A stored grant is authoritative.** `EnsureIdentity` seeds a default only

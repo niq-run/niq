@@ -52,22 +52,23 @@ A worker is a logical participant (actor) on the bus, not a process or a gorouti
 
 | Facet | Contract | Question it answers |
 |---|---|---|
-| **Identity** | `core/itfs/bus.IdentityController` / `Identity` | Who is it on the bus; what may it publish/subscribe to; what is its credential (held privately) |
-| **Declaration** | `worker.ManifestController` / `WorkerSpec` / `WorkerPatch` / `WorkerInfo` | What the worker is supposed to be: type, params, placement, display metadata |
+| **Identity** | `core/itfs/bus.IdentityController` / `Identity` | Who is it on the bus and what may it publish/subscribe to (ACL); credential authentication belongs to the ingress gateway |
+| **Declaration** | `worker.ManifestController` / `WorkerManifest` / `WorkerPatch` / `WorkerInfo` | What the worker is supposed to be: type, params, placement, display metadata |
 | **Runtime** | `worker.LifecycleController` / `Activation` / `Directory` / `WakeReason` | Is it alive right now, and which runtime/owner hosts it |
 | **Execution and inbox** | `worker.Worker` / `ManagedWorker` / `SpawnSpec` / `Mailbox` | How an instance starts/stops/snapshots, and how events are delivered and acknowledged |
 | **Self-configuration** | `worker.ConfigPatcher` | How the worker edits its own declaration under control |
 
 Core invariants:
 
-- **Identity is durable; instances are ephemeral**: identity, ACL, and credential belong to the bus control plane;
-  a process, Pod, or activation is only a host. Instance failure or migration does not change worker identity,
-  and `EnsureActive` can idempotently establish a new activation.
+- **Identity is durable; instances are ephemeral**: the bus identity (id, type, ACL) is durable, while a process, Pod, or activation is only a host.
+  Instance failure or migration does not change worker identity, and `EnsureActive` can idempotently establish a new activation.
+- **Credential authentication belongs to the ingress gateway**: worker credentials/connection auth and client auth are gateway concerns
+  (standalone `gateway`; distributed `bus-gateway` + `agent`), not part of the identity domain.
 - **Declaration is separate from runtime**: a manifest holds desired state (it can exist while the worker is not running);
   `ManifestController` never changes runtime state, and startup/wakeup must go through `LifecycleController.EnsureActive`.
 - **One mailbox per activation**: every activation owns an independent `Mailbox` with window 1 and closes when the activation ends;
   a sleeping worker has no mailbox, and a wake creates a fresh one from the worker declaration.
-- **Runtime attention ≠ bus ACL**: `WorkerConfig.Subscribe` is only runtime attention and can narrow but never widen permissions;
+- **Runtime attention ≠ bus ACL**: `WorkerManifest.Subscribe` is only runtime attention and can narrow but never widen permissions;
   effective broadcast subscription = `Subscribe ∩ SubscribeAllow`, while `SubscribeAllow/PublishAllow` are authoritatively owned by identity.
 - **Workers collaborate only through events**: an execution body never calls another worker directly; directed/broadcast events
   are routed by `eventbus`, and the inbox only handles delivery, expiry filtering, backpressure, and Ack.
@@ -94,7 +95,7 @@ declared (active) ──EnsureActive──▶ running (Activation + Mailbox)
 type ManifestController interface {
     Get(id string) (WorkerInfo, bool, error)
     List(archived bool) []WorkerInfo
-    Create(ctx context.Context, spec WorkerSpec) (WorkerInfo, error)
+    Create(ctx context.Context, manifest WorkerManifest, opts CreateOptions) (WorkerInfo, error)
     Update(ctx context.Context, id string, patch WorkerPatch) (WorkerInfo, error)
     Archive(ctx context.Context, id string, archived bool) error
     Delete(ctx context.Context, id string) error
@@ -102,28 +103,40 @@ type ManifestController interface {
 }
 ```
 
-- `Create` only writes a declaration; activation is composed by the caller through `LifecycleController.EnsureActive`.
+- `Create` writes a declaration and applies creation-only inputs (`CreateOptions`): `Identity` seeds a first-time bus identity, and `Ephemeral` skips the manifest and durable identity. Activation is composed separately through `LifecycleController.EnsureActive`.
 - `Archive` only toggles the archived set; the caller should stop a live worker before archiving it.
 - `Delete` only removes the declaration; stopping the instance and unregistering the identity are composed separately via `LifecycleController.Destroy` and `IdentityController.Unregister`.
 - `Protected` marks special assembly-owned workers (host, UI worker, and so on): they may never be suspended, restarted, archived, edited, or destroyed.
 
-`WorkerConfig` is the serializable worker definition and the sole durable input for rebuilding an instance:
+`WorkerManifest` is the single serializable worker declaration and the durable input for rebuilding an instance:
 
 | Field | Meaning |
 |---|---|
 | `ID` | Unique worker identifier, also the bus identity |
 | `Type` | Type label (reason, workspace, ...) that selects the builder and parameter contract |
 | `Params` | Type-specific construction parameters |
+| `Placement` | `in-process`, `managed-process`, `unmanaged-process` (empty defaults to `in-process`) |
+| `Command` / `Cwd` | Only valid for `managed-process`; rejected for other placements |
 | `Tags` / `Description` / `Label` | Display metadata only; not part of construction, routing, or identity |
 | `Subscribe` | Runtime subscription/attention; empty means no extra narrowing (effective = `Subscribe ∩ SubscribeAllow`); not an ACL grant |
-| `SubscribeAllow` / `PublishAllow` | Initial seeds for the bus identity ACL; an existing identity keeps its durable ACL and the manifest does not overwrite it |
 
-`WorkerSpec` adds declaration and launch fields on top of `WorkerConfig`:
+Identity data is deliberately absent from the manifest. Creation-only inputs travel in `CreateOptions`:
 
-- `Placement`: `in-process`, `managed-process`, `unmanaged-process` (empty defaults to `in-process`).
-- `Command` / `Cwd`: only valid for `managed-process`; carrying them for other placements is rejected.
-- `AcceptFrom`: inbound allowlist for directed sends; when set, only the listed worker ids may send directly to it; empty means unrestricted.
-- `Ephemeral`: used only by `unmanaged-process` workers; writes no manifest and persists no identity; the credential lives only in memory and is revoked on connection close / `worker.gone`.
+```go
+type IdentitySeed struct {
+    PublishAllow   []PublishPattern
+    SubscribeAllow []EventPattern
+    AcceptFrom     []string
+}
+
+type CreateOptions struct {
+    Identity  IdentitySeed
+    Ephemeral bool
+}
+```
+
+- `IdentitySeed` initializes a worker's bus identity on first creation. Empty grants leave initialization to the worker type's defaults; an existing identity keeps its durable ACL.
+- `Ephemeral` is used only by `unmanaged-process` workers: no manifest and no durable identity are written; the credential lives only in memory.
 
 `WorkerPatch` is a partial update of the declaration plane:
 
@@ -199,12 +212,12 @@ type ManagedWorker interface {
 
 `SpawnSpec` decouples the instance from its bus connection:
 
-- `Config WorkerConfig`: durable identity and construction parameters, the single source of truth for rebuilding the instance.
+- `Manifest WorkerManifest`: durable declaration, construction parameters, and launch fields; the single source of truth for rebuilding the instance.
 - `LazyRestore bool`: the worker loads its persisted snapshot on first use instead of receiving it before `Start`.
 - `Connect func() (corebus.WorkerSideChannel, error)`: returns a new independent connection each call, supporting reconnection after suspend.
 - `Build func(ch corebus.WorkerSideChannel) ManagedWorker`: constructs the worker instance bound to the given channel.
 
-`Connect` / `Build` are provided by the assembly layer and are not persisted; recovery re-materializes them from `Config`.
+`Connect` / `Build` are provided by the assembly layer and are not persisted; recovery re-materializes them from `Manifest`.
 
 #### Self-configuration: ConfigPatcher
 
@@ -231,8 +244,9 @@ type IdentityController interface {
 
 - `Identity` is the public view and **never contains a plaintext credential**; credentials are held privately by the implementation.
 - The online/ephemeral projection used for runtime routing is represented by the internal `eventbus.IdentityTable`; it is not part of the public `IdentityController` contract.
-- `PublishAllow` / `SubscribeAllow` are bus ACLs; `WorkerConfig.Subscribe` is the worker's runtime attention, not an ACL.
+- `PublishAllow` / `SubscribeAllow` are bus ACLs; `WorkerManifest.Subscribe` is the worker's runtime attention, not an ACL.
   Effective broadcast subscriptions = `Subscribe ∩ SubscribeAllow`; `Subscribe` may only narrow, never widen.
+- Credentials are not the identity domain: standalone `gateway` authenticates inbound clients and worker connections; distributed `bus-gateway` authenticates bus/worker access and `agent` handles application ingress; `bus-identity` owns only identity and ACL. The current `IdentityController` still exposes credential issue/revoke entry points as a migration stopgap.
 
 ### 2.4 event: unified event envelope
 

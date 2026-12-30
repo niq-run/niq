@@ -27,8 +27,8 @@ niq/
 │   ├── runtime/                  # 机制层：自己不干活，但让 worker 能存在、连通、恢复
 │   │   ├── eventbus/             #   engine + registry；api/ 与 registryapi/ 是它的 HTTP 面
 │   │   ├── transport/            #   httptrans（远程 SSE）与 inprocess（同进程通道）
-│   │   ├── workerctl/            #   活实例：build/spawn/snapshot/suspend/resume/restart/destroy
-│   │   └── busctl/               #   总线身份控制面（Store 注入，Store 适配在形态里）
+│   │   ├── mailbox/              #   每次激活的收件箱：有界 FIFO、窗口 1、过期过滤、拒绝保护
+│   │   └── lifecycle/            #   活实例：build/spawn/snapshot/suspend/resume/restart/destroy
 │   ├── workers/                  # 成品层：自己就是一个会干活的工人
 │   │   ├── reason/               #   推理引擎 + reason worker（transcript/、requesttracker/ 子包）
 │   │   ├── workspace/            #   文件 / 命令 / 读图
@@ -56,16 +56,18 @@ niq/
 │   │   │   ├── root.go           #     NIQ_HOME / 项目目录 / 文件名 / auth 与 provider 路径 / 地址渲染
 │   │   │   ├── project.go        #     project.json（落盘的项目形状）
 │   │   │   ├── manifest.go       #     workers.json + worker.ManifestStore
-│   │   │   ├── state.go          #     state.json + workerctl.WorkerStore
+│   │   │   ├── state.go          #     state.json + lifecycle.WorkerStore
 │   │   │   ├── provider.go       #     provider.json 的读写
 │   │   │   ├── migrate/          #     旧格式 → 当前 schema（唯一读旧格式的地方）
 │   │   │   ├── identity/         #     identities.json 的 bus.Store
 │   │   │   └── event/            #     事件存储（SQLite 实现）
 │   │   ├── provider/             #   共享配置领域：provider 定义、模型解析、LLM 构造
 │   │   └── worker/               #   worker 控制面（自闭环）
-│   │       ├── controlplane.go   #     New / Recover / Stop / HostBackend / Manifest
-│   │       ├── backend.go        #     worker.Backend：placement 路由 + 生命周期
-│   │       ├── manifest.go       #     Manifest 模型、到 WorkerConfig 的降级、ManifestStore 契约
+│   │       ├── controlplane.go   #     New / Recover / Stop / ManifestController / LifecycleController
+│   │       ├── local_state.go    #     共享依赖、按 id 锁、protected 集合、builtin 名册
+│   │       ├── manifest_controller.go # 声明面：Get / List / Create / Update / Archive / Delete
+│   │       ├── lifecycle_controller.go # 运行面：placement 分发 + 生命周期动作
+│   │       ├── manifest.go       #     Manifest 别名、placement 辅助、校验、ManifestStore 契约
 │   │       ├── builtin/          #     类型表的框架：registry、装配上下文、契约机制、身份
 │   │       │   └── workers/      #       每个内建类型一个文件：契约 + builder + 注册
 │   │       └── process/          #     OS 子进程：provision + supervisor
@@ -125,12 +127,12 @@ niq/
 
 分发层要声明的不是一个环境，而是一个值：`publish/cmd` 构造 `cli.Spec{Version, BuildTime, UI}` 交给 `cli.Main`，UI 挂载表只从这里进形态。
 
-## 3. 为什么 `busctl` 和 `workerctl` 都在 `core/runtime`
+## 3. 为什么 `core/runtime` 里的机制是共享的
 
 它们都是**与形态无关**的：
 
-- `busctl.Manager` 只认 `bus.Identity` + 注入的 `bus.Store`，不碰文件系统（`go list` 的 import 只有 `fmt`、`sort` 与契约）；standalone 注入 `store/identity`，distributed 换成 KV 即可复用。
-- `workerctl.Manager` 只认 `WorkerConfig` / `SpawnSpec` / `ManagedWorker`，不管 placement、总线语义、类型注册。
+- `eventbus` / `mailbox` / `transport` 只认共享的事件、身份投影与 channel 接口；具体身份存储与部署装配由形态注入。
+- `lifecycle.Controller` 只认 `WorkerManifest` / `SpawnSpec` / `ManagedWorker`，不管 placement、总线语义、类型注册。
 
 worker 的**控制面**不在这里，因为 placement 集合、builder 表、进程托管是形态知识，所以它在 `app/standalone/worker`（`localState` + manifest/lifecycle 控制器）。distributed 也有自己的控制面（`pkg/lifecycle`、`pkg/runtimehost`、`directory`），并复用这两个与形态无关的库。
 
@@ -172,8 +174,8 @@ go test ./core/archtest/                                                     # �
 | 新增 worker 类型 | `app/standalone/worker/builtin/workers`：一个文件放它的参数契约、构造器与注册 |
 | 新增 placement | `core/itfs/worker` 常量 + 形态自己的控制面（standalone：`app/standalone/worker`） |
 | 多个包共用的 host/port 原语 | `app/standalone/helper`（仅 stdlib；不含领域知识） |
-| 新增总线身份规则 | `core/itfs/bus` 契约 + `core/runtime/busctl` |
-| 新增实例生命周期能力 | `core/runtime/workerctl` |
+| 新增总线身份规则 | `core/itfs/bus` 契约；实现放在形态里（standalone `app/standalone/busidentity`，distributed `bus-identity`） |
+| 新增实例生命周期能力 | `core/runtime/lifecycle` |
 | 新增部署形态 | `app/<form>/`，实现自己的控制面与存储/placement |
 | 新的形态内存储 | 该形态的 `store/` 子包（例如 `store/identity`） |
 | 新的上层界面 | 写一个基于 `BaseWorker` 的 worker（`core/workers/*`），由形态装配（不需要 manifest） |

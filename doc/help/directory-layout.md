@@ -33,8 +33,8 @@ niq/
 │   ├── runtime/                  # mechanisms: they do no work themselves, but let workers exist, connect and recover
 │   │   ├── eventbus/             #   engine + registry; api/ and registryapi/ are its HTTP faces
 │   │   ├── transport/            #   httptrans (remote SSE) and inprocess (same-process channels)
-│   │   ├── workerctl/            #   live instances: build/spawn/snapshot/suspend/resume/restart/destroy
-│   │   └── busctl/               #   bus identity control plane (Store injected; the adapter lives in the form)
+│   │   ├── mailbox/              #   per-activation inbox: bounded FIFO, window 1, expiry, rejection
+│   │   └── lifecycle/            #   live instances: build/spawn/snapshot/suspend/resume/restart/destroy
 │   ├── workers/                  # products: each one is a worker that does work
 │   │   ├── reason/               #   the reasoning engine + the reason worker (transcript/, requesttracker/)
 │   │   ├── workspace/            #   files / commands / images
@@ -62,16 +62,18 @@ niq/
 │   │   │   ├── root.go           #     NIQ_HOME / project dirs / file names / auth and provider paths / address rendering
 │   │   │   ├── project.go        #     project.json (the stored project shape)
 │   │   │   ├── manifest.go       #     workers.json + worker.ManifestStore
-│   │   │   ├── state.go          #     state.json + workerctl.WorkerStore
+│   │   │   ├── state.go          #     state.json + lifecycle.WorkerStore
 │   │   │   ├── provider.go       #     provider.json read/write
 │   │   │   ├── migrate/          #     old formats → current schema (the only reader of old formats)
 │   │   │   ├── identity/         #     the bus.Store over identities.json
 │   │   │   └── event/            #     event storage (SQLite)
 │   │   ├── provider/             #   shared configuration domain: provider definitions, model resolution, LLM construction
 │   │   └── worker/               #   worker control plane (self-contained)
-│   │       ├── controlplane.go   #     New / Recover / Stop / HostBackend / Manifest
-│   │       ├── backend.go        #     worker.Backend: placement routing + lifecycle
-│   │       ├── manifest.go       #     the Manifest model, its lowering to a WorkerConfig, the ManifestStore contract
+│   │       ├── controlplane.go   #     New / Recover / Stop / ManifestController / LifecycleController
+│   │       ├── local_state.go    #     shared dependencies, per-id locks, protected set, builtin roster
+│   │       ├── manifest_controller.go # declaration plane: Get / List / Create / Update / Archive / Delete
+│   │       ├── lifecycle_controller.go # runtime plane: placement dispatch + lifecycle verbs
+│   │       ├── manifest.go       #     Manifest alias, placement helpers, validation, ManifestStore contract
 │   │       ├── builtin/          #     the type table's framework: registry, assembly context, contract machinery, identity
 │   │       │   └── workers/      #       one file per built-in type: contract + builder + registration
 │   │       └── process/          #     OS child processes: provision + supervisor
@@ -155,16 +157,15 @@ The declaration a distribution makes is a value, not an environment: `publish/cm
 builds `cli.Spec{Version, BuildTime, UI}` and hands it to `cli.Main`, which is the
 only place the UI mount table enters the form.
 
-## 3. Why `busctl` and `workerctl` are both in `core/runtime`
+## 3. Why `core/runtime` mechanisms are shared
 
-Both are **form-agnostic**:
+The mechanisms there are **form-agnostic**:
 
-- `busctl.Manager` only knows `bus.Identity` plus an injected `bus.Store`
-  and touches no filesystem (`go list` shows just `fmt`, `sort` and the
-  contracts); standalone injects `store/identity`, and distributed swaps in a KV
-  store to reuse it.
-- `workerctl.Manager` only knows `WorkerConfig` / `SpawnSpec` / `ManagedWorker`;
-  it has no opinion on placement, bus semantics or the type registry.
+- `eventbus` / `mailbox` / `transport` know only the shared events, identity
+  table, and channel interfaces; concrete identity storage and deployment
+  assembly are injected by the form.
+- `lifecycle.Controller` only knows `WorkerManifest` / `SpawnSpec` /
+  `ManagedWorker`; it has no opinion on placement, bus semantics or the type registry.
 
 The worker **control plane** is not here, because the placement set, the builder
 table and process supervision are form knowledge — that is why it lives in
@@ -218,8 +219,8 @@ go test ./core/archtest/                                                    # th
 | Add a worker type | `app/standalone/worker/builtin/workers`: one file holding its spawn contract, its constructor and its registration |
 | Add a placement | constant in `core/itfs/worker` + routing in the form's control plane (standalone: `app/standalone/worker`) |
 | Add a host/port primitive that several packages need | `app/standalone/helper` (stdlib only; no domain knowledge) |
-| Add a bus identity rule | contract in `core/itfs/bus` + `core/runtime/busctl` |
-| Add instance lifecycle capability | `core/runtime/workerctl` |
+| Add a bus identity rule | contract in `core/itfs/bus`; implementation in the form (`app/standalone/busidentity`, distributed `bus-identity`) |
+| Add instance lifecycle capability | `core/runtime/lifecycle` |
 | Add a deployment form | `app/<form>/`, with its own control plane, storage and placement |
 | Add form-local storage | that form's `store/` subpackage (e.g. `store/identity`) |
 | Add a new outward-facing interface | write a `BaseWorker` worker (a `core/workers/*` package) and have the form assemble it (no manifest needed) |

@@ -1,7 +1,7 @@
 # lifecycle — live worker instances and their lifecycle
 
 `lifecycle` owns what actually runs. It turns a serializable
-`worker.WorkerConfig` into a `worker.SpawnSpec` through an injected `Builder`,
+`worker.WorkerManifest` into a `worker.SpawnSpec` through an injected `Builder`,
 then builds, connects, starts, snapshots, suspends, resumes, restarts and
 destroys the instance. The control plane and the project assembly drive it, and
 it deliberately knows nothing about event types, subscriptions or placements.
@@ -22,7 +22,7 @@ External effects are two explicit ports, not imports:
 
 `New(Config{Store, Build})`; `Store` is optional (nil disables persistence).
 `Create` builds the spec, then `spawn` connects, builds and starts it, and
-returns the spec's *resolved* `Config` (a builder may derive the id). A
+returns the spec's *resolved* `Manifest` (a builder may derive the id). A
 duplicate is rejected before a connection is opened, and a race that slips
 past is stopped and closed rather than leaked.
 
@@ -77,10 +77,10 @@ It is `runtime/lifecycle`: a mechanism above the transport, used by
 
 ```go
 mgr := lifecycle.New(lifecycle.Config{Store: stateStore, Build: types.Build})
-mgr.SetSpawnHook(declareWorker)          // func(worker.WorkerConfig) error
+mgr.SetSpawnHook(declareWorker)          // func(worker.WorkerManifest) error
 if err := mgr.RecoverAll(ctx, configs, protect); err != nil { /* ... */ }
 
-cfg, err := mgr.Create(ctx, requested)   // cfg is the resolved config
+cfg, err := mgr.Create(ctx, requested)   // cfg is the resolved manifest
 _ = mgr.Suspend("timer")
 _ = mgr.Resume(ctx, "timer")
 ```

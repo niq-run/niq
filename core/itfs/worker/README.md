@@ -13,7 +13,7 @@ IO and no execution.
 type ManifestController interface {
     Get(id string) (WorkerInfo, bool, error)
     List(archived bool) []WorkerInfo
-    Create(ctx context.Context, spec WorkerSpec) (WorkerInfo, error)
+    Create(ctx context.Context, manifest WorkerManifest, opts CreateOptions) (WorkerInfo, error)
     Update(ctx context.Context, id string, patch WorkerPatch) (WorkerInfo, error)
     Archive(ctx context.Context, id string, archived bool) error
     Delete(ctx context.Context, id string) error
@@ -21,10 +21,12 @@ type ManifestController interface {
 }
 ```
 
-`Create` records a declaration only; it does not start an instance. Archive is
-a declaration-set change; callers stop a live worker through the lifecycle
-controller first. Delete removes the declaration only; runtime teardown and bus
-identity unregistration are composed by the caller.
+`Create` records a declaration and applies creation-only inputs (`CreateOptions`):
+`Identity` seeds a first-time bus identity and `Ephemeral` skips the manifest and
+durable identity. It does not start an instance. Archive is a declaration-set
+change; callers stop a live worker through the lifecycle controller first. Delete
+removes the declaration only; runtime teardown and bus identity unregistration
+are composed by the caller.
 
 `LifecycleController` is the runtime lifecycle control plane (it replaces the
 old `Activator`):
@@ -81,12 +83,14 @@ mailbox subscription changes write through this handle.
 `Worker` (`ID`, `Start`) and `ManagedWorker` (`Stop`, `Snapshot`, `Restore`)
 name the executable contract; `WorkerState` is `running` / `suspended`.
 `Placement` names where a worker runs (`in-process`, `managed-process`,
-`unmanaged-process`). `WorkerConfig` is the serializable definition;
-`SpawnSpec` adds non-persisted `Connect` / `Build` closures. `WorkerSpec`
-extends `WorkerConfig` with placement/launch fields. `WorkerPatch` is the partial
-edit surface — `Params` merges, `Subscribe` replaces runtime interest when
-non-nil, and ACL fields are deliberately absent. `WorkerInfo` is the single read
-view (`running` / `suspended` / `stopped`, archived, protected, metadata).
+`unmanaged-process`). `WorkerManifest` is the single serializable declaration
+(identity, params, placement/launch fields, display metadata, runtime
+`Subscribe`); `SpawnSpec` wraps it with non-persisted `Connect` / `Build`
+closures. `IdentitySeed` and `CreateOptions` carry creation-only identity seed
+and ephemeral flag outside the manifest. `WorkerPatch` is the partial edit
+surface — `Params` merges, `Subscribe` replaces runtime interest when non-nil,
+and ACL fields are deliberately absent. `WorkerInfo` is the single read view
+(`running` / `suspended` / `stopped`, archived, protected, metadata).
 
 ## Boundaries
 
@@ -96,4 +100,5 @@ manages in-process instances; `app/distributed` provides manifest, identity,
 directory and runtime services; `core/workers/host` consumes only
 `ManifestController + LifecycleController`. `Subscribe` is runtime interest
 persisted in the worker config (effective = `Subscribe ∩ SubscribeAllow`), not a
-bus ACL grant; `SubscribeAllow` belongs to `core/itfs/bus.IdentityController`.
+bus ACL grant; `SubscribeAllow` belongs to `core/itfs/bus.IdentityController`. Credential
+authentication is an ingress-gateway concern, not part of this contract layer.

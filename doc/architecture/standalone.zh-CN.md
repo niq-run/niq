@@ -59,8 +59,8 @@ flowchart TB
       local["持有控制面共享依赖与并发锁<br/>localState：共享依赖 · per-id 锁 · builtin 名册"]
     end
 
-    builtin["按类型构建 worker 并注入能力<br/>builtin.Registry + Builders（mailbox / 凭据 / hooks）"]
-    identity["管理身份 / ACL / 凭据并投影运行时身份<br/>busidentity.Controller"]
+    builtin["按类型构建 worker 并注入能力<br/>builtin.Registry + Builders（mailbox / 出站凭据解析 / hooks）"]
+    identity["管理 worker 身份 / ACL 并投影运行时身份<br/>busidentity.Controller（凭据存储迁移中）"]
     process["监管本地 worker 子进程<br/>worker/process.Supervisor：spawn · supervise · restart"]
   end
 
@@ -106,7 +106,7 @@ flowchart TB
   lifecycle -->|"in-process：交给 lifecycle 管理器"| lifecycleMgr
   lifecycleMgr -->|"Builder：connect / build / start"| builtin
   lifecycle -->|"managed-process：交给 supervisor"| process
-  lifecycle -->|"unmanaged-process：登记身份 / 凭据"| identity
+  lifecycle -->|"unmanaged-process：登记身份（凭据流程）"| identity
   builtin -->|"构建 worker"| workers
   builtin -->|"注入 MailboxOpener"| inbox
   process -->|"spawn / supervise"| child
@@ -132,12 +132,12 @@ flowchart TB
 | 模块 | 所属层 | 负责什么 |
 |---|---|---|
 | `project.runAssembly` | 装配层（组合根） | 打开项目存储、创建并接线两层模块、注册内建类型、恢复 active worker |
-| `gateway` | 外围接入（唯一 HTTP 入口） | UI 静态资源挂载；控制 API（projects / templates / providers / context）；Basic Auth、API Token、登录会话（loopback 免认证）；`/p/{id}/` 只代理项目 `/api/*`（SSE 不缓冲、逐请求解析端口），其余路径回落内嵌项目 UI；启动时模板 seed/迁移与端口冲突检测 |
+| `gateway` | 外围接入（唯一 HTTP 入口） | UI 静态资源挂载；控制 API（projects / templates / providers / context）；入站认证：客户端 Basic Auth / API Token / 登录会话（loopback 免认证）与 worker 凭据认证边界；`/p/{id}/` 只代理项目 `/api/*`（SSE 不缓冲、逐请求解析端口），其余路径回落内嵌项目 UI；启动时模板 seed/迁移与端口冲突检测 |
 | `launcher` | 装配层（控制平面） | 项目实例 list / start / stop / restart；按 `project.json` 持久端口探测和切换，不维护父子关系表 |
 | `project/api.Server` | 装配层（入口） | 项目 HTTP / SSE 数据端口：读事件与 worker 视图，写入输入、事件、审批、ACL 与 worker 控制请求 |
 | `worker.ControlPlane` | 装配层 | worker 控制面：`manifestController` 管声明，`lifecycleController` 管运行实例，`localState` 提供共享依赖与锁 |
-| `builtin.Registry + Builders` | 装配层 | 类型表与构造器：按类型构建 worker，注入 mailbox、凭据、活动/持久化回调等能力 |
-| `busidentity.Controller` | 装配层 | 身份与权限：持久化身份/ACL/凭据，向 eventbus 投影运行时身份 |
+| `builtin.Registry + Builders` | 装配层 | 类型表与构造器：按类型构建 worker，注入 mailbox、出站凭据解析、活动/持久化回调等能力 |
+| `busidentity.Controller` | 装配层 | 身份与权限：持久化身份/ACL，向 eventbus 投影运行时身份（凭据存储待迁移到 gateway） |
 | `worker/process.Supervisor` | 装配层 | 本地 OS 子进程生命周期：启动、监管、退避重启、停止 |
 | `core/runtime/lifecycle` | Worker 运行层 | 本地 in-process 实例管理：connect、build、start、snapshot、restore |
 | `eventbus.Engine` | Worker 运行层 | 总线数据面：路由、订阅匹配、ACL 检查、回复/未送达处理、事件记录 |
@@ -188,22 +188,29 @@ ControlPlane
   token signer / engine / secrets / log，以及 per-worker 锁、protected 集合、
   builtin 名册、ephemeral 标记和底层 helper。
 - `manifestController`：实现声明面 `Get/List/Create/Update/Archive/Delete/Protected`。
-  - `Create` 只写 manifest（ephemeral 例外：不写 manifest，只注册临时身份/凭据）；
+  - `Create` 校验 manifest、从 `CreateOptions.Identity` 初始化总线身份，并写入声明；`CreateOptions.Ephemeral` 时不写 manifest，只注册临时身份/凭据；
   - `Update` 做 metadata/params 校验，并校验 `Subscribe ⊆ SubscribeAllow`；
   - `Archive` 只改归档集合，并在归档时清理 live runtime 投影。
 - `lifecycleController`：实现运行面 `EnsureActive/Deactivate/Suspend/Resume/Restart/Checkpoint/Destroy`，
   按 placement 分发到 instance manager、process supervisor 或外部 worker 语义。
 - 两者只共享 `localState` 的依赖和低层状态，不存在 `workerHostBackend` 式的统一 facade。
 
-### 3.3 Identity 与凭据
+### 3.3 Identity、ACL 与入站认证边界
 
-- `busidentity.Controller` 实现 `corebus.IdentityController`：
-  - durable identity 与私有 credential 一起落在 `identity.Store`（`identities.json`）；
+- **边界**：入站认证属于唯一外部入口 `gateway`：
+  - 客户端认证：Basic Auth、API Token、登录会话/cookie；
+  - worker 接入认证：worker 凭据签发/校验/吊销与总线连接认证。
+- `identity`（`busidentity.Controller` + `identity.Store`）拥有 worker 身份、类型/remote 标记与发布/订阅/入站 ACL：
+  - durable identity 与 ACL 落在 `identity.Store`（`identities.json`）；
   - 每次变更先持久化，再投影到运行时 `eventbus.IdentityTable`；
-  - `lookup` 返回不含 credential 的公开 `Identity`；
-  - ephemeral worker 的 credential 只保存在内存中，`worker.gone` 时吊销清理。
-- `TokenSigner` 使用项目 root secret 为 managed-process / unmanaged / ephemeral worker 签发 token。
-- `RefreshIdentity` 用于代码声明的 builtin（host/directory/user/credential 等），
+  - `lookup` 返回不含 credential 的公开 `Identity`。
+- `IdentitySeed`（`PublishAllow` / `SubscribeAllow` / `AcceptFrom`）是 `CreateOptions` 中的创建期输入：
+  首次初始化身份，绝不覆盖已存在的持久 ACL。
+- 过渡状态：`busidentity.Controller` 目前仍保存私有 credential 并实现
+  `IssueCredential` / `RevokeCredential`；ephemeral 凭据仍只存内存，`worker.gone` 时吊销。
+  将这些入口收进 gateway 认证边界尚未实施。
+- `TokenSigner` 使用项目根密钥为 managed-process / unmanaged / ephemeral worker 签发 token。
+- `RefreshIdentity` 用于代码声明的 builtin（host/directory/user/credential 等）；
   普通声明 worker 走 `EnsureIdentity`，保留用户在 identity store 中的 ACL 编辑。
 
 ---
@@ -270,7 +277,7 @@ core worker 并不感知 placement。
 |---|---|---|
 | `project.json` | project/store | 项目 id、持久端口等 |
 | `workers.json` / `workers.archived.json` | manifest store | 活跃/归档 worker 声明 |
-| `identities.json` | identity store | durable identity + 私有 credential（含旧版迁移） |
+| `identities.json` | identity store | durable identity + ACL（私有 credential 字段为过渡状态，含旧版迁移） |
 | `workers/<id>/...` | state store | worker 快照与状态记录 |
 | `events.db`（可选） | event store | 事件历史；未配置时用内存 |
 | `root_secret` | signer | 本地 token 签名根密钥 |
@@ -319,7 +326,7 @@ core worker 并不感知 placement。
 |---|---|---|
 | `ManifestStore` | `store`/测试内存实现 | 声明持久化 |
 | `lifecycle.WorkerStore` | `store.State` | 运行状态/快照 |
-| `corebus.IdentityController` | `busidentity.Controller` | 身份、ACL、凭据 |
+| `corebus.IdentityController` | `busidentity.Controller` | 身份、ACL（凭据认证迁移到 gateway 待实施） |
 | `coreworker.ConfigPatcher` | `builtin.NewConfigPatcher` | worker 自改声明 |
 | `baseworker.MailboxOpener` | `builtin.MailboxOpener` | 注入真实 mailbox |
 | `coreworker.Directory` | standalone 直接用本地状态/名册；distributed 用 HTTP 目录 | 位置/激活 |

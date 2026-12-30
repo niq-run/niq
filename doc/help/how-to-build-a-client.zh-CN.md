@@ -456,6 +456,6 @@ flowchart TD
 | 理解用户 worker（审批收件箱） | `core/workers/user/worker.go`、`core/kit/baseworker/approval.go` |
 | 看数据口与它的总线半边 | `app/standalone/project/api/README.md`、`bus.go`、`server.go` |
 | 看 WebUI worker 怎么接进来 | `app/standalone/project/run.go`（`joinWebUIWorker`、`runAssembly`） |
-| 声明一个三方进程 | `app/standalone/worker/README.md`、`backend.go`、`process/` |
+| 声明一个三方进程 | `app/standalone/worker/README.md`、`lifecycle_controller.go`、`process/` |
 | 写一个 worker（任意语言） | `sdk/ts/README.md`；参考：https://github.com/niq-run/workers（`hello`、`lark`、`msp`、`codex`、`pi`、`interface`） |
 | 总线协议本身 | `core/itfs/bus/README.md` |

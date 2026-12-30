@@ -56,7 +56,7 @@ resolves ports, and `runAssembly` builds the process in this order:
 | step | built from |
 |---|---|
 | identity registry and signer | layered registry; `root_secret`, generated once |
-| bus identity control plane | `identities.json` + `busctl`, seeded for archived ids before serving |
+| bus identity control plane | `identities.json` + `busidentity`, seeded for archived ids before serving |
 | event store and engine | SQLite at `events/events.db` (else in-memory); an `EventLog` feeds SSE |
 | in-process listener and state store | host-managed workers attached to the engine; `store.NewState` over `workers/` |
 | HTTP bus and supervisor | `httptrans` server and the process supervisor, when a bus address is set |
@@ -77,7 +77,7 @@ control plane.
 |---|---|
 | `project.go` | The file-backed definition: `CreateProject`, `LoadProject`, `SaveProject`, `ListProjects`, `LinkProject`, `ensureProjectJSON`, and the `SchemaVersion`/`Project` aliases. |
 | `run.go` | The composition root: `SetupLogging`, `RunProject`, `runAssembly`, the joined WebUI worker, the root secret, and the port helpers (`freeProjectPorts`, `InterruptPortHolders`, `bindServer`). |
-| `types.go` | No code — the aliases that keep the project's vocabulary (`WorkerConfig` → `worker.Manifest`, `TemplateConfig` → `template.Template`). |
+| `types.go` | No code — the aliases that keep the project's vocabulary (`Manifest` → `worker.Manifest`, `TemplateConfig` → `template.Template`). |
 | `export.go` | Project → template export: `ProjectProgramsDir`, `ExportProjectTemplate`, `ExportProjectPrograms`. |
 | `project_test.go` | Definition behaviour: create/load/list/duplicate, placeholder expansion, archived moves, template program seeding (built-in preset loadable by a program backend), legacy migration on link. |
 | `run_test.go` | The concrete stores behind a real control plane: `store.NewState` suspend/recover/destroy and `store.NewManifest` add/list/archive/delete. |

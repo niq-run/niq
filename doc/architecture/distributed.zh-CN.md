@@ -35,10 +35,10 @@ distributed 是一套示范部署：agent 层不绑定某个产品形态，webui
 
 ```mermaid
 flowchart LR
-  user["终端用户"] -->|"HTTP / SSE"| agent["agent<br/>webui / HIW 是一种形态"]
+  user["终端用户"] -->|"HTTP / SSE"| agent["agent：应用层入站网关<br/>用户认证 / 会话 · webui / HIW 是一种形态"]
   firstparty["一方服务"] -->|"Publish / Subscribe"| bus["niq 集群总线"]
-  agent -->|"Publish / Subscribe"| bus
-  thirdparty["三方 worker"] -->|"SSE / WS"| gateway["bus-gateway"]
+  agent -->|"用户认证后：Publish / Subscribe"| bus
+  thirdparty["三方 worker"] -->|"SSE / WS"| gateway["bus-gateway：worker/总线入站网关<br/>外部 worker 认证 · SSE / WS 桥接"]
   gateway --> bus
   bus <--> workers["worker 宿主池<br/>worker-runtime + mailbox"]
   workers --> llm["LLM Provider"]
@@ -71,7 +71,7 @@ flowchart LR
 ```mermaid
 flowchart TB
   subgraph AGENT["agent 层"]
-    agent["agent<br/>webui / HIW 是一种形态"]
+    agent["agent：应用层入站网关<br/>终端用户认证 / 会话 · webui / HIW 是一种形态"]
     domain["其他领域服务"]
   end
 
@@ -83,8 +83,8 @@ flowchart TB
   subgraph INFRA["基础设施层（niq 底座）"]
     router["event-router"]
     eventsapi["events-api"]
-    busgw["bus-gateway"]
-    identsvc["bus-identity 服务"]
+    busgw["bus-gateway<br/>外部 worker 认证 + SSE/WS 桥接"]
+    identsvc["bus-identity 服务<br/>身份 + ACL"]
     directory["worker-directory<br/>owner lease + runtime"]
     runtime["worker-runtime<br/>activation + mailbox × N"]
     reaper["reaper"]
@@ -97,14 +97,14 @@ flowchart TB
     k8s[("Kubernetes")]
   end
 
-  agent -->|"Publish / Subscribe"| router
+  agent -->|"用户认证后：Publish / Subscribe"| router
   agent -->|"查询 / SSE"| eventsapi
   domain -->|"Publish / Subscribe"| router
   console -->|"写 manifest"| manifestsvc
   console -->|"EnsureActive<br/>(LifecycleController)"| directory
   console -->|"激活请求"| runtime
   manifestsvc -->|"声明"| pg
-  identsvc -->|"身份 / ACL / 凭据"| pg
+  identsvc -->|"身份 / ACL"| pg
   runtime -->|"注册 / 心跳"| directory
   runtime -->|"直连 / mailbox 投递"| mq
   router -->|"消费 / 发布"| mq
@@ -112,7 +112,7 @@ flowchart TB
   eventsapi -->|"读事件"| pg
   eventsapi -->|"在线状态"| redis
   busgw -->|"SSE/WS ↔ LiteTopic"| mq
-  busgw -->|"unmanaged 接入"| identsvc
+  busgw -->|"认证 worker / 读取 ACL"| identsvc
   reaper -->|"租约 / 心跳"| directory
   reaper -->|"重新 EnsureActive"| directory
 ```
@@ -121,23 +121,27 @@ flowchart TB
 
 | 服务 | 只回答 | 不做什么 |
 |---|---|---|
-| `agent` | 人从哪里进来、怎么把话送到总线 | 不做总线路由；不直连 broker |
+| `agent` | 应用层入站网关：人从哪里进来、终端用户认证/会话、怎么把话送到总线 | 不做总线路由；不管 worker 总线凭据；不直连 broker |
 | `console` | 期望的 scope / worker 是什么 | 不执行 worker；不碰数据面 |
 | `manifest` | worker 的声明是什么、当前 generation 是什么 | 不启动 worker；不做存活检测 |
-| `bus-identity` | 谁可以发什么、订阅什么、凭据是什么 | 不做事件路由；不做生命周期 |
+| `bus-identity` | 谁可以发什么、订阅什么（身份 + ACL） | 不做凭据认证；不做事件路由；不做生命周期 |
 | `worker-directory` | 哪个 runtime 持有 worker 的 owner lease、runtime 的 endpoint 是什么 | 不执行 worker；不管理 worker 进程 |
 | `worker-runtime` | worker 在这个宿主上怎么被激活、怎么收事件（mailbox） | 不做放置决策；不面向前端 |
 | `reaper` | 哪个 worker 的 lease / 心跳失效了、该重新唤醒谁 | 不做常规 reconcile；不直接执行 worker |
 | `event-router` | 事件怎么在 scope 内路由；一方怎么接入 | 不做业务查询；不面向前端 |
 | `events-api` | 事件怎么查 | 不写入；不跨 scope |
-| `bus-gateway` | 三方 / unmanaged worker 怎么接入 | 不做业务查询；不承担一方流量 |
+| `bus-gateway` | 总线/worker 入站网关：三方 / unmanaged worker 怎么认证并接入（SSE/WS） | 不处理应用用户会话；不做业务查询；不承担一方流量 |
 
 ### 三条边界
 
-1. **agent 层 → 基础设施层**：只经 `event-router`（Publish / Subscribe）与 `events-api`（读）。
+1. **agent 层 → 基础设施层**：`agent` 是应用层入站网关（终端用户认证 / 会话与消息入口）；
+   认证之后只经 `event-router`（Publish / Subscribe）与 `events-api`（读）进入总线。
 2. **管理域 → 基础设施层**：console 写 manifest；激活走 `LifecycleController` 适配器，
    由 directory 选 owner runtime，再调 `worker-runtime` 的激活接口，没有 worker-control 这一层。
-3. **一方 / 三方**：一方走标准 API，worker-runtime 内部直连总线；三方 / unmanaged worker 只走 `bus-gateway`。
+3. **一方 / 三方**：一方走标准 API，worker-runtime 内部直连总线；三方 / unmanaged worker 只走 `bus-gateway`，
+   由 `bus-gateway` 负责 worker/总线接入认证（凭据校验/吊销）与 SSE/WS 桥接。
+   凭据属于网关领域：`bus-gateway` 认证 worker 接入，`agent` 认证应用用户；`bus-identity` 只保留身份 + ACL。
+   （当前 bus-identity 骨架仍暂存凭据端点，属于过渡状态。）
 
 ---
 
@@ -169,7 +173,7 @@ flowchart LR
 |---|---|---|
 | 一方服务（webui 等） | `event-router` 的 Publish / Subscribe | 服务不碰 broker；收件箱（如审批）由 Subscribe 承载 |
 | 一方 worker（宿主池） | 直连总线通道 → `worker-runtime` 的 mailbox | 基础设施内部可信域；少一跳，保持 worker 的收发简单 |
-| 三方 / unmanaged worker | `bus-gateway` | 外部协议适配；对 niq 内部透明 |
+| 三方 / unmanaged worker | `bus-gateway` | worker/总线接入认证 + 外部协议适配；对 niq 内部透明 |
 
 路由本身仍在 niq 的 Engine 语义里：定向、订阅匹配、ACL 都在 scope 内完成。
 广播是对多个 egress 的多份投递，不是把路由责任交给 broker。
@@ -227,7 +231,7 @@ flowchart TB
   subgraph K["Kubernetes"]
     agent["agent"]
     eventsapi["events-api"]
-    busgw["bus-gateway"]
+    busgw["bus-gateway<br/>外部 worker 认证 + SSE/WS 桥接"]
     router["event-router × N"]
     directory["worker-directory × N"]
     runtime["worker-runtime × N"]
@@ -281,7 +285,7 @@ flowchart TB
 | **可用性** | `reaper` 复活；owner lease 单激活；worker 身份持久；mailbox 背压/拒绝保护 |
 | **可演进** | core 契约稳定；LiteTopic 只是 transport；未来可换专用 actor 运行时 |
 | **可运维** | 每个服务单一职责；中间件外部托管；期望态声明式 |
-| **安全** | token 带 scope claim；一方 / 三方边界；`Subscribe ⊆ SubscribeAllow` 由 identity 权威校验 |
+| **安全** | 入站认证在 `agent`（终端用户）与 `bus-gateway`（外部 worker）；token 带 scope claim；一方 / 三方边界；`Subscribe ⊆ SubscribeAllow` 由 identity 权威校验 |
 
 ---
 
@@ -299,10 +303,10 @@ flowchart TB
 仍是骨架 / 待落地：
 
 - Postgres / Redis / RocketMQ provider 适配尚未实现（目前服务默认 memory provider，跨进程不共享状态）。
-- `bus-identity` 的凭据仍是骨架 token，未接签名 / 吊销列表持久化与运行时投影 API。
+- 凭据认证尚未迁移：`bus-identity` 骨架仍暴露 token 签发/吊销端点；目标归属是 `bus-gateway`（worker/总线接入认证）与 `agent`（应用层入站认证），包括签名、吊销持久化与运行时投影。
 - `reaper` 尚未实现自动检测与重唤醒；`event-router` 的 ACL/broker 适配仍是 TODO。
 - 分布式 runtime 的 `Suspend` / `Checkpoint` 等有状态生命周期语义待定义；
-  `bus-gateway` 的 SSE/WS 双向桥接与 unmanaged 身份接入仍待实现。
+  `bus-gateway` 的 worker 认证、SSE/WS 双向桥接与 unmanaged 身份接入仍待实现；`agent` 的终端用户认证/会话也待实现。
 - scope 契约进入 `core/itfs` 尚未完成；目标集群需要 RocketMQ 5.5+ LiteTopic。
 
 ---
