@@ -1412,6 +1412,13 @@ fn build_shell_window_with_saved(
             if url.scheme() == "tauri" || url.host_str() == Some("tauri.localhost") {
                 return true;
             }
+            // Inline HTML previews render in a sandboxed `srcdoc` iframe. WebKit
+            // asks the navigation handler about its local document URL before
+            // committing it; cancelling about:srcdoc/about:blank leaves the
+            // preview blank. Neither can replace the app page.
+            if url.as_str() == "about:blank" || url.as_str().starts_with("about:srcdoc") {
+                return true;
+            }
             let origin = url.origin().ascii_serialization();
             if origin_state.lock().unwrap().iter().any(|(l, o)| l == &own_label && *o == origin) {
                 return true;
