@@ -47,7 +47,7 @@ export interface ContextMenuProps {
   // 'trigger' anchors to a control; 'point' puts the top-left at the cursor
   // (right-click position), flipping above when there is no room below.
   anchor?: 'trigger' | 'point'
-  radius?: number
+  radius?: number | string
   itemPadding?: string
   // Optional marker attribute written on every row (kept for e2e selectors).
   itemDataAttr?: string

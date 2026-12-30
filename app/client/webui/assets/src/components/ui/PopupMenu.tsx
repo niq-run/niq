@@ -31,8 +31,8 @@ interface PopupMenuProps {
   // 'left' aligns its left edge to x.
   align?: 'center' | 'right' | 'left'
   // Panel corner radius; defaults to the shared POPUP_RADIUS. Menus opened by
-  // a compact 4px split button can pass 4 so their corners match the trigger.
-  radius?: number
+  // a compact split button pass the control radius so their corners match it.
+  radius?: number | string
 }
 
 export default function PopupMenu(props: PopupMenuProps) {

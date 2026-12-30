@@ -8,7 +8,7 @@
 // hovering the primary action does not cover it with a menu. Icon menus open on
 // hover over the icon. Only mouse hover opens a menu: touch taps toggle via
 // click (touch pointerenter would otherwise open and close in one tap). Menus
-// are right-aligned to the trigger with square corners, and only one is open.
+// are right-aligned to the trigger, share the control radius, and only one is open.
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent, type ReactNode } from 'react'
 import { fontSizes, type Palette } from '../../theme'
 import PopupMenu, { type PopupMenuItem } from '../ui/PopupMenu'
@@ -209,7 +209,7 @@ export default function MenuButton({
           x={anchor.x}
           y={anchor.y}
           align="right"
-          radius={0}
+          radius="var(--niq-control-radius)"
           items={items}
           onMouseEnter={keepOpen}
           onMouseLeave={scheduleClose}
