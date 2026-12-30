@@ -8,6 +8,7 @@
 - [core.md](core.zh-CN.md) —— 不依赖部署形态的 core 架构：Worker 实体模型与契约、零件、运行时机制与 worker 实现。
 - [standalone.md](standalone.zh-CN.md) —— standalone 单机部署形态：装配、本地控制器、进程模型、身份与运行链路。
 - [distributed.md](distributed.zh-CN.md) —— distributed 部署形态：服务边界、worker-directory、worker-runtime、mailbox 激活链路与骨架状态。
+- [reason/compaction.md](reason/compaction.zh-CN.md) —— reason worker 上下文压缩：触发路径、单 flight、transcript fork/fold、压缩代际、wake 与状态事实。
 
 约定：任何影响组件边界、依赖方向、启动/收件/生命周期机制或部署形态装配的改动，都同步更新本目录下对应文档（含架构图）。
 
