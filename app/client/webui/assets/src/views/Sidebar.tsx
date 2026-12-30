@@ -1,4 +1,4 @@
-import { memo, useState, useRef, useEffect, useLayoutEffect, type CSSProperties, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
+import { Fragment, memo, useState, useRef, useEffect, useLayoutEffect, type CSSProperties, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import {useTheme, fontSizes, VIEW_HEADER_HEIGHT, sidebarHeaderHeight, SIDEBAR_SLIDE_MS, SIDEBAR_SLIDE_EASE, type Palette, type ColorScheme, POPUP_RADIUS, withAlphaColor } from '../theme'
 import { useI18n } from '../i18n'
@@ -3041,6 +3041,24 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
     )
   }
 
+  // A faint inset line separates adjacent groups without competing with the
+  // section dividers. It stays outside the group wrapper so group drag / FLIP
+  // geometry is untouched.
+  const groupSeparator = (key: string) => (
+    <div
+      key={key}
+      data-group-separator=""
+      aria-hidden
+      style={{
+        height: 1,
+        flexShrink: 0,
+        margin: `2px ${contentPadX}px`,
+        background: `linear-gradient(to right, transparent, ${withAlphaColor(colors.border, 0.55)} 15%, ${withAlphaColor(colors.border, 0.55)} 85%, transparent)`,
+        pointerEvents: 'none',
+      }}
+    />
+  )
+
   // One fold header of the flat list: same row metrics as every other selector
   // row, with the workspace headers' chevron and hover band.
   const residentGroupHeader = (groupId: string, label: string, open: boolean) => {
@@ -3497,6 +3515,7 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
                     {residentOpen && residentList.map((w) => selectorRowNode(w, false, true, RESIDENT_GROUP_ID))}
                   </div>
                 )}
+                {residentShown && groupSeparator('sep:resident-temporary')}
                 {residentShown && (
                   <div key={'grp:' + TEMPORARY_GROUP_ID} data-group-wrapper={TEMPORARY_GROUP_ID} style={{ position: 'relative' }}>
                     {residentGroupHeader(TEMPORARY_GROUP_ID, t('sidebar.workerSelector.temporary'), temporaryOpen)}
@@ -3514,15 +3533,18 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
               // Grouped rows. Reordering is handled once on the scroller above;
               // the wrapper only exists to key the group and host the FLIP
               // transform.
-              <div key={'grp:' + g.id} data-group-wrapper={g.id} style={{ position: 'relative' }}>
-                {workspaceGroupHeader(g)}
-                {(!collapsedWorkspaceGroups.has(g.id) || searchActive) && g.rows.map((w, ri) => selectorRowNode(
-                  w,
-                  gi === selectorGroups.length - 1 && ri === g.rows.length - 1,
-                  true,
-                  g.id,
-                ))}
-              </div>
+              <Fragment key={'grp:' + g.id}>
+                {gi > 0 && groupSeparator('sep:' + g.id)}
+                <div data-group-wrapper={g.id} style={{ position: 'relative' }}>
+                  {workspaceGroupHeader(g)}
+                  {(!collapsedWorkspaceGroups.has(g.id) || searchActive) && g.rows.map((w, ri) => selectorRowNode(
+                    w,
+                    gi === selectorGroups.length - 1 && ri === g.rows.length - 1,
+                    true,
+                    g.id,
+                  ))}
+                </div>
+              </Fragment>
             ))}
           {/* Nothing to show: every worker is offline, nothing matches the
               search, or workspace grouping found no linked units. Say which

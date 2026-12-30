@@ -152,6 +152,33 @@ export default async function run({ check, log }) {
     check(single.branchRect.w <= 20 && !single.hasSecondLine, 'single-line branch icon is compact and has no second line', single.branchRect)
     check(!single.titleOverflow, 'single-line workspace title is not truncated by the branch', { title: single.title, titleRect: single.titleRect, overflow: single.titleOverflow })
 
+    const separators = await page.js(`(() => {
+      const list = document.querySelector('[data-worker-list]')
+      const wrappers = [...list.querySelectorAll(':scope > [data-group-wrapper]')]
+      const seps = [...list.querySelectorAll(':scope > [data-group-separator]')]
+      return {
+        groups: wrappers.length,
+        seps: seps.map((el) => {
+          const cs = getComputedStyle(el)
+          const r = el.getBoundingClientRect()
+          return {
+            h: r.height, w: r.width, top: r.top, bottom: r.bottom,
+            left: r.left, ml: cs.marginLeft, mr: cs.marginRight,
+            bg: cs.backgroundImage, pointerEvents: cs.pointerEvents,
+          }
+        }),
+        firstBottom: wrappers[0]?.getBoundingClientRect().bottom,
+        secondTop: wrappers[1]?.getBoundingClientRect().top,
+      }
+    })()`)
+    log('group separators:', JSON.stringify(separators))
+    check(separators.seps.length === Math.max(0, separators.groups - 1),
+      'a separator is rendered between adjacent groups only', { groups: separators.groups, seps: separators.seps.length })
+    check(separators.seps.every((sep) => sep.h === 1 && sep.bg.includes('linear-gradient') && sep.pointerEvents === 'none' && Number.parseFloat(sep.ml) > 0),
+      'group separators are a faint inset line that does not intercept pointer events', separators.seps)
+    check(separators.seps.length > 0 && separators.seps[0].top >= separators.firstBottom && separators.seps[0].bottom <= separators.secondTop,
+      'the separator sits between the neighbouring group blocks', separators)
+
     const singleCmd = await cmdHover()
     log('single-line Cmd hover:', JSON.stringify(singleCmd))
     check(singleCmd.during.hint.length > 0, 'Cmd/Ctrl hover reveals the workspace detail actions')
