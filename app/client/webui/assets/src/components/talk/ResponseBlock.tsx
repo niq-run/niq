@@ -5,6 +5,7 @@ import { useI18n } from '../../i18n'
 import { formatCompact, formatDateTime, formatDuration, formatElapsed, formatPercent, formatTime, getContentText, getRoundMeta, oneLine, splitSystemReminder, type TurnUsage, type TurnInput } from './talk-utils'
 import TurnUsagePopover, { TurnStartPicker } from './TurnUsagePopover'
 import TextButton from '../ui/TextButton'
+import MenuButton from './MenuButton'
 import FullscreenCorner, { QuickSendContext } from './FullscreenCorner'
 import RetryButton from './RetryButton'
 import { useMetaKey } from '../../hooks/useMetaKey'
@@ -12,7 +13,7 @@ import { useIsMobile } from '../../hooks/useIsMobile'
 import Modal from '../ui/Modal'
 import type { UsageAnchor } from './ContextUsagePanel'
 import StreamingText from './StreamingText'
-import { FullscreenLayerContext, fullscreenClickMode, fullscreenShortcutMode, useFullscreenPlacement, type FullscreenMode } from './fullscreen'
+import { FullscreenLayerContext, fullscreenClickMode, fullscreenShortcutMode, useFullscreenPlacement, usePaneIndex, useSplitShown, type FullscreenMode } from './fullscreen'
 import FullscreenReader from '../ui/FullscreenReader'
 import { copyText } from '../../services/clipboard'
 import type { EventPayload } from '../../types'
@@ -266,6 +267,15 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
   // mode is chosen when opening: app-level by default, pane-level from the
   // explicit header option or Cmd/Ctrl+Shift+click.
   const [full, setFull] = useState<FullscreenMode | null>(null)
+  const splitShown = useSplitShown()
+  const paneIndex = usePaneIndex()
+  // Reading in the other split pane is a temporary overlay hosted there; it is
+  // only offered when there actually is another pane, and leaving the split
+  // puts the card back in single view instead of keeping a detached portal.
+  const canOtherPane = splitShown && paneIndex !== null
+  useEffect(() => {
+    if (!splitShown && full === 'other') setFull(null)
+  }, [splitShown, full])
   const timer = useRef<number | undefined>(undefined)
   const fontScale = useFontScale()
   // Cmd+hover paints the answer card as a click target and Cmd+click opens it in
@@ -383,7 +393,6 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
             ) : null}
             <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 4, paddingLeft: 8, fontSize: fontSizes.xs, color: colors.textDimmed, whiteSpace: 'nowrap', flexShrink: 0 }}>
               <span>{t('response.top')}</span>
-              <span aria-hidden="true">{'\u2191'}</span>
             </span>
           </div>
           <span data-response-actions="" style={{ display: 'inline-flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
@@ -395,37 +404,34 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
             >
               {copied ? t('response.copied') : t('response.copy')}
             </TextButton>
-            {/* Both reading modes are always laid out: revealing the pane
-                option only on hover shifted the full-screen button out from
-                under the pointer right as the user was about to click it. */}
-            <span data-response-fullscreen-trigger="" style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
-              <span
-                aria-hidden="true"
-                style={{ width: 1, height: 12, flexShrink: 0, margin: '0 2px', background: colors.border }}
-              />
-              <TextButton
-                size="xs"
-                tone="dim"
-                onClick={(e) => {
-                  e.stopPropagation()
-                  setFull(fullscreenClickMode(e))
-                }}
-                title={t('response.fullscreen.tooltip')}
-              >
-                {t('response.fullscreen')}
-              </TextButton>
-              {!isMobile && (
+            <span data-response-fullscreen-trigger="" style={{ display: 'inline-flex', alignItems: 'center' }}>
+              {isMobile ? (
                 <TextButton
                   size="xs"
                   tone="dim"
                   onClick={(e) => {
                     e.stopPropagation()
-                    setFull('pane')
+                    setFull(fullscreenClickMode(e))
                   }}
-                  title={t('fullscreen.pane')}
+                  title={t('response.fullscreen.tooltip')}
                 >
-                  {t('fullscreen.pane')}
+                  {t('response.fullscreen')}
                 </TextButton>
+              ) : (
+                <MenuButton
+                  colors={colors}
+                  variant="split"
+                  textStyle
+                  label={t('response.fullscreen')}
+                  title={t('response.fullscreen.tooltip')}
+                  menuTitle={t('fullscreen.menu')}
+                  items={[
+                    { label: t('fullscreen.pane'), onSelect: () => setFull('pane') },
+                    ...(canOtherPane ? [{ label: t('fullscreen.otherPane'), onSelect: () => setFull('other') }] : []),
+                  ]}
+                  menuDataAttr="data-response-fullscreen-menu"
+                  onPrimary={(e) => setFull(fullscreenClickMode(e))}
+                />
               )}
             </span>
           </span>
@@ -499,6 +505,7 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
               : t('response.copy')}
           onCopy={() => copy(menu.link ?? menu.selection ?? text)}
           onFullscreen={(mode) => setFull(mode)}
+          showOtherPane={canOtherPane}
           onScrollToTop={onScrollToTop}
           onClose={() => setMenu(null)} t={t} colors={colors}
         />
@@ -519,7 +526,7 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
 // CopyMenu is the right-click menu on a response card: read full screen (app
 // or split-pane), or copy. Rendered through a portal so it escapes the message's
 // stacking context; closes on outside click / Escape, mirroring WorkerBadgeMenu.
-function CopyMenu({ x, y, copied, copyLabel, onCopy, onFullscreen, onScrollToTop, onClose, t, colors }: {
+function CopyMenu({ x, y, copied, copyLabel, onCopy, onFullscreen, showOtherPane = false, onScrollToTop, onClose, t, colors }: {
   x: number
   y: number
   copied: boolean
@@ -527,6 +534,7 @@ function CopyMenu({ x, y, copied, copyLabel, onCopy, onFullscreen, onScrollToTop
   copyLabel: string
   onCopy: () => void
   onFullscreen: (mode: FullscreenMode) => void
+  showOtherPane?: boolean
   onScrollToTop?: () => void
   onClose: () => void
   t: (k: any) => string
@@ -560,6 +568,7 @@ function CopyMenu({ x, y, copied, copyLabel, onCopy, onFullscreen, onScrollToTop
     const items: Array<{ key: string; label: string; run: () => void }> = []
     if (onScrollToTop) items.push({ key: 'top', label: t('response.top'), run: onScrollToTop })
     items.push({ key: 'full', label: t('fullscreen.app'), run: () => onFullscreen('app') })
+    if (showOtherPane) items.push({ key: 'other', label: t('fullscreen.otherPane'), run: () => onFullscreen('other') })
     items.push({ key: 'copy', label: copied ? t('response.copied') : copyLabel, run: onCopy })
     return (
       <Modal onClose={onClose} padded={false} width={420} zIndex={300}>
@@ -611,6 +620,15 @@ function CopyMenu({ x, y, copied, copyLabel, onCopy, onFullscreen, onScrollToTop
       >
         {t('fullscreen.pane')}
       </div>
+      {showOtherPane && (
+        <div
+          className="btn-hover"
+          onClick={() => { onFullscreen('other'); onClose() }}
+          style={rowStyle}
+        >
+          {t('fullscreen.otherPane')}
+        </div>
+      )}
       <div
         className="btn-hover"
         onClick={() => { onCopy(); onClose() }}

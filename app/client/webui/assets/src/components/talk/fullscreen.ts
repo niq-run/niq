@@ -7,11 +7,20 @@
 import { createContext, useContext } from 'react'
 import { isMacPlatform } from '../../shortcuts'
 
-export type FullscreenMode = 'app' | 'pane'
+export type FullscreenMode = 'app' | 'pane' | 'other'
 
 // Which conversation pane the component tree belongs to (0/1). Absent outside
 // the talk panes, where pane-level falls back to app-level.
 export const PaneIndexContext = createContext<number | null>(null)
+
+// True while the two-pane split is on screen. The reply action for reading in
+// the other pane only exists there: a single pane has no "other" pane to host
+// a temporary full screen.
+export const SplitShownContext = createContext(false)
+
+export function useSplitShown(): boolean {
+  return useContext(SplitShownContext)
+}
 
 export interface FullscreenLayer {
   el: HTMLElement
@@ -42,12 +51,24 @@ export interface FullscreenPlacement {
 export function useFullscreenPlacement(mode: FullscreenMode): FullscreenPlacement | null {
   const pane = useContext(PaneIndexContext)
   const layer = useContext(FullscreenLayerContext)
+  const splitShown = useContext(SplitShownContext)
   if (typeof document === 'undefined') return null
   const paneIndex = pane ?? 0
   if (mode === 'pane' && pane !== null) {
     if (layer) return { target: layer.el, contained: true, pane: paneIndex, windowLevel: layer.windowLevel }
     const shell = document.querySelector<HTMLElement>(`[data-pane-shell="${pane}"]`)
     if (shell) return { target: shell, contained: true, pane: paneIndex, windowLevel: false }
+  }
+  if (mode === 'other') {
+    // Read a reply full screen across the split without replacing what the
+    // other pane is showing: the layer is a temporary overlay inside that
+    // pane's shell, and removing it reveals the pane's unchanged content. The
+    // pane index stays the reply's owning pane so reader sizes and Cmd+wheel
+    // continue to target the settings that own this reply.
+    if (pane === null || !splitShown) return null
+    const other = document.querySelector<HTMLElement>(`[data-pane-shell="${1 - pane}"]`)
+    if (!other) return null
+    return { target: other, contained: true, pane: paneIndex, windowLevel: false }
   }
   return { target: document.body, contained: false, pane: paneIndex, windowLevel: true }
 }

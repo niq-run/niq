@@ -820,6 +820,7 @@ export const zh: Record<StringKey, string> = {
   'response.copy.tooltip': '复制这条回复到剪贴板',
   'fullscreen.app': '应用级全屏',
   'fullscreen.pane': '分屏内全屏',
+  'fullscreen.otherPane': '在另一个分屏中全屏',
   'fullscreen.menu': '全屏选项',
   'response.fullscreen': '全屏查看',
   'response.fullscreen.tooltip': '全屏查看这条回复',

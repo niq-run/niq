@@ -19,7 +19,7 @@ export default async function run({ check, log }) {
     await page.wait(200)
     const f = await page.js(`(() => {
       const card = [...document.querySelectorAll('[data-response-card]')].pop()
-      const b = [...card.querySelectorAll('[data-response-actions] [role="button"]')].find(x => x.textContent.includes('全屏查看'))
+      const b = [...card.querySelectorAll('[data-response-fullscreen-trigger] button, [data-response-actions] [role="button"]')].find(x => x.textContent.trim() === '全屏查看')
       const r = b.getBoundingClientRect()
       return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
     })()`)

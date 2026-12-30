@@ -16,19 +16,47 @@ export default async function run({ check, log }) {
     await page.waitFor(`!!document.querySelector('[data-response-card]')`, 20000)
     await page.wait(800)
 
-    // Reply action buttons (copy / full screen) follow the same global control
-    // radius as the rest of the compact controls.
+    // The sticky reply header stays clean: no arrow glyph after "回到顶部" and
+    // no standalone vertical divider between copy and the fullscreen trigger.
+    const stickyChrome = await page.js(`(() => {
+      const sticky = document.querySelector('[data-response-sticky]')
+      const top = sticky?.querySelector('[role="button"]')
+      const actions = sticky?.querySelector('[data-response-actions]')
+      const children = actions ? [...actions.children] : []
+      return {
+        topText: top?.textContent.trim() || '',
+        topHasArrow: !!top?.querySelector('span[aria-hidden="true"]') || !!top?.querySelector('svg') || (top?.textContent || '').includes('↑'),
+        actionChildCount: children.length,
+        lastIsTrigger: !!children[children.length - 1]?.hasAttribute('data-response-fullscreen-trigger'),
+      }
+    })()`)
+    check(stickyChrome.topText.endsWith('回到顶部') && !stickyChrome.topHasArrow, 'back-to-top control has no arrow icon', stickyChrome)
+    check(stickyChrome.actionChildCount === 2 && stickyChrome.lastIsTrigger, 'copy action and fullscreen dropdown have no standalone vertical divider between them', stickyChrome)
+
+    // Copy keeps the shared control radius; fullscreen stays a plain text
+    // action with a trailing chevron instead of a bordered button.
     const radius = await page.js(`getComputedStyle(document.documentElement).getPropertyValue('--niq-control-radius').trim()`)
-    const actions = await page.js(`(() => [...document.querySelectorAll('[data-response-actions] [role="button"]')].map(e => ({ text: e.textContent.trim(), radius: getComputedStyle(e).borderRadius, tl: getComputedStyle(e).borderTopLeftRadius })))()`)
+    const actions = await page.js(`(() => {
+      const copy = document.querySelector('[data-response-actions] [role="button"]')
+      const full = [...document.querySelectorAll('[data-response-fullscreen-trigger] button')].find(b => b.textContent.trim() === '全屏查看')
+      const arrow = full?.parentElement?.querySelector('[data-response-fullscreen-menu]')
+      const wrap = full?.parentElement?.parentElement
+      const st = (e) => e ? { borderWidth: getComputedStyle(e).borderTopWidth, bg: getComputedStyle(e).backgroundColor } : null
+      return {
+        copy: copy ? { radius: getComputedStyle(copy).borderRadius } : null,
+        full: full ? { radius: getComputedStyle(full).borderRadius, ...st(full), wrapBorder: wrap ? getComputedStyle(wrap).borderTopWidth : null, hasArrow: !!arrow?.querySelector('svg') } : null,
+      }
+    })()`)
     check(/^\d+(\.\d+)?px$/.test(radius) && parseFloat(radius) > 0, 'global control radius variable is defined', radius)
-    check(actions.length > 0 && actions.every(a => a.radius === radius && a.tl === radius), 'reply copy/full-screen action buttons use the global control radius', actions)
+    check(actions.copy?.radius === radius, 'reply copy action uses the global control radius', actions.copy)
+    check(actions.full?.hasArrow && parseFloat(actions.full.borderWidth) === 0 && parseFloat(actions.full.wrapBorder) === 0 && actions.full.bg === 'rgba(0, 0, 0, 0)', 'reply fullscreen action is a text control with a chevron, not a bordered button', actions.full)
 
     // Open full screen on the tallest answer (so the reader scrolls).
     const opened = await page.js(`(() => {
       const cards = [...document.querySelectorAll('[data-response-card]')]
       let best = null
       for (const c of cards) {
-        const b = [...c.querySelectorAll('[data-response-actions] [role="button"]')].find(x => x.textContent.trim() === '全屏查看')
+        const b = [...c.querySelectorAll('[data-response-fullscreen-trigger] button')].find(x => x.textContent.trim() === '全屏查看')
         if (!b) continue
         const h = c.getBoundingClientRect().height
         if (!best || h > best.h) best = { h, b }

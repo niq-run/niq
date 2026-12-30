@@ -36,6 +36,9 @@ export interface MenuButtonProps {
   // Solid fill behind the trigger (full-screen toolbars pass the canvas colour
   // so controls stay legible over the diagram); hover tints over it via .seg-tint.
   background?: string
+  // Split controls can render as inline text actions with a trailing arrow
+  // instead of the bordered pill (the reply header action row).
+  textStyle?: boolean
   style?: CSSProperties
 }
 
@@ -48,7 +51,7 @@ const CHEVRON = (
 export default function MenuButton({
   colors, title, menuTitle, items, variant = 'split', label, labelColor, icon, disabled = false,
   onPrimary, triggerDataAttr, menuDataAttr = 'data-fullscreen-menu', menuZIndex = 300,
-  openOnHover = true, background = 'transparent', style,
+  openOnHover = true, background = 'transparent', textStyle = false, style,
 }: MenuButtonProps) {
   const ownerRef = useRef(Symbol('menu-button'))
   const triggerRef = useRef<HTMLSpanElement>(null)
@@ -114,19 +117,21 @@ export default function MenuButton({
     whiteSpace: 'nowrap', cursor: disabled ? 'default' : 'pointer', flexShrink: 0,
   }
   const dataAttr = (name?: string) => (name ? { [name]: '' } : null)
+  const textSplit = variant === 'split' && textStyle
 
   return (
     <span
       ref={triggerRef}
       onMouseLeave={scheduleClose}
-      style={{ display: 'inline-flex', alignItems: 'stretch', flexShrink: 0, ...style }}
+      style={{ display: 'inline-flex', alignItems: textSplit ? 'center' : 'stretch', flexShrink: 0, ...style }}
     >
       {variant === 'split' ? (
         <span style={{
-          display: 'inline-flex', alignItems: 'stretch', flexShrink: 0,
-          boxSizing: 'border-box', height: 24,
-          border: '1px solid ' + colors.border, borderRadius: 'var(--niq-control-radius)',
-          overflow: 'hidden',
+          display: 'inline-flex', alignItems: textSplit ? 'center' : 'stretch', flexShrink: 0,
+          boxSizing: 'border-box', height: textSplit ? 18 : 24,
+          ...(textSplit
+            ? { gap: 1 }
+            : { border: '1px solid ' + colors.border, borderRadius: 'var(--niq-control-radius)', overflow: 'hidden' }),
         }}>
           <button
             type="button"
@@ -134,11 +139,18 @@ export default function MenuButton({
             onClick={(e) => { closeMenu(); onPrimary?.(e) }}
             title={title}
             disabled={disabled}
-            style={{ ...segment, ...triggerBg(false), padding: '0 8px', color: labelColor ?? colors.textDim, opacity: disabled ? 0.6 : 1 }}
+            style={{
+              ...segment,
+              ...triggerBg(false),
+              padding: textSplit ? '0 4px' : '0 8px',
+              borderRadius: textSplit ? 'var(--niq-control-radius)' : undefined,
+              color: labelColor ?? colors.textDim,
+              opacity: disabled ? 0.6 : 1,
+            }}
           >
             {label}
           </button>
-          <span aria-hidden="true" style={{ width: 1, flexShrink: 0, alignSelf: 'stretch', background: colors.border }} />
+          {!textSplit && <span aria-hidden="true" style={{ width: 1, flexShrink: 0, alignSelf: 'stretch', background: colors.border }} />}
           <button
             type="button"
             className={triggerClass}
@@ -154,7 +166,9 @@ export default function MenuButton({
             }}
             title={menuTitle ?? title}
             style={{
-              ...segment, ...triggerBg(open), width: 22,
+              ...segment, ...triggerBg(open),
+              width: textSplit ? 16 : 22,
+              borderRadius: textSplit ? 'var(--niq-control-radius)' : undefined,
               color: open ? colors.text : colors.textDim,
             }}
           >

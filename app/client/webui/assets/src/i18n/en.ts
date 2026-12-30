@@ -827,6 +827,7 @@ export const en = {
   'response.copy.tooltip': 'copy this response to the clipboard',
   'fullscreen.app': 'App fullscreen',
   'fullscreen.pane': 'Split-pane fullscreen',
+  'fullscreen.otherPane': 'Other-pane fullscreen',
   'fullscreen.menu': 'Fullscreen options',
   'response.fullscreen': 'full screen',
   'response.fullscreen.tooltip': 'read this response full screen',
