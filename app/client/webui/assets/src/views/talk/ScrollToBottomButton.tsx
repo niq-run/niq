@@ -72,12 +72,14 @@ export default function ScrollToBottomButton({ onClick, onSplitOpen, splitOpenLa
         // grows only to the right, leaving the arrow where the reader saw it.
         position: 'absolute', bottom, left: 'calc(50% - 18px)',
         width: 'max-content', height: 36, boxSizing: 'border-box',
-        borderRadius: expanded ? '18px 0 0 18px' : 18,
+        // Closed circle or expanded capsule, both ends stay fully rounded; the
+        // clip keeps the hover fill inside the capsule instead of squaring off
+        // the right end.
+        borderRadius: 18, overflow: 'hidden',
         border: '1px solid ' + (active ? colors.accent : colors.border),
         background: colors.bg,
         boxShadow: '0 2px 8px rgba(0,0,0,0.25)', zIndex: 5,
         display: 'inline-flex', alignItems: 'stretch',
-        transition: 'border-radius 180ms ease',
         ['--niq-scroll-bg' as string]: colors.bg,
       } as CSSProperties}
     >
