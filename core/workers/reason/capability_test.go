@@ -178,7 +178,7 @@ func TestRequestRoutedTimeoutArmsRoundTimer(t *testing.T) {
 	w.mu.Lock()
 	w.handleToolCalls(context.Background(), []llm.ContentBlock{{
 		Type: llm.ContentToolCall, ToolCallID: "c1", ToolName: "request",
-		ToolArguments: `{"target":"timer","event":"timeout","arguments":{"duration_ms":1000}}`,
+		ToolArguments: `{"target":"timer","event":"timeout","payload":{"duration_ms":1000}}`,
 	}}, "trace1")
 
 	if w.activeTimeout.id != "c1" {
@@ -242,7 +242,7 @@ func TestCollaborationScopeHidesOutOfScopeReasonPeers(t *testing.T) {
 	w.mu.Lock()
 	w.handleToolCalls(context.Background(), []llm.ContentBlock{{
 		Type: llm.ContentToolCall, ToolCallID: "c1", ToolName: "request",
-		ToolArguments: `{"target":"stranger","event":"worker.readme","arguments":{}}`,
+		ToolArguments: `{"target":"stranger","event":"worker.readme","payload":{}}`,
 	}}, "trace1")
 	if evts := ch.eventsOf(event.TypeWorkerReadme); len(evts) != 0 {
 		t.Fatalf("request to an out-of-scope peer was forwarded: %+v", evts)

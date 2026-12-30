@@ -60,7 +60,7 @@ func newLateResultModel(t *testing.T) *lateResultModel {
 			// Fire the async workspace call: bash sleeps, then prints a marker the
 			// follow-up round can be asserted on. `command` is the workspace's bash
 			// argument; async=true parks it and does not wait.
-			args := `{"target":"ws","event":"bash","arguments":{"command":"sleep 0.5; echo LATE_$(printf DONE)"},"async":true}`
+			args := `{"target":"ws","event":"bash","payload":{"command":"sleep 0.5; echo LATE_$(printf DONE)"},"async":true}`
 			write(fmt.Sprintf(`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"request","arguments":%q}}]},"finish_reason":null}]}`, args))
 			write(`{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}`)
 			write(`[DONE]`)

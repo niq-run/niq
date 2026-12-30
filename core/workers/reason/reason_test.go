@@ -92,7 +92,7 @@ func TestRequestToolForwards(t *testing.T) {
 	w.Register(baseworker.Extension{Event: TypeRequest, Internal: true, Description: "forward a call"}, func(event.Event) {})
 
 	args, _ := json.Marshal(map[string]any{
-		"target": "workspace", "event": "bash", "arguments": map[string]any{"cmd": "ls"},
+		"target": "workspace", "event": "bash", "payload": map[string]any{"cmd": "ls"},
 	})
 	calls := []llm.ContentBlock{
 		{Type: llm.ContentToolCall, ToolCallID: "req-1", ToolName: "request", ToolArguments: string(args)},
@@ -134,7 +134,7 @@ func TestRequestRouteDoesNotForceFollowupRound(t *testing.T) {
 	w := newTestWorker(prov, ch)
 	w.Register(baseworker.Extension{Event: TypeRequest, Internal: true, Description: "forward a call"}, func(event.Event) {})
 	args, _ := json.Marshal(map[string]any{
-		"target": "workspace", "event": "bash", "arguments": map[string]any{"cmd": "ls"},
+		"target": "workspace", "event": "bash", "payload": map[string]any{"cmd": "ls"},
 	})
 	calls := []llm.ContentBlock{
 		{Type: llm.ContentToolCall, ToolCallID: "req-1", ToolName: "request", ToolArguments: string(args)},
@@ -167,7 +167,7 @@ func TestRequestAsyncParksImmediately(t *testing.T) {
 	w.Register(baseworker.Extension{Event: TypeRequest, Internal: true, Description: "forward a call"}, func(event.Event) {})
 
 	args, _ := json.Marshal(map[string]any{
-		"target": "workspace", "event": "bash", "arguments": map[string]any{"cmd": "sleep 10"}, "async": true,
+		"target": "workspace", "event": "bash", "payload": map[string]any{"cmd": "sleep 10"}, "async": true,
 	})
 	call := llm.ContentBlock{Type: llm.ContentToolCall, ToolCallID: "req-1", ToolName: "request", ToolArguments: string(args)}
 
@@ -308,11 +308,12 @@ func TestRequestToolInvalidArgumentsStructureFails(t *testing.T) {
 		args map[string]any
 		want string
 	}{
-		{"arguments string", map[string]any{"target": "workspace", "event": "bash", "arguments": `{"command":"ls"}`}, "arguments must be a JSON object, got string"},
-		{"arguments array", map[string]any{"target": "workspace", "event": "bash", "arguments": []any{"ls"}}, "arguments must be a JSON object, got array"},
-		{"arguments null", map[string]any{"target": "workspace", "event": "bash", "arguments": nil}, "arguments must be a JSON object, got null"},
-		{"wrong wrapper request", map[string]any{"target": "workspace", "event": "bash", "request": map[string]any{"command": "ls"}}, `missing "arguments" (unexpected key(s): request)`},
-		{"wrong wrapper params async", map[string]any{"target": "workspace", "event": "bash", "params": map[string]any{"command": "ls"}, "async": true}, `missing "arguments" (unexpected key(s): params)`},
+		{"payload string", map[string]any{"target": "workspace", "event": "bash", "payload": `{"command":"ls"}`}, "payload must be a JSON object, got string"},
+		{"payload array", map[string]any{"target": "workspace", "event": "bash", "payload": []any{"ls"}}, "payload must be a JSON object, got array"},
+		{"payload null", map[string]any{"target": "workspace", "event": "bash", "payload": nil}, "payload must be a JSON object, got null"},
+		{"wrong wrapper request", map[string]any{"target": "workspace", "event": "bash", "request": map[string]any{"command": "ls"}}, `missing "payload" (unexpected key(s): request)`},
+		{"wrong wrapper params async", map[string]any{"target": "workspace", "event": "bash", "params": map[string]any{"command": "ls"}, "async": true}, `missing "payload" (unexpected key(s): params)`},
+		{"legacy arguments key", map[string]any{"target": "workspace", "event": "bash", "arguments": map[string]any{"command": "ls"}}, `missing "payload" (unexpected key(s): arguments)`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -344,15 +345,22 @@ func TestRequestToolInvalidArgumentsStructureFails(t *testing.T) {
 			if !strings.Contains(text, tc.want) || !strings.Contains(text, "Raw arguments:") {
 				t.Fatalf("error tool_result = %q, want substring %q + raw arguments", text, tc.want)
 			}
+			invalid := ch.eventsOf(TypeReasonInvalidToolCall)
+			if len(invalid) != 1 || invalid[0].RequestId != "c1" || invalid[0].Payload["name"] != "request" {
+				t.Fatalf("invalid tool-call events = %+v, want one for c1/request", invalid)
+			}
+			if rawEvent, _ := invalid[0].Payload["raw_arguments"].(string); rawEvent != string(raw) {
+				t.Fatalf("invalid event raw_arguments = %q, want %q", rawEvent, raw)
+			}
 			waitCond(t, 2*time.Second, func() bool { return len(ch.eventsOf(TypeReasonEnd)) > 0 }, "follow-up round")
 		})
 	}
 }
 
-// TestRequestToolMissingArgumentsObjectAllowed verifies a request with no
-// arguments key and only the normal target/event keys still dispatches an
+// TestRequestToolMissingPayloadObjectAllowed verifies a request with no
+// payload key and only the normal target/event keys still dispatches an
 // empty argument object (needed for zero-argument capabilities).
-func TestRequestToolMissingArgumentsObjectAllowed(t *testing.T) {
+func TestRequestToolMissingPayloadObjectAllowed(t *testing.T) {
 	ch := newTestChannel()
 	prov := &staticProvider{msg: llm.Message{Role: llm.RoleAssistant, StopReason: "stop"}}
 	w := newTestWorker(prov, ch)
@@ -941,6 +949,20 @@ func TestHandleToolCallsFailsInvalidArguments(t *testing.T) {
 	}
 	if !strings.Contains(result.Content[0].Text, "Raw arguments:") || !strings.Contains(result.Content[0].Text, "cmd") {
 		t.Fatalf("error tool_result does not include raw model arguments: %q", result.Content[0].Text)
+	}
+	invalid := ch.eventsOf(TypeReasonInvalidToolCall)
+	if len(invalid) != 1 {
+		t.Fatalf("invalid tool-call events = %d, want 1", len(invalid))
+	}
+	if invalid[0].RequestId != "c1" || invalid[0].Payload["call_id"] != "c1" || invalid[0].Payload["name"] != "bash" ||
+		invalid[0].Payload["status"] != "invalid" {
+		t.Fatalf("invalid tool-call event = %+v", invalid[0])
+	}
+	if raw, _ := invalid[0].Payload["raw_arguments"].(string); !strings.Contains(raw, `{"cmd":`) {
+		t.Fatalf("invalid event raw_arguments = %q, want raw model args", raw)
+	}
+	if errText, _ := invalid[0].Payload["error"].(string); !strings.Contains(errText, "Invalid arguments for tool 'bash'") {
+		t.Fatalf("invalid event error = %q", errText)
 	}
 
 	// Let the follow-up round (queued by failToolCall) finish before the test

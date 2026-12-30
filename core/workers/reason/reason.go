@@ -967,6 +967,22 @@ func (w *BaseReasonWorker) failToolCall(tc llm.ContentBlock, text string) {
 		Content: []llm.ContentBlock{{Type: llm.ContentText, Text: text}},
 		IsErr:   true,
 	})
+	// Local validation failures never reach a capability, so no target event or
+	// request.failed reply exists for observers. Emit a dedicated transient-free
+	// observation event so the event stream/frontend can still show that an
+	// invalid tool call was attempted here.
+	if w.Channel != nil {
+		evt := event.New(TypeReasonInvalidToolCall, w.ID(), map[string]any{
+			"call_id":       tc.ToolCallID,
+			"name":          tc.ToolName,
+			"status":        "invalid",
+			"error":         text,
+			"raw_arguments": rawToolArgsForEvent(tc.ToolArguments),
+		})
+		evt.RequestId = tc.ToolCallID
+		evt.TraceID = w.currentTraceID
+		_ = w.Channel.Broadcast(context.Background(), evt)
+	}
 	w.enqueue()
 }
 
@@ -1067,14 +1083,14 @@ func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.
 				w.failToolCall(tc, "request: "+target+" is outside this worker's collaboration scope.")
 				continue
 			}
-			args, argIssue, ok := requestArguments(reqArgs)
+			args, payloadIssue, ok := requestPayload(reqArgs)
 			if !ok {
-				log.Printf("[reason %s] request call %s has invalid arguments structure: %s (raw=%s)",
-					w.ID(), tc.ToolCallID, argIssue, previewToolArgs(tc.ToolArguments))
-				w.failToolCall(tc, "request: "+argIssue+".\nRaw arguments: "+rawToolArgsForResult(tc.ToolArguments)+"\n"+requestToolShapeHint)
+				log.Printf("[reason %s] request call %s has invalid payload structure: %s (raw=%s)",
+					w.ID(), tc.ToolCallID, payloadIssue, previewToolArgs(tc.ToolArguments))
+				w.failToolCall(tc, "request: "+payloadIssue+".\nRaw arguments: "+rawToolArgsForResult(tc.ToolArguments)+"\n"+requestToolShapeHint)
 				continue
 			}
-			logRequestNestedArgs(w, traceID, tc.ToolCallID, target, eventType, args, tc.ToolArguments)
+			logRequestNestedPayload(w, traceID, tc.ToolCallID, target, eventType, args, tc.ToolArguments)
 			// Async (fire-and-forget): the model chose not to wait for this call.
 			// Dispatch the invocation, but park it at once instead of tracking it
 			// as Pending — so a late result is still matched and framed, and the
@@ -1268,13 +1284,14 @@ func usageMeta(msg llm.Message, contextWindow int, breakdown []contextSection) m
 //
 // (The timer/convention contract lives in capability.go.)
 const (
-	TypeReasonStart         event.EventType = "reason.start"
-	TypeReasonEnd           event.EventType = "reason.end"
-	TypeReasonResponse      event.EventType = "reason.response"
-	TypeReasonThinking      event.EventType = "reason.thinking"
-	TypeReasonThinkingDelta event.EventType = "reason.thinking_delta"
-	TypeReasonTextDelta     event.EventType = "reason.text_delta"
-	TypeReasonInterrupted   event.EventType = "reason.interrupted"
+	TypeReasonStart           event.EventType = "reason.start"
+	TypeReasonEnd             event.EventType = "reason.end"
+	TypeReasonResponse        event.EventType = "reason.response"
+	TypeReasonThinking        event.EventType = "reason.thinking"
+	TypeReasonThinkingDelta   event.EventType = "reason.thinking_delta"
+	TypeReasonTextDelta       event.EventType = "reason.text_delta"
+	TypeReasonInterrupted     event.EventType = "reason.interrupted"
+	TypeReasonInvalidToolCall event.EventType = "reason.invalid_tool_call"
 
 	TypeMessage event.EventType = "message"
 	TypeRequest event.EventType = "request"

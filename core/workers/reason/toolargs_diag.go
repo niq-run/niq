@@ -169,12 +169,12 @@ func jsonValueTypeName(v any) string {
 	}
 }
 
-// requestArguments validates the generalized request tool's `arguments` field.
+// requestPayload validates the generalized request tool's `payload` field.
 // It must be a JSON object when present; a missing field is allowed only when
 // no unexpected wrapper keys (e.g. request/params) were supplied, so a
-// zero-argument event can still be invoked without arguments.
-func requestArguments(reqArgs map[string]any) (map[string]any, string, bool) {
-	raw, present := reqArgs["arguments"]
+// zero-payload event can still be invoked without payload.
+func requestPayload(reqArgs map[string]any) (map[string]any, string, bool) {
+	raw, present := reqArgs["payload"]
 	if !present {
 		var unknown []string
 		for k := range reqArgs {
@@ -186,21 +186,33 @@ func requestArguments(reqArgs map[string]any) (map[string]any, string, bool) {
 		}
 		if len(unknown) > 0 {
 			sort.Strings(unknown)
-			return nil, `missing "arguments" (unexpected key(s): ` + strings.Join(unknown, ", ") + `)`, false
+			return nil, `missing "payload" (unexpected key(s): ` + strings.Join(unknown, ", ") + `)`, false
 		}
 		return map[string]any{}, "", true
 	}
 	if raw == nil {
-		return nil, "arguments must be a JSON object, got null", false
+		return nil, "payload must be a JSON object, got null", false
 	}
 	args, ok := raw.(map[string]any)
 	if !ok {
-		return nil, "arguments must be a JSON object, got " + jsonValueTypeName(raw), false
+		return nil, "payload must be a JSON object, got " + jsonValueTypeName(raw), false
 	}
 	return args, "", true
 }
 
-const requestToolShapeHint = `Expected shape: {"target":"<worker id>","event":"<capability event>","arguments":{...}} with arguments as a JSON object.`
+const requestToolShapeHint = `Expected shape: {"target":"<worker id>","event":"<capability event>","payload":{...}} with payload as a JSON object.`
+
+// rawToolArgsForEvent is the form of raw tool arguments carried in the
+// invalid-tool-call observation event: a bounded plain string (the event
+// payload itself is JSON, so no extra quoting layer is needed).
+func rawToolArgsForEvent(raw string) string {
+	const limit = 4000
+	if len(raw) <= limit {
+		return raw
+	}
+	keep, _ := helper.TruncateRunes(raw, limit)
+	return keep + "… (truncated, " + strconv.Itoa(len(raw)) + " bytes total)"
+}
 
 // rawToolArgsForResult renders the model's raw argument text for an error
 // tool_result. The assistant transcript stores the wire-safe normalized copy
@@ -246,13 +258,13 @@ func logDispatchToolArgs(w *BaseReasonWorker, traceID string, tc llm.ContentBloc
 		w.ID(), traceID, tc.ToolCallID, tc.ToolName, eventType, target, len(args), sortedArgKeys(args), missing, previewToolArgs(tc.ToolArguments))
 }
 
-// logRequestNestedArgs records an empty nested arguments object on the generic
-// request tool: the outer request arguments are valid (target/event present),
-// but the capability being invoked receives no arguments at all.
-func logRequestNestedArgs(w *BaseReasonWorker, traceID, callID, target, eventType string, nested map[string]any, rawOuter string) {
+// logRequestNestedPayload records an empty nested payload object on the generic
+// request tool: the outer request payload is valid (target/event present),
+// but the capability being invoked receives no payload at all.
+func logRequestNestedPayload(w *BaseReasonWorker, traceID, callID, target, eventType string, nested map[string]any, rawOuter string) {
 	if len(nested) > 0 {
 		return
 	}
-	log.Printf("[reason %s] request tool-call nested arguments empty: trace=%s call=%s target=%s event=%s raw=%s",
+	log.Printf("[reason %s] request tool-call nested payload empty: trace=%s call=%s target=%s event=%s raw=%s",
 		w.ID(), traceID, callID, target, eventType, previewToolArgs(rawOuter))
 }

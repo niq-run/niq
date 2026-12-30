@@ -185,7 +185,7 @@ func TestPresenceAndContractSplit(t *testing.T) {
 }
 
 // TestRequestToolSchemaShape verifies the request tool advertises the flat
-// target/event/arguments object contract explicitly, so models see the JSON
+// target/event/payload object contract explicitly, so models see the JSON
 // object requirement and cannot mistake request/params for valid wrappers.
 func TestRequestToolSchemaShape(t *testing.T) {
 	w := NewWorker(Config{ID: "w1", Bus: newMockChannel()})
@@ -207,7 +207,7 @@ func TestRequestToolSchemaShape(t *testing.T) {
 		t.Fatalf("request schema should forbid additionalProperties: %#v", req.Parameters)
 	}
 	required, _ := req.Parameters["required"].([]any)
-	want := map[string]bool{"target": false, "event": false, "arguments": false}
+	want := map[string]bool{"target": false, "event": false, "payload": false}
 	for _, r := range required {
 		if name, ok := r.(string); ok {
 			if _, exists := want[name]; exists {
@@ -221,13 +221,13 @@ func TestRequestToolSchemaShape(t *testing.T) {
 		}
 	}
 	props, _ := req.Parameters["properties"].(map[string]any)
-	args, _ := props["arguments"].(map[string]any)
-	if args["type"] != "object" {
-		t.Fatalf("arguments schema type = %v, want object", args["type"])
+	payload, _ := props["payload"].(map[string]any)
+	if payload["type"] != "object" {
+		t.Fatalf("payload schema type = %v, want object", payload["type"])
 	}
-	desc, _ := args["description"].(string)
-	if !strings.Contains(desc, "never a string") || !strings.Contains(desc, "request/params") {
-		t.Fatalf("arguments description missing shape warning: %q", desc)
+	desc, _ := payload["description"].(string)
+	if !strings.Contains(desc, "never a string") || !strings.Contains(desc, "request/params/arguments") {
+		t.Fatalf("payload description missing shape warning: %q", desc)
 	}
 }
 

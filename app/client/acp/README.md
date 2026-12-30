@@ -78,7 +78,7 @@ provisions the connection-scoped workspace worker:
 The reason does not discover peer tools (its tool face is
 `message`/`request`/`run`); every prompt carries a `<system-reminder>` in
 the user message naming the current workspace worker, and file/command
-work goes through `request(target, event, arguments)`.
+work goes through `request(target, event, payload)`.
 
 ## Files, bottom layer first
 

@@ -47,7 +47,7 @@ func newSlowToolModel(t *testing.T, command string) *slowToolModel {
 		}
 		write(`{"choices":[{"delta":{"role":"assistant"},"finish_reason":null}]}`)
 		if n == 1 {
-			args := fmt.Sprintf(`{"target":"ws","event":"bash","arguments":{"command":%q}}`, command)
+			args := fmt.Sprintf(`{"target":"ws","event":"bash","payload":{"command":%q}}`, command)
 			write(fmt.Sprintf(`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"request","arguments":%q}}]},"finish_reason":null}]}`, args))
 			write(`{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}`)
 			write(`[DONE]`)
