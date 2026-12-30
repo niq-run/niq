@@ -786,8 +786,8 @@ func TestSoftBudgetInjectsReminder(t *testing.T) {
 
 // TestStaleRoundUsageIgnoredAfterTranscriptRewrite verifies a round whose
 // request predates a compaction fold does not act on its now-stale usage: the
-// high occupancy describes the pre-fold prompt, so it must not queue another
-// context.compress event (which would start a redundant compaction).
+// usage is recorded with its old compaction generation, but it must not queue
+// another context.compress event (which would start a redundant compaction).
 func TestStaleRoundUsageIgnoredAfterTranscriptRewrite(t *testing.T) {
 	prov := &summarizeProvider{summarized: "unused",
 		chatMessage: llm.Message{Role: llm.RoleAssistant, StopReason: "stop",
@@ -811,15 +811,17 @@ func TestStaleRoundUsageIgnoredAfterTranscriptRewrite(t *testing.T) {
 	}
 
 	w.mu.Lock()
-	w.lastUsageTokens = 123
-	w.lastUsageGen = 42
+	w.compactionGen++ // simulate the applied compaction that rewrote the transcript
 	w.handleContextBudget(context.Background(), llm.Message{
 		Usage: &llm.Usage{InputTokens: 990, OutputTokens: 10}})
-	ledger, usageGen := w.lastUsageTokens, w.lastUsageGen
+	ledger, usageCompGen, currentCompGen := w.lastUsageTokens, w.lastUsageCompactionGen, w.compactionGen
 	w.mu.Unlock()
 
-	if ledger != 123 || usageGen != 42 {
-		t.Fatalf("stale round overwrote usage ledger = (%d, gen %d), want (123, gen 42)", ledger, usageGen)
+	if ledger != 1000 {
+		t.Fatalf("lastUsageTokens = %d, want the recorded 1000", ledger)
+	}
+	if usageCompGen != 0 || currentCompGen != 1 {
+		t.Fatalf("usage compaction gen = %d, current = %d; want 0 and 1", usageCompGen, currentCompGen)
 	}
 	if got := len(ch.eventsOf(TypeContextCompress)); got != 0 {
 		t.Fatalf("stale round usage queued %d context.compress event(s), want 0", got)

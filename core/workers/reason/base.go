@@ -958,11 +958,12 @@ type BaseReasonWorker struct {
 	budgetHard      float64
 	tailTokens      int
 	lastUsageTokens int
-	// lastUsageGen is the transcript generation lastUsageTokens was measured
-	// against. A fold/restore advances the generation, invalidating the usage
-	// for pre-flight decisions without discarding the recorded value.
-	lastUsageGen   uint64
-	budgetReminded bool
+	// lastUsageCompactionGen is the compaction generation of the request that
+	// produced lastUsageTokens. An applied compaction advances compactionGen,
+	// invalidating older usage for pre-flight decisions without discarding the
+	// recorded value.
+	lastUsageCompactionGen uint64
+	budgetReminded         bool
 
 	// roundBreakdown is the current round's prompt composition, estimated in
 	// prepareReasoning from the exact request that was sent and carried on the

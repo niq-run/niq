@@ -151,6 +151,7 @@ func (w *BaseReasonWorker) prepareReasoning() (traceID string, req *llm.Completi
 	msgs, cursor, gen := w.transcript.Snapshot()
 	w.roundCursor = cursor
 	w.roundGen = gen
+	w.roundCompactionGen = w.compactionGen
 	w.roundAnchor = true
 	// The request now carries every queued update: this is the consumption
 	// point. The lock is held throughout, so anything arriving after the render
@@ -199,7 +200,7 @@ func (w *BaseReasonWorker) prepareReasoning() (traceID string, req *llm.Completi
 	// looks sendable (tokenizer/estimator drift). Do not send another request at
 	// that occupancy; yield the round to compaction, which wakes the worker on
 	// the shrunk transcript. This runs before the window-fit check below.
-	if w.contextWindow > 0 && w.lastUsageTokens > 0 && w.lastUsageGen == gen {
+	if w.contextWindow > 0 && w.lastUsageTokens > 0 && w.lastUsageCompactionGen == w.compactionGen {
 		if ratio := float64(w.lastUsageTokens) / float64(w.contextWindow); ratio >= w.budgetHard {
 			w.budgetReminded = false
 			running := w.compaction != nil
@@ -878,20 +879,19 @@ func (w *BaseReasonWorker) handleContextBudget(ctx context.Context, msg llm.Mess
 	}
 	usageTokens := msg.Usage.InputTokens + msg.Usage.OutputTokens
 
-	// A fold/restore during this round replaced the transcript the request was
-	// built from (the same generation check that invalidates the round anchor).
-	// The reported usage describes the old prompt, not the current transcript,
-	// so acting on it would immediately request another compaction right after
-	// the first one landed. Do not overwrite the ledger either: an applied fold
-	// resets it, and this stale response must not poison the next pre-flight.
+	// Record every produced usage together with the compaction generation of
+	// the request that produced it. If a compaction was applied while this
+	// request was in flight, this usage describes the pre-compaction prompt;
+	// it is kept as a fact but must not drive soft/hard budget actions.
+	w.lastUsageTokens = usageTokens
+	w.lastUsageCompactionGen = w.roundCompactionGen
 	_, gen := w.transcript.Mark()
-	if gen != w.roundGen {
-		log.Printf("[reason %s] ignoring stale context usage %.0f%% (%d/%d tokens) - transcript was rewritten during the round",
-			w.ID(), float64(usageTokens)/float64(w.contextWindow)*100, usageTokens, w.contextWindow)
+	if w.roundCompactionGen != w.compactionGen || gen != w.roundGen {
+		log.Printf("[reason %s] ignoring stale context usage %.0f%% (%d/%d tokens, compaction gen %d != %d) - transcript was rewritten during the round",
+			w.ID(), float64(usageTokens)/float64(w.contextWindow)*100, usageTokens, w.contextWindow,
+			w.roundCompactionGen, w.compactionGen)
 		return
 	}
-	w.lastUsageTokens = usageTokens
-	w.lastUsageGen = gen
 
 	ratio := float64(w.lastUsageTokens) / float64(w.contextWindow)
 	switch {

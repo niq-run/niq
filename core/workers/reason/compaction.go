@@ -118,6 +118,7 @@ func (w *BaseReasonWorker) finishCompaction(c *compaction, out compactionOutcome
 	}
 	switch {
 	case out.applied:
+		w.compactionGen++
 		w.compactionFailures = 0
 		w.compactionCooldown = time.Time{}
 	case out.failed:

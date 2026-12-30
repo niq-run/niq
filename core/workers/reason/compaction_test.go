@@ -176,23 +176,28 @@ func waitFlightDone(t *testing.T, w *BaseReasonWorker) {
 	}, "the compaction flight to end")
 }
 
-// TestAppliedCompactionKeepsUsageValue verifies finishCompaction no longer
-// discards the recorded usage: invalidation is by transcript generation, so
-// the historical value stays available for status/diagnostics.
+// TestAppliedCompactionKeepsUsageValue verifies finishCompaction advances the
+// compaction generation instead of discarding the recorded usage: the old
+// value remains tagged with its generation for diagnostics, but is ignored by
+// pre-flight once the generation moves on.
 func TestAppliedCompactionKeepsUsageValue(t *testing.T) {
 	w := newTestWorker(nil, nil)
 	w.lastUsageTokens = 990_000
-	w.lastUsageGen = 7
+	w.lastUsageCompactionGen = 3
+	w.compactionGen = 3
 	c := &compaction{req: compactionRequest{reason: ReasonPreflight}}
 	w.compaction = c
 	w.finishCompaction(c, compactionOutcome{applied: true})
 
 	w.mu.Lock()
-	got, gotGen := w.lastUsageTokens, w.lastUsageGen
+	got, gotCompGen, current := w.lastUsageTokens, w.lastUsageCompactionGen, w.compactionGen
 	flight := w.compaction
 	w.mu.Unlock()
-	if got != 990_000 || gotGen != 7 {
-		t.Fatalf("usage after applied compaction = (%d, gen %d), want (990000, gen 7)", got, gotGen)
+	if got != 990_000 || gotCompGen != 3 {
+		t.Fatalf("usage after applied compaction = (%d, compgen %d), want (990000, 3)", got, gotCompGen)
+	}
+	if current != 4 {
+		t.Fatalf("compactionGen after applied compaction = %d, want 4", current)
 	}
 	if flight != nil {
 		t.Fatal("the compaction flight must be retired")

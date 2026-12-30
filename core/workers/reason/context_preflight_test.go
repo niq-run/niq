@@ -179,10 +179,10 @@ func TestPreflightHardBudgetYieldsBeforeSending(t *testing.T) {
 	}
 }
 
-// TestPreflightIgnoresUsageFromOldGeneration verifies a fold invalidates the
-// previous round's usage for the pre-flight hard-budget gate without deleting
-// the recorded value: the next request proceeds once the transcript fits.
-func TestPreflightIgnoresUsageFromOldGeneration(t *testing.T) {
+// TestPreflightIgnoresUsageFromOldCompactionGen verifies an applied compaction
+// advances the compaction generation, so usage tagged with the previous
+// generation no longer blocks pre-flight (the recorded value is preserved).
+func TestPreflightIgnoresUsageFromOldCompactionGen(t *testing.T) {
 	ch := newTestChannel()
 	w := NewBaseReasonWorker(Config{ID: "r1", Bus: ch, Provider: &staticProvider{},
 		BudgetSoft: 0.85, BudgetHard: 0.97})
@@ -191,26 +191,30 @@ func TestPreflightIgnoresUsageFromOldGeneration(t *testing.T) {
 	w.mu.Lock()
 	w.contextWindow = 1_000_000
 	w.lastUsageTokens = 980_000
-	w.lastUsageGen = 0
+	w.lastUsageCompactionGen = 0
 	w.mu.Unlock()
 
 	res := w.foldTranscript(w.transcript.Fork(-1), digestForTest("digest"))
 	if !res.Applied {
 		t.Fatal("expected the fold to rewrite the transcript")
 	}
+	w.mu.Lock()
+	w.compactionGen = 1 // an applied fold advanced the compaction generation
+	w.mu.Unlock()
 
 	_, req := w.prepareReasoning()
 	if req == nil {
-		t.Fatal("usage from a previous transcript generation must not block the request")
+		t.Fatal("usage from a previous compaction generation must not block the request")
 	}
 	if got := len(ch.eventsOf(TypeContextCompress)); got != 0 {
 		t.Fatalf("context.compress events = %d, want 0", got)
 	}
 	w.mu.Lock()
-	gotUsage, gotGen := w.lastUsageTokens, w.lastUsageGen
+	gotUsage, gotCompGen, current := w.lastUsageTokens, w.lastUsageCompactionGen, w.compactionGen
 	w.mu.Unlock()
-	if gotUsage != 980_000 || gotGen != 0 {
-		t.Fatalf("recorded usage = (%d, gen %d), want preserved (980000, gen 0)", gotUsage, gotGen)
+	if gotUsage != 980_000 || gotCompGen != 0 || current != 1 {
+		t.Fatalf("usage state = (%d, compgen %d, current %d), want preserved (980000, 0, 1)",
+			gotUsage, gotCompGen, current)
 	}
 }
 
