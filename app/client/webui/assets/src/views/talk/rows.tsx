@@ -937,6 +937,7 @@ function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, usage, in
     sections.push(content
       ? { label: t('talk.arguments'), code: content, language: 'json' }
       : { label: t('talk.arguments'), code: t('talk.arguments.empty'), language: 'json', hint: true })
+    if (partial) sections.push({ label: t('talk.progress'), code: partial, language: 'json' })
     sections.push({ label: t('talk.result'), code: mergedResult, language: 'json' })
   } else {
     // An empty argument object is still worth naming: otherwise the expanded
@@ -948,6 +949,11 @@ function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, usage, in
   const contentLen = (source || toolContent(evt, false)).length +
     (resultEvt ? toolContent(resultEvt, false).length : 0)
   const summary = toolSummary(evt)
+  const asyncBadge = evt.async ? (
+    <span style={{ marginLeft: 4, padding: '0 4px', border: '1px solid ' + colors.border, borderRadius: 'var(--niq-control-radius)', color: colors.accentDim, fontSize: fontSizes.xs, whiteSpace: 'nowrap' }}>
+      {t('talk.async')}
+    </span>
+  ) : null
   const statusColor = resultEvt
     ? resultEvt.type === 'request.completed' ? colors.toolCompleted
     : resultEvt.type === 'request.failed' ? colors.toolFailed
@@ -962,7 +968,7 @@ function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, usage, in
     : evt.type === 'request.failed' ? t('talk.failed')
     : t('talk.rejected')
     : t('talk.call')
-  const partialText = !resultEvt ? partial : ''
+  const streamingPartial = !resultEvt ? partial : ''
   const dir = ctx.directionOf(evt, alignRight)
   const segSep = <span style={{ color: colors.textDimmed, opacity: 0.6 }}>|</span>
   // Time spent on the call. Only a calling card has a start to measure from (a
@@ -1030,6 +1036,7 @@ function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, usage, in
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap', minWidth: 0, flex: '1 1 auto' }}>
                 <span style={{ width: 8, height: 8, borderRadius: 4, background: statusColor, flexShrink: 0, opacity: 0.5 }} />
                 <span style={{ color: colors.textDim, fontSize: ctx.tFontSize, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>{toolLabel} {summary}</span>
+                {asyncBadge}
               </span>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, marginLeft: 'auto', flexShrink: 0 }}>
                 {elapsedBadge()}
@@ -1045,6 +1052,7 @@ function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, usage, in
                 <span className="tool-head-title" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
                   <span style={{ width: 8, height: 8, borderRadius: 4, background: statusColor, flexShrink: 0, opacity: 0.5 }} />
                   <span className="tool-head-label" style={{ color: colors.textDim, fontSize: ctx.tFontSize }}>{toolLabel} {summary}</span>
+                  {asyncBadge}
                 </span>
                 {contentLen > 0 && (
                   <span className="tool-opt tool-opt-chars" style={{ color: colors.textDimmed, fontSize: fontSizes.sm }}>
@@ -1104,10 +1112,133 @@ function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, usage, in
               : <CollapsibleCode code={sec.code} language={sec.language} />}
           </div>
         ))}
-        {partialText && (
+        {streamingPartial && (
           <div style={{ marginTop: 6, paddingTop: 6, borderTop: '1px solid ' + (dark ? 'rgba(128,128,128,0.2)' : 'rgba(128,128,128,0.15)') }}>
-            <CollapsibleCode code={partialText} language="json" />
+            <div style={{ fontSize: fontSizes.xs, color: colors.textDimmed, marginBottom: 4, textTransform: 'uppercase', letterSpacing: '0.5px' }}>{t('talk.progress')}</div>
+            <CollapsibleCode code={streamingPartial} language="json" />
             <div style={{ fontSize: fontSizes.xs, color: colors.textDimmed, marginTop: 4, fontStyle: 'italic' }}>⏳ output streaming…</div>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+// ProgressRow renders a standalone durable request.progressed event at its
+// real position in the timeline. It is intentionally separate from the
+// invocation ToolRow: the card can also fold progress via computeToolPartials,
+// but the chronological row preserves when the update arrived.
+function ProgressRowImpl({ evt, callEvt, alignRight, showBadge, segmented, divider, ctx }: {
+  evt: EventPayload
+  callEvt?: EventPayload
+  alignRight: boolean
+  showBadge: boolean
+  segmented?: boolean
+  divider?: boolean
+  ctx: RowCtx
+}) {
+  const { colors, t, dark } = ctx
+  const content = toolContent(evt, true)
+  const summary = callEvt ? toolSummary(callEvt) : toolSummary(evt)
+  const target = callEvt?.target_worker_id ? ' → ' + callEvt.target_worker_id : ''
+  const outerStyle: CSSProperties = segmented
+    ? { marginBottom: 0, width: '100%' }
+    : { marginBottom: 6, ...rowBox(ctx, alignRight) }
+  const cardStyle: CSSProperties = segmented
+    ? {
+        textAlign: 'left', boxSizing: 'border-box', width: '100%',
+        padding: ctx.tPad, fontSize: ctx.tFontSize, lineHeight: 1.5, color: colors.textDim,
+        background: ctx.contentBg,
+        borderBottom: divider ? '1px dashed ' + colors.borderLight : 'none',
+      }
+    : {
+        ...cardBox(ctx, alignRight),
+        textAlign: 'left', boxSizing: 'border-box',
+        border: '1px solid ' + colors.border,
+        padding: ctx.tPad, fontSize: ctx.tFontSize, lineHeight: 1.5, color: colors.textDim,
+        background: ctx.contentBg,
+      }
+  const sepColor = dark ? 'rgba(128,128,128,0.2)' : 'rgba(128,128,128,0.15)'
+  return (
+    <div key={evt.id} data-evt-id={evt.id} style={outerStyle}>
+      <RowBadge ctx={ctx} workerId={evt.worker_id} showBadge={showBadge} alignRight={alignRight} extraPad />
+      <div data-block="" data-request-progress={evt.request_id || ''} style={cardStyle}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+          <span style={{ width: 8, height: 8, borderRadius: 4, background: colors.accent, flexShrink: 0, opacity: 0.6 }} />
+          <span style={{ color: colors.textDim, fontSize: ctx.tFontSize, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>
+            {t('talk.progress')} {summary}{target}
+          </span>
+          <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+            <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, whiteSpace: 'nowrap' }}>{formatTime(evt.timestamp)}</span>
+            <EventDetailLink evt={evt} ctx={ctx} />
+          </span>
+        </div>
+        {content && (
+          <div style={{ marginTop: 6, paddingTop: 6, borderTop: '1px solid ' + sepColor }}>
+            <CollapsibleCode code={content} language="json" foldHeight={160} />
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+// AsyncResultRow is the standalone terminal event for an async invocation,
+// rendered at the completion's real timestamp while the same event still pairs
+// into its invocation card through request_id.
+function AsyncResultRowImpl({ evt, callEvt, alignRight, showBadge, segmented, divider, ctx }: {
+  evt: EventPayload
+  callEvt?: EventPayload
+  alignRight: boolean
+  showBadge: boolean
+  segmented?: boolean
+  divider?: boolean
+  ctx: RowCtx
+}) {
+  const { colors, t, dark } = ctx
+  const content = toolContent(evt, true)
+  const label = evt.type === 'request.completed' ? t('talk.result') : evt.type === 'request.failed' ? t('talk.failed') : t('talk.rejected')
+  const summary = callEvt ? toolSummary(callEvt) : toolSummary(evt)
+  const target = callEvt?.target_worker_id ? ' → ' + callEvt.target_worker_id : ''
+  const statusColor = evt.type === 'request.completed' ? colors.toolCompleted : evt.type === 'request.failed' ? colors.toolFailed : colors.textDim
+  const outerStyle: CSSProperties = segmented
+    ? { marginBottom: 0, width: '100%' }
+    : { marginBottom: 6, ...rowBox(ctx, alignRight) }
+  const cardStyle: CSSProperties = segmented
+    ? {
+        textAlign: 'left', boxSizing: 'border-box', width: '100%',
+        padding: ctx.tPad, fontSize: ctx.tFontSize, lineHeight: 1.5, color: colors.textDim,
+        background: ctx.contentBg,
+        borderBottom: divider ? '1px dashed ' + colors.borderLight : 'none',
+      }
+    : {
+        ...cardBox(ctx, alignRight),
+        textAlign: 'left', boxSizing: 'border-box',
+        border: '1px solid ' + colors.border,
+        padding: ctx.tPad, fontSize: ctx.tFontSize, lineHeight: 1.5, color: colors.textDim,
+        background: ctx.contentBg,
+      }
+  const sepColor = dark ? 'rgba(128,128,128,0.2)' : 'rgba(128,128,128,0.15)'
+  return (
+    <div key={evt.id} data-evt-id={evt.id} style={outerStyle}>
+      <RowBadge ctx={ctx} workerId={evt.worker_id} showBadge={showBadge} alignRight={alignRight} extraPad />
+      <div data-block="" data-async-result={evt.request_id || ''} style={cardStyle}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+          <span style={{ width: 8, height: 8, borderRadius: 4, background: statusColor, flexShrink: 0, opacity: 0.5 }} />
+          <span style={{ color: colors.textDim, fontSize: ctx.tFontSize, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>
+            {label} {summary}{target}
+          </span>
+          <span style={{ padding: '0 4px', border: '1px solid ' + colors.border, borderRadius: 'var(--niq-control-radius)', color: colors.accentDim, fontSize: fontSizes.xs, whiteSpace: 'nowrap' }}>
+            {t('talk.async')}
+          </span>
+          <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+            <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, whiteSpace: 'nowrap' }}>{formatTime(evt.timestamp)}</span>
+            <EventDetailLink evt={evt} ctx={ctx} />
+          </span>
+        </div>
+        {content && (
+          <div style={{ marginTop: 6, paddingTop: 6, borderTop: '1px solid ' + sepColor }}>
+            <CollapsibleCode code={content} language="json" />
           </div>
         )}
       </div>
@@ -1316,6 +1447,16 @@ const MemoToolRow = memo(ToolRowImpl,
     p.interrupted === n.interrupted && p.segmented === n.segmented && p.divider === n.divider &&
     p.open === n.open && p.toggleTool === n.toggleTool && p.ctx === n.ctx,
 )
+const MemoProgressRow = memo(ProgressRowImpl,
+  (p, n) =>
+    p.evt === n.evt && p.callEvt === n.callEvt && p.alignRight === n.alignRight &&
+    p.showBadge === n.showBadge && p.segmented === n.segmented && p.divider === n.divider && p.ctx === n.ctx,
+)
+const MemoAsyncResultRow = memo(AsyncResultRowImpl,
+  (p, n) =>
+    p.evt === n.evt && p.callEvt === n.callEvt && p.alignRight === n.alignRight &&
+    p.showBadge === n.showBadge && p.segmented === n.segmented && p.divider === n.divider && p.ctx === n.ctx,
+)
 const MemoInvalidToolCallRow = memo(InvalidToolCallRowImpl,
   (p, n) =>
     p.evt === n.evt && p.alignRight === n.alignRight && p.showBadge === n.showBadge &&
@@ -1331,5 +1472,6 @@ export {
   MemoInterruptedRow as InterruptedRow, RateLimitedRow,
   MemoThinkingRow as ThinkingRow, ResponseRow,
   MemoApprovalRow as ApprovalRow, MemoToolRow as ToolRow,
+  MemoProgressRow as ProgressRow, MemoAsyncResultRow as AsyncResultRow,
   MemoInvalidToolCallRow as InvalidToolCallRow,
 }

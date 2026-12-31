@@ -27,7 +27,7 @@ import type { StreamTrace } from './streaming'
 import {
   InputRow, AbortRow, RetryRequestRow, TimeoutRow,
   CancelRow, ReasonStartRow, InterruptedRow, RateLimitedRow, ThinkingRow, ResponseRow, ApprovalRow, ToolRow,
-  InvalidToolCallRow, RowBadge,
+  ProgressRow, AsyncResultRow, InvalidToolCallRow, RowBadge,
 } from './rows'
 
 export interface TalkRowsProps {
@@ -318,6 +318,22 @@ export default function TalkRows({ relevantEvents, resolvedQuotes, liveQuotes, r
   // Agent-bridge events (pi / codex) are reshaped into the vocabulary the rows
   // already render; reason events pass through untouched. See agentEvents.ts.
   const displayEvents = useMemo(() => normalizeAgentEvents(relevantEvents), [relevantEvents])
+  // Resolve each invocation by request_id once: async results use this to
+  // decide that they also warrant a standalone row at their real timestamp.
+  const callByRequestId = useMemo(() => {
+    const out: Record<string, EventPayload> = {}
+    for (const evt of displayEvents) {
+      if (evt.request_id && isToolInvocation(evt.type) && !out[evt.request_id]) out[evt.request_id] = evt
+    }
+    return out
+  }, [displayEvents])
+  const asyncRequestIds = useMemo(() => {
+    const ids = new Set<string>()
+    for (const [rid, evt] of Object.entries(callByRequestId)) {
+      if (evt.async === true) ids.add(rid)
+    }
+    return ids
+  }, [callByRequestId])
   // The synthetic tool results of that reshaping pair with their invocations
   // through the same request-id lookup the bus replies use.
   const resultsForRows = useMemo(() => {
@@ -528,18 +544,23 @@ export default function TalkRows({ relevantEvents, resolvedQuotes, liveQuotes, r
       // visible.
       if (responseOnly && (evt.type === 'reason.start' || evt.type === 'reason.thinking' || evt.type === 'reason.interrupted' || isToolEvent(evt.type) || isToolInvocation(evt.type))) continue
     }
-    // A terminal result answers an invocation and is merged into that
-    // invocation's card; it never renders as its own row. Skipping it before
-    // the avatar bookkeeping also avoids its callee worker id advancing the
-    // streak invisibly. Approval decisions likewise feed the inline state in
-    // decisionByRequestId, not a standalone card.
-    if (isToolResult(evt.type) && evt.request_id) continue
+    // A sync terminal result answers an invocation and is merged into that
+    // invocation's card; async results additionally keep a standalone row at
+    // their real completion timestamp (the caller already moved on). Skipping
+    // sync results before avatar bookkeeping avoids their callee worker id
+    // advancing the streak invisibly. Approval decisions likewise feed the
+    // inline state in decisionByRequestId, not a standalone card.
+    if (isToolResult(evt.type) && evt.request_id && !asyncRequestIds.has(evt.request_id)) continue
     if (evt.type === 'elicitation.response' || evt.type === 'approval.decision') continue
     // A metadata-only thinking block (Responses ReasoningID / Anthropic
     // signature with no text) has nothing to show; older logs may still carry
     // one as reason.thinking.
     if (evt.type === 'reason.thinking' && !getContentText(evt).trim()) continue
-    const alignRight = isRightAligned(evt, ctx, talkWorkers)
+    let alignRight = isRightAligned(evt, ctx, talkWorkers)
+    if ((evt.type === 'request.progressed' || isToolResult(evt.type)) && evt.request_id) {
+      const invocation = callByRequestId[evt.request_id]
+      if (invocation) alignRight = isRightAligned(invocation, ctx, talkWorkers)
+    }
     rowFacts.push({ evt, alignRight, showBadge: false, roundUsage: roundUsage.get(evt.trace_id || '') })
   }
 
@@ -728,6 +749,16 @@ export default function TalkRows({ relevantEvents, resolvedQuotes, liveQuotes, r
         return <TimeoutRow key={evt.id} evt={evt} alignRight={alignRight} showBadge={showBadge} ctx={ctx} />
       case 'request.cancel':
         return <CancelRow key={evt.id} evt={evt} ctx={ctx} />
+      case 'request.progressed':
+        return (
+          <ProgressRow key={evt.id} evt={evt} callEvt={callByRequestId[toolCallId(evt)]} alignRight={alignRight} showBadge={showBadge} segmented={segmented} divider={divider} ctx={ctx} />
+        )
+      case 'request.completed':
+      case 'request.failed':
+      case 'request.rejected':
+        return (
+          <AsyncResultRow key={evt.id} evt={evt} callEvt={callByRequestId[toolCallId(evt)]} alignRight={alignRight} showBadge={showBadge} segmented={segmented} divider={divider} ctx={ctx} />
+        )
       case 'reason.interrupted':
         return <InterruptedRow key={evt.id} evt={evt} ctx={ctx} />
       case 'reason.end':

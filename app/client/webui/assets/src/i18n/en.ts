@@ -736,6 +736,8 @@ export const en = {
   'talk.arguments': 'Arguments',
   'talk.arguments.empty': 'empty arguments',
   'talk.result': 'Request Result',
+  'talk.progress': 'Progress',
+  'talk.async': 'async',
   'talk.failed': 'Request Failed',
   'talk.rejected': 'Request Rejected',
   // How long a tool call is taking / took. The badge on the card, not the

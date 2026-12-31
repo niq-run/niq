@@ -12,7 +12,8 @@ import it.
 
 `Event` is the unit. It carries its own `ID` (a time-ordered UUIDv7), a `Type`,
 the source `WorkerId`, an optional `TargetWorkerID` for directed sends, a
-`RequestId` for request/reply pairing, the `Payload`, plus `TraceID`, `Transient`,
+`RequestId` for request/reply pairing, `Async` on invocation requests whose
+caller will not wait for the reply (replies do not echo it), the `Payload`, plus `TraceID`, `Transient`,
 `ExcludeWorkerID`, `Recipients` (filled in by the engine while routing),
 `ExpiresAt` (Unix ms freshness deadline; 0 = never) and `Attempt` (delivery attempt,
 0/unset = first; `RequestId` stays stable across retries).

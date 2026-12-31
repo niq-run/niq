@@ -168,6 +168,31 @@ func TestRoundWatchdogUsesConfiguredTimer(t *testing.T) {
 	}
 }
 
+// TestAsyncRequestSetsInvocationAsyncField verifies the request tool's async
+// choice is carried as first-class Event.Async on the invocation event only.
+func TestAsyncRequestSetsInvocationAsyncField(t *testing.T) {
+	ch := newTestChannel()
+	w := newTestWorker(nil, ch)
+	w.Register(baseworker.Extension{Event: TypeRequest, Internal: true, Description: "request"}, func(event.Event) {})
+
+	w.mu.Lock()
+	w.handleToolCalls(context.Background(), []llm.ContentBlock{{
+		Type: llm.ContentToolCall, ToolCallID: "c-async", ToolName: "request",
+		ToolArguments: `{"target":"workspace","event":"bash","payload":{"command":"sleep 1"},"async":true}`,
+	}}, "trace1")
+
+	reqs := ch.eventsOf("bash")
+	if len(reqs) != 1 {
+		t.Fatalf("bash events = %+v, want 1", reqs)
+	}
+	if !reqs[0].Async {
+		t.Fatalf("async request invocation lacks Event.Async: %+v", reqs[0])
+	}
+	if reqs[0].RequestId != "c-async" {
+		t.Fatalf("request id = %q, want c-async", reqs[0].RequestId)
+	}
+}
+
 // TestRequestRoutedTimeoutArmsRoundTimer pins that a request-routed timeout
 // arms the round timer without the timer worker's tools being listed.
 func TestRequestRoutedTimeoutArmsRoundTimer(t *testing.T) {

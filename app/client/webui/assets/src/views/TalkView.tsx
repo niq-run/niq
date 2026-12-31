@@ -300,9 +300,6 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
       // mode is on they're consumed to build the streaming UI; when off they're
       // dropped entirely — the terminal events carry the aggregated content.
       if (evt.type === 'reason.thinking_delta' || evt.type === 'reason.text_delta') return false
-      // request.progressed is durable stage progress for its tool call; fold it
-      // into that call's card rather than rendering a duplicate invocation row.
-      if (evt.type === 'request.progressed') return false
       // Approval chains ride on the originating caller, not the envelope
       // (workspace → approver): include when that caller is in scope. UI-
       // initiated chains (caller = the human UI) are outside the reason

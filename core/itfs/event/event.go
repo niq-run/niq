@@ -218,7 +218,12 @@ type Event struct {
 	// event is a notification — no response is expected. Distinct from ID
 	// (this event's own identity) and TraceID (the reasoning trace).
 	RequestId string `json:"request_id,omitempty"`
-	TraceID   string `json:"trace_id,omitempty"`
+	// Async is set on an invocation request when its caller declares that it
+	// will not wait for the reply (fire-and-forget / parked). It is meaningful
+	// only on the request event carrying RequestId; replies and progress events
+	// correlate through RequestId and do not echo it.
+	Async   bool   `json:"async,omitempty"`
+	TraceID string `json:"trace_id,omitempty"`
 	// DelegatorID names the worker that delegated this event when the sender is
 	// acting for another — e.g. the program worker relaying a script's tool call
 	// for the reason worker that called program.run. Empty (the default) means

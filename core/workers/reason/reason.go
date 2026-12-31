@@ -1175,7 +1175,7 @@ func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.
 				// follow-up (otherwise there would be nothing left to wake it).
 				w.enqueue()
 				// An async timeout must not arm the round timer: we are not waiting.
-				w.invokeCapability(context.Background(), event.EventType(eventType), target, args, tc.ToolCallID, traceID)
+				w.invokeCapabilityWithAsync(context.Background(), event.EventType(eventType), target, args, tc.ToolCallID, traceID, true)
 				continue
 			}
 			// Track the request call under its own id so the target's reply pairs

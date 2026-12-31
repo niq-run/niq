@@ -69,6 +69,7 @@ func TestRequestIDRoundtrip(t *testing.T) {
 
 	evt := event.New("hello.greet", "niq", map[string]any{"arguments": map[string]any{}})
 	evt.RequestId = "call-123"
+	evt.Async = true
 	evt.TraceID = "trace-1"
 	evt.TargetWorkerID = "hello"
 
@@ -86,13 +87,16 @@ func TestRequestIDRoundtrip(t *testing.T) {
 	if got := list[0].RequestId; got != "call-123" {
 		t.Fatalf("request_id = %q, want call-123", got)
 	}
+	if !list[0].Async {
+		t.Fatalf("async = false, want true")
+	}
 
 	// Get: point lookup by id returns the full stored event.
 	got, found, err := s.Get(context.Background(), evt.ID)
 	if err != nil {
 		t.Fatalf("Get: %v", err)
 	}
-	if !found || got.RequestId != "call-123" || got.TargetWorkerID != "hello" {
+	if !found || got.RequestId != "call-123" || got.TargetWorkerID != "hello" || !got.Async {
 		t.Fatalf("Get = %+v, found=%v", got, found)
 	}
 	if _, found, _ := s.Get(context.Background(), "unknown-id"); found {

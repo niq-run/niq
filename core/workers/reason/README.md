@@ -601,7 +601,10 @@ tool call: the field is consumed by the reason worker (not forwarded in
 payload), and when one model round contains several synchronous `request` calls
 carrying `timeout`, the longest value wins. The worker arms one transient
 mechanism timer for that duration (converted to milliseconds for the timer
-worker); `async=true` calls are not awaited and ignore `timeout`. It may still
+worker); `async=true` calls are not awaited and ignore `timeout`. The async
+invocation event itself carries the first-class `Event.Async=true` field (the
+progress/completed replies do not echo it), so WebUI/history observers can
+distinguish fire-and-forget calls without reading reason internals. It may still
 fail to arm any timeout — the model can forget, use only calls without
 `timeout`, or a narrowed tool list can hide the timeout
 tool — and a peer that never answers would then leave the worker waiting with

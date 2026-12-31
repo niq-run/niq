@@ -73,15 +73,18 @@ type WorkerSkillList struct {
 // llm-like content blocks, reason.response a content array, and so on), so the
 // wire layer must not narrow it.
 type Event struct {
-	ID             string         `json:"id"`
-	Type           string         `json:"type"`
-	WorkerID       string         `json:"worker_id"`
-	TargetWorkerID string         `json:"target_worker_id,omitempty"`
-	RequestID      string         `json:"request_id,omitempty"`
-	TraceID        string         `json:"trace_id,omitempty"`
-	Timestamp      int64          `json:"timestamp"`
-	Payload        map[string]any `json:"payload,omitempty"`
-	Recipients     []string       `json:"recipients,omitempty"`
+	ID             string `json:"id"`
+	Type           string `json:"type"`
+	WorkerID       string `json:"worker_id"`
+	TargetWorkerID string `json:"target_worker_id,omitempty"`
+	RequestID      string `json:"request_id,omitempty"`
+	// Async is set only on an invocation request whose caller does not wait for
+	// its reply; request.* progress/replies correlate via RequestID and omit it.
+	Async      bool           `json:"async,omitempty"`
+	TraceID    string         `json:"trace_id,omitempty"`
+	Timestamp  int64          `json:"timestamp"`
+	Payload    map[string]any `json:"payload,omitempty"`
+	Recipients []string       `json:"recipients,omitempty"`
 	// Transient marks live-only events (streaming deltas, partial tool output)
 	// the bus never persists. A reader that renders history can skip them.
 	Transient bool `json:"transient,omitempty"`

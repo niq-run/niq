@@ -13,12 +13,6 @@ export function isStreamDelta(evt: EventPayload): boolean {
   return t === 'reason.thinking_delta' || t === 'reason.text_delta'
 }
 
-// isToolTerminal reports whether a request type closes a tool call: its
-// partial (request.progressed) output is cleared once one of these lands.
-export function isToolTerminal(type: string): boolean {
-  return type === 'request.completed' || type === 'request.failed' || type === 'request.rejected' || type === 'request.cancel'
-}
-
 // StreamFinalizer tracks which streaming phases have published their terminal
 // event, so the live stream handler can drop delta frames that can never render
 // again (the accumulators ignore deltas after a phase's terminal, and kept
@@ -147,16 +141,6 @@ export function computeToolPartials(events: EventPayload[], talkWorkers: Set<str
     // preserve the line break the backend did not include at the chunk edge.
     const sep = joinLines && prev && !prev.endsWith('\n') && !text.startsWith('\n') ? '\n' : ''
     map[callId] = prev + sep + text
-  }
-  // Once a tool reaches a terminal event (completed/failed/rejected/cancel),
-  // its result card takes over and the live streaming content in the
-  // invocation card is cleared. Progressed events are NOT terminal — they
-  // keep accumulating above.
-  for (const evt of events) {
-    if (isToolTerminal(evt.type)) {
-      const callId = (evt.request_id as string) || ''
-      if (callId) delete map[callId]
-    }
   }
   return map
 }

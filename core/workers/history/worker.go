@@ -274,6 +274,7 @@ type listItem struct {
 	TS         int64    `json:"ts"`
 	TraceID    string   `json:"trace_id,omitempty"`
 	RequestID  string   `json:"request_id,omitempty"`
+	Async      bool     `json:"async,omitempty"`
 	// Payload is the event's payload AS AN OBJECT, identical in history.list and
 	// history.get, so one piece of caller code reads both. When it does not fit
 	// the per-item budget it is absent (never a half-cut JSON string, which no
@@ -406,6 +407,7 @@ func (w *Worker) trim(e event.Event, capBytes int, includePayload bool) (listIte
 		TS:         e.Timestamp,
 		TraceID:    e.TraceID,
 		RequestID:  e.RequestId,
+		Async:      e.Async,
 	}
 	if includePayload {
 		item.Payload = e.Payload

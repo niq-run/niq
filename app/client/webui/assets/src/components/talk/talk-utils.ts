@@ -274,6 +274,10 @@ export function isToolInvocation(type: string): boolean {
     case 'worker.retry':
     case 'timer.timeout':
     case 'request.cancel':
+    case 'request.progressed':
+    case 'request.completed':
+    case 'request.failed':
+    case 'request.rejected':
     case 'reason.start':
     case 'reason.end':
     case 'reason.interrupted':

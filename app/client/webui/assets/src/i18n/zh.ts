@@ -733,6 +733,8 @@ export const zh: Record<StringKey, string> = {
   'talk.arguments': '参数',
   'talk.arguments.empty': '空参数',
   'talk.result': '请求结果',
+  'talk.progress': '进度',
+  'talk.async': '异步',
   'talk.failed': '请求失败',
   'talk.rejected': '请求被拒',
   // 工具卡上的耗时：未返回时每秒递增，返回后定格（见 tool.time.running/done）。

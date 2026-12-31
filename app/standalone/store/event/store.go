@@ -64,7 +64,8 @@ func (s *Store) migrate() error {
 		dataschema      TEXT,
 		delegator_id    TEXT DEFAULT '',
 		parent_request_id TEXT DEFAULT '',
-		origin_worker_id TEXT DEFAULT ''
+		origin_worker_id TEXT DEFAULT '',
+		async           INTEGER NOT NULL DEFAULT 0
 	);
 	-- Chronological pagination of "all history" (no worker filter). The ORDER BY
 	-- is (timestamp, id) — id is the tiebreak that makes same-second events page
@@ -128,6 +129,7 @@ func (s *Store) migrate() error {
 		{"delegator_id", "delegator_id TEXT DEFAULT ''"},
 		{"parent_request_id", "parent_request_id TEXT DEFAULT ''"},
 		{"origin_worker_id", "origin_worker_id TEXT DEFAULT ''"},
+		{"async", "async INTEGER NOT NULL DEFAULT 0"},
 	} {
 		if have[col.name] {
 			continue
@@ -247,11 +249,15 @@ func (s *Store) Append(ctx context.Context, events ...event.Event) error {
 	for _, evt := range events {
 		payload, _ := json.Marshal(evt.Payload)
 		recipients, _ := json.Marshal(evt.Recipients)
+		async := 0
+		if evt.Async {
+			async = 1
+		}
 		_, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO events
-			(id, type, worker_id, payload, timestamp, target_worker_id, recipients, trace_id, request_id, specversion, dataschema, delegator_id, parent_request_id, origin_worker_id)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			(id, type, worker_id, payload, timestamp, target_worker_id, recipients, trace_id, request_id, specversion, dataschema, delegator_id, parent_request_id, origin_worker_id, async)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			evt.ID, evt.Type, evt.WorkerId, string(payload),
-			evt.Timestamp, evt.TargetWorkerID, string(recipients), evt.TraceID, evt.RequestId, evt.SpecVersion, evt.DataSchema, evt.DelegatorID, evt.ParentRequestID, evt.OriginWorkerID,
+			evt.Timestamp, evt.TargetWorkerID, string(recipients), evt.TraceID, evt.RequestId, evt.SpecVersion, evt.DataSchema, evt.DelegatorID, evt.ParentRequestID, evt.OriginWorkerID, async,
 		)
 		if err != nil {
 			return fmt.Errorf("sqlite: append event %s: %w", evt.ID, err)
@@ -293,10 +299,10 @@ func insertRecipients(ctx context.Context, tx *sql.Tx, evt event.Event) error {
 const (
 	eventSelectColumns = `e.id, e.type, e.worker_id, e.payload, e.timestamp,
 		e.target_worker_id, e.recipients, e.trace_id, e.request_id,
-		e.specversion, e.dataschema, e.delegator_id, e.parent_request_id, e.origin_worker_id`
+		e.specversion, e.dataschema, e.delegator_id, e.parent_request_id, e.origin_worker_id, e.async`
 	eventOutputColumns = `id, type, worker_id, payload, timestamp,
 		target_worker_id, recipients, trace_id, request_id,
-		specversion, dataschema, delegator_id, parent_request_id, origin_worker_id`
+		specversion, dataschema, delegator_id, parent_request_id, origin_worker_id, async`
 )
 
 // List implements [event.EventStore]: the events matching the query, ordered by
@@ -479,7 +485,7 @@ func listFilterSQL(args *[]any, opts event.QueryOpts) string {
 func (s *Store) Get(ctx context.Context, id string) (event.Event, bool, error) {
 	rows, err := s.query(ctx, `SELECT id, type, worker_id, payload, timestamp, target_worker_id,
 			recipients, trace_id, request_id, specversion, dataschema,
-			delegator_id, parent_request_id, origin_worker_id
+			delegator_id, parent_request_id, origin_worker_id, async
 			FROM events WHERE id = ?`, id)
 	if err != nil {
 		return event.Event{}, false, err
@@ -509,11 +515,12 @@ func (s *Store) query(ctx context.Context, query string, args ...any) ([]event.E
 			delRaw               string
 			prRaw                string
 			originRaw            string
+			asyncRaw             int
 			traceID, rid, sv, ds sql.NullString
 		)
 		if err := rows.Scan(&evt.ID, &evt.Type, &evt.WorkerId, &payloadRaw,
 			&evt.Timestamp, &evt.TargetWorkerID, &recipientsRaw, &traceID, &rid, &sv, &ds,
-			&delRaw, &prRaw, &originRaw); err != nil {
+			&delRaw, &prRaw, &originRaw, &asyncRaw); err != nil {
 			return nil, fmt.Errorf("sqlite: scan: %w", err)
 		}
 		if payloadRaw != "" {
@@ -529,6 +536,7 @@ func (s *Store) query(ctx context.Context, query string, args ...any) ([]event.E
 		evt.DelegatorID = delRaw
 		evt.ParentRequestID = prRaw
 		evt.OriginWorkerID = originRaw
+		evt.Async = asyncRaw != 0
 		// Rows written before the bus moved to milliseconds still hold seconds.
 		// Lifting them here — the one place rows come back off disk — keeps the
 		// mixing inside the store: everything above this line, and every caller,

@@ -34,6 +34,13 @@ func TestE2EAsyncBashProgressReachesTranscript(t *testing.T) {
 	stream := g.Watch(t, project, "")
 	g.SendTextInput(t, project, "niq", "start background bash")
 
+	inv := stream.Await(t, "async bash invocation", 30*time.Second, func(evt event.Event) bool {
+		return evt.Type == "bash" && evt.RequestId == "call_1"
+	})
+	if !inv.Async {
+		t.Fatalf("async invocation should carry Event.Async: %+v", inv)
+	}
+
 	// 3s window from first output: tick-1 (immediate) + tick-2 (after 2s).
 	prog := stream.Await(t, "workspace bash progress", 30*time.Second, func(evt event.Event) bool {
 		if evt.Type != event.TypeRequestProgressed || evt.RequestId != "call_1" {
@@ -45,10 +52,20 @@ func TestE2EAsyncBashProgressReachesTranscript(t *testing.T) {
 	if prog.Transient {
 		t.Fatalf("progress event should be durable process info, not transient: %+v", prog)
 	}
+	if prog.Async {
+		t.Fatalf("progress reply must not echo async: %+v", prog)
+	}
 	for _, forbidden := range []string{"progress", "total", "partial"} {
 		if _, ok := prog.Payload[forbidden]; ok {
 			t.Fatalf("progress payload carries structured %q: %#v", forbidden, prog.Payload)
 		}
+	}
+
+	completed := stream.Await(t, "async bash completion", 30*time.Second, func(evt event.Event) bool {
+		return evt.Type == event.TypeRequestCompleted && evt.RequestId == "call_1"
+	})
+	if completed.Async {
+		t.Fatalf("completion reply must not echo async: %+v", completed)
 	}
 
 	harness.WaitFor(t, "reason transcript to receive async progress", 30*time.Second, func() bool {

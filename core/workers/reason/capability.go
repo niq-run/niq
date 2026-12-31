@@ -208,19 +208,27 @@ const watchdogCallIDPrefix = "niq_wd_"
 // is sent — the LLM's dispatched tool calls (handleToolCalls), invokeContextCompress
 // and invokeRateLimitRetryTimer all funnel through it.
 func (w *BaseReasonWorker) invokeCapability(ctx context.Context, eventType event.EventType, target string, args map[string]any, requestID, traceID string) {
-	_ = w.sendCapability(ctx, eventType, target, args, requestID, traceID, false)
+	w.invokeCapabilityWithAsync(ctx, eventType, target, args, requestID, traceID, false)
 }
 
-// sendCapability is invokeCapability with control over the transient flag. A
-// transient invocation is delivered live but never persisted; the engine also
-// treats a reply echoing its request_id as transient, so a bookkeeping
-// round-trip (request + reply) leaves no durable trace. Used for mechanism
-// noise a human never needs in the audit log — see armRoundWatchdog.
-func (w *BaseReasonWorker) sendCapability(ctx context.Context, eventType event.EventType, target string, args map[string]any, requestID, traceID string, transient bool) error {
+// invokeCapabilityWithAsync is invokeCapability with the caller's dispatch
+// contract: async=true marks the invocation event so observers (WebUI/history)
+// know the caller will not await its reply. The reply itself never echoes it.
+func (w *BaseReasonWorker) invokeCapabilityWithAsync(ctx context.Context, eventType event.EventType, target string, args map[string]any, requestID, traceID string, async bool) {
+	_ = w.sendCapability(ctx, eventType, target, args, requestID, traceID, false, async)
+}
+
+// sendCapability is invokeCapability with control over the transient and async
+// flags. A transient invocation is delivered live but never persisted; the
+// engine also treats a reply echoing its request_id as transient, so a
+// bookkeeping round-trip (request + reply) leaves no durable trace. Used for
+// mechanism noise a human never needs in the audit log — see armRoundWatchdog.
+func (w *BaseReasonWorker) sendCapability(ctx context.Context, eventType event.EventType, target string, args map[string]any, requestID, traceID string, transient, async bool) error {
 	evt := event.New(eventType, w.ID(), args)
 	evt.RequestId = requestID
 	evt.TraceID = traceID
 	evt.Transient = transient
+	evt.Async = async
 	if w.Channel == nil {
 		return fmt.Errorf("no bus channel")
 	}
@@ -258,7 +266,7 @@ func (w *BaseReasonWorker) invokeRateLimitRetryTimer(provider string, durationMS
 		"purpose":       purpose,
 		"deliver_event": string(event.TypeWorkerRetry),
 		"payload":       map[string]any{"retry_source": "rate_limit_timer"},
-	}, requestID, traceID, false); err != nil {
+	}, requestID, traceID, false, false); err != nil {
 		log.Printf("[reason %s] retry timer %q could not be sent: %v", w.ID(), elapseTool, err)
 		return false
 	}
@@ -305,7 +313,7 @@ func (w *BaseReasonWorker) armRoundTimer(traceID string, durationMS int64, purpo
 	w.sendCapability(context.Background(), timeoutTool, provider, map[string]any{
 		"duration_ms": durationMS,
 		"purpose":     purpose,
-	}, callID, traceID, true)
+	}, callID, traceID, true, false)
 	return true
 }
 

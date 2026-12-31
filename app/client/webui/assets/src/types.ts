@@ -8,6 +8,9 @@ export interface EventPayload {
   timestamp: number
   trace_id: string
   request_id?: string
+  // Set only on an invocation request whose caller does not await its reply;
+  // request.* progress/replies correlate via request_id and never echo it.
+  async?: boolean
   // delegator_id names the worker that delegated this event when one worker
   // acts for another (e.g. the program worker relaying a script's tool call for
   // the reason worker that ran program.run). Absent = the sender acted for
