@@ -87,6 +87,26 @@ interface InboundSubscription {
  * runtime from within a handler. Registering the same (event, keyField, key)
  * replaces the previous registration.
  */
+export interface BaseWorkerOptions {
+  id: string;
+  subscriptions?: EventPattern[];
+  channel: WorkerSideChannel;
+  /**
+   * An explicit durable store. Wins over `durableDir` when both are given.
+   */
+  durable?: DurableStore;
+  /**
+   * Directory for the DEFAULT durable store (one `state.json` inside it).
+   * Wins over the injected `NIQ_STATE_DIR` directory. Omitting both means the
+   * worker persists nothing: the SDK does not invent a location on disk.
+   */
+  durableDir?: string;
+  /** Local mailbox capacity including the in-flight delivery. Default 64. */
+  mailboxCapacity?: number;
+  /** Timeout for best-effort request.rejected on a full mailbox. Default 2000ms. */
+  mailboxRejectTimeoutMs?: number;
+}
+
 export class BaseWorker {
   readonly id: string;
   readonly subscriptions: EventPattern[];
@@ -118,25 +138,7 @@ export class BaseWorker {
   private readonly mailboxCapacity?: number;
   private readonly mailboxRejectTimeoutMs?: number;
 
-  constructor(opts: {
-    id: string;
-    subscriptions?: EventPattern[];
-    channel: WorkerSideChannel;
-    /**
-     * An explicit durable store. Wins over `durableDir` when both are given.
-     */
-    durable?: DurableStore;
-    /**
-     * Directory for the DEFAULT durable store (one `state.json` inside it).
-     * Wins over the injected `NIQ_STATE_DIR` directory. Omitting both means the
-     * worker persists nothing: the SDK does not invent a location on disk.
-     */
-    durableDir?: string;
-    /** Local mailbox capacity including the in-flight delivery. Default 64. */
-    mailboxCapacity?: number;
-    /** Timeout for best-effort request.rejected on a full mailbox. Default 2000ms. */
-    mailboxRejectTimeoutMs?: number;
-  }) {
+  constructor(opts: BaseWorkerOptions) {
     this.id = opts.id;
     this.subscriptions = opts.subscriptions ?? [];
     this.channel = opts.channel;

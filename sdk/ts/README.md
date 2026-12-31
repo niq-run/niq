@@ -16,6 +16,7 @@ over HTTP (SSE + POST).
 | Receive routed events (`request.completed`, etc.) | Program compilation |
 | Base worker (`BaseWorker`: extension registry, tool replies, presence announcement, optional config patch + durable state) | — |
 | Worker-side mailbox (`Mailbox`: bounded FIFO, window 1, Ack, expiry filtering, full-queue rejection) | — |
+| One-call main entrypoint (`runWorkerMain`: env bootstrap, setup, start, SIGINT/SIGTERM) | — |
 | Protocol event type constants | — |
 | Event construction helpers (`createEvent`, correctly timestamped + UUIDv7 ids) | — |
 
@@ -328,6 +329,47 @@ await worker.saveState(st); // atomic replace of state.json
 - **`saveState`** is a full replace, not a merge, and throws
   `StateUnavailableError` when no store is configured — guard optional
   persistence with `hasDurableStore()`.
+
+### One-call main entrypoint: `runWorkerMain`
+
+`runWorkerMain` is the TypeScript counterpart of Go's `worker.Main`: it resolves
+the bus connection, constructs `HTTPWorkerClient` + `BaseWorker`, runs `setup`,
+starts serving, and stops cleanly on `SIGINT` / `SIGTERM` (or an injected
+`AbortSignal`).
+
+```ts
+import { runWorkerApp, runWorkerMain, parseToolCall } from "@niq.run/worker-sdk";
+
+await runWorkerApp(() =>
+  runWorkerMain(
+    {
+      // baseURL / workerID / credential fall back to NIQ_BUS_URL /
+      // NIQ_WORKER_ID / NIQ_WORKER_CREDENTIAL when omitted.
+      type: "echo",
+      description: "Echoes messages",
+    },
+    (worker) => {
+      worker.register({ event: "echo.send" }, (evt) => {
+        const call = parseToolCall(evt);
+        void worker.replyString(call.callerID, call.callID, "ok", call.traceID);
+      });
+    },
+  ),
+);
+```
+
+- Connection resolution: explicit `baseURL` / `workerID` / `credential` win;
+  omitted values come from `NIQ_BUS_URL` / `NIQ_WORKER_ID` /
+  `NIQ_WORKER_CREDENTIAL` (or pass a custom `channel`, which only needs
+  `workerID`).
+- `type` / `description` / `publishes` install presence before `setup`; `setup`
+  can still call `setPresence` itself and registers extensions on the live
+  `BaseWorker`.
+- Remaining `BaseWorker` options (`subscriptions`, `durable`, `durableDir`,
+  `mailboxCapacity`, `mailboxRejectTimeoutMs`) pass through unchanged.
+- `runWorkerMain` rejects on failure; wrap it in `runWorkerApp(...)` if you want
+  the shared error log and `process.exitCode = 1` behavior. For tests/custom
+  embedding, pass `channel`, `fetchImpl`, `env`, or `signal`.
 
 ### CLI helpers (writing a worker `start` entrypoint)
 

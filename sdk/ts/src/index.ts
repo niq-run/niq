@@ -10,6 +10,7 @@ export {
   argInt,
 } from "./baseworker.js";
 export type {
+  BaseWorkerOptions,
   BusHandle,
   CapabilityNoteFunc,
   ConfigPatch,
@@ -47,6 +48,9 @@ export { s, isOptionalSchema, type JsonSchema } from "./schema.js";
 
 export { parseCliArgs, busConnFromArgs, runWorkerApp, BUS_CLI_FLAGS } from "./cli.js";
 export type { ParsedCliArgs } from "./cli.js";
+
+export { runWorkerMain } from "./main.js";
+export type { WorkerMainOptions } from "./main.js";
 
 export { createEvent } from "./createEvent.js";
 export { BUS_ENV_VARS, STATE_ENV_VAR, readBusEnv, readStateDir, type BusEnv } from "./env.js";
