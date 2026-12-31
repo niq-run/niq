@@ -9,7 +9,7 @@ import {
 export const meta = { name: 'model-favorites', description: 'model dropdown favorites: cross-project storage, favorites-only list, side more flyout, star toggle' }
 
 const LONG_MODEL = 'provider-family-extremely-long-model-name-that-should-fade-out-at-the-right-edge-2026'
-const MODELS = ['alpha-model', 'beta-model', 'gamma-model', 'delta-model', LONG_MODEL]
+const MODELS = ['alpha-model', LONG_MODEL, 'beta-model', 'gamma-model', 'delta-model']
 
 async function installMock(page) {
   await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
@@ -126,6 +126,47 @@ export default async function run({ check, log }) {
     check(!!fadeInfo && fadeInfo.clipped === 'true' && fadeInfo.mask.includes('linear-gradient') && fadeInfo.textOverflow === 'clip' &&
       fadeInfo.whiteSpace === 'nowrap' && fadeInfo.overflow === 'hidden' && fadeInfo.scrollW > fadeInfo.clientW,
       'an overflowing model name is clipped with a right-edge gradient fade instead of an ellipsis', fadeInfo)
+
+    // Hover a clipped name: a small side floating layer shows the full value.
+    const longPt = await page.js(`(() => {
+      const row = [...document.querySelectorAll('[data-dropdown-panel] [data-dd-row]')].find((r) => (r.textContent || '').includes(${JSON.stringify(LONG_MODEL)}))
+      const label = row?.querySelector('[data-fade-text]')
+      if (!label) return null
+      const r = label.getBoundingClientRect()
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2, left: r.left, right: r.right, top: r.top, bottom: r.bottom }
+    })()`)
+    if (longPt) await mouseMove(page, longPt.x, longPt.y)
+    await page.waitFor(`!!document.querySelector('[data-fade-tooltip]')`, 2500)
+    await page.wait(120)
+    const tip = await page.js(`(() => {
+      const el = document.querySelector('[data-fade-tooltip]')
+      if (!el) return null
+      const r = el.getBoundingClientRect()
+      const cs = getComputedStyle(el)
+      return { text: el.textContent, rect: { l: r.left, r: r.right, t: r.top, b: r.bottom }, position: cs.position, pointerEvents: cs.pointerEvents, visibility: cs.visibility }
+    })()`)
+    log('long model hover tip:', JSON.stringify(tip))
+    check(!!tip && tip.text === LONG_MODEL && tip.position === 'fixed' && tip.pointerEvents === 'none' && tip.visibility === 'visible',
+      'hovering a clipped model name shows a fixed non-interactive floating layer with the full name', tip)
+    check(!!tip && longPt && (tip.rect.l >= longPt.right - 1 || tip.rect.r <= longPt.left + 1),
+      'the full-name floating layer opens beside the clipped label', { tip: tip && tip.rect, label: longPt })
+    // Moving away closes it; a short name never opens one.
+    await mouseMove(page, longPt ? longPt.x : 10, longPt ? longPt.y + 80 : 10)
+    await page.wait(200)
+    check(!(await page.js(`!!document.querySelector('[data-fade-tooltip]')`)), 'moving off the clipped name closes the floating layer')
+    if (longPt) await mouseMove(page, longPt.x, longPt.y - 31)
+    await page.wait(200)
+    const hoverShort = await page.js(`(() => {
+      const row = [...document.querySelectorAll('[data-dropdown-panel] [data-dd-row]')].find((r) => (r.textContent || '').trim() === 'alpha-model')
+      const label = row?.querySelector('[data-fade-text]')
+      if (!label) return null
+      const r = label.getBoundingClientRect()
+      return { clipped: label.getAttribute('data-fade-clipped'), x: r.left + r.width / 2, y: r.top + r.height / 2 }
+    })()`)
+    if (hoverShort) await mouseMove(page, hoverShort.x, hoverShort.y)
+    await page.wait(200)
+    check(!!hoverShort && hoverShort.clipped === null && !(await page.js(`!!document.querySelector('[data-fade-tooltip]')`)),
+      'a short model name has no fade and does not show a floating layer', hoverShort)
 
     // Star alpha-model: the panel stays open and collapses to favorites + more.
     await page.js(`document.querySelector('[data-dropdown-panel] [data-favorite-model="alpha-model"]').click()`)
