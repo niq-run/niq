@@ -5,7 +5,7 @@
 > 状态：as-built（2026-12-30）。对应 `core/` 目录。
 >
 > 本文只描述**不依赖部署形态**的契约、零件、机制和 worker 实现；standalone 如何装配见
-> [standalone.md](standalone.zh-CN.md)，distributed 如何装配见 [distributed.md](distributed.zh-CN.md)。
+> [standalone.md](standalone/standalone.zh-CN.md)，distributed 如何装配见 [distributed.md](distributed.zh-CN.md)。
 
 ---
 

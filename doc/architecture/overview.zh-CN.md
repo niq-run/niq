@@ -88,4 +88,4 @@ flowchart TB
 - **外部能力与持久化**：模型、MCP、文件系统与终端是外部能力；持久化可以是本地磁盘，
   也可以是 Postgres / Redis / RocketMQ，细节由部署形态决定。
 
-更细的模块与运行链路见 [standalone](standalone.zh-CN.md)、[distributed](distributed.zh-CN.md) 与 [core](core.zh-CN.md)。
+更细的模块与运行链路见 [standalone](standalone/standalone.zh-CN.md)、[distributed](distributed.zh-CN.md) 与 [core](core.zh-CN.md)。

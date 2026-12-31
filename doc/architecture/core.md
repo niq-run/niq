@@ -5,7 +5,7 @@
 > Status: as-built (2026-12-30). Covers the `core/` directory.
 >
 > This document describes only the **deployment-agnostic** contracts, parts, mechanisms, and worker implementations.
-> For standalone assembly see [standalone.md](standalone.md); for distributed assembly see [distributed.md](distributed.md).
+> For standalone assembly see [standalone.md](standalone/standalone.md); for distributed assembly see [distributed.md](distributed.md).
 
 ---
 

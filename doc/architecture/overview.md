@@ -81,4 +81,4 @@ flowchart TB
 - **Shared core**: both forms reuse the same worker runtime, event bus, built-in workers, and shared contracts; forms own assembly, storage, identity, directory, and process/service lifecycle, while core is unaware of those differences.
 - **External capabilities and persistence**: models, MCP, filesystem, and terminal are external capabilities; persistence can be local disk or Postgres / Redis / RocketMQ, chosen by the deployment form.
 
-For module-level details and runtime paths see [standalone](standalone.md), [distributed](distributed.md), and [core](core.md).
+For module-level details and runtime paths see [standalone](standalone/standalone.md), [distributed](distributed.md), and [core](core.md).

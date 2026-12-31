@@ -4,8 +4,8 @@
 
 > 状态：as-built（2026-12-30）。对应 `app/standalone/`。
 >
-> 本文描述单机部署形态如何装配 core 契约与机制；core 共享部分见 [core.md](core.zh-CN.md)，
-> distributed 形态见 [distributed.md](distributed.zh-CN.md)。
+> 本文描述单机部署形态如何装配 core 契约与机制；core 共享部分见 [core.md](../core.zh-CN.md)，
+> distributed 形态见 [distributed.md](../distributed.zh-CN.md)；gateway 内部架构见 [gateway.zh-CN.md](gateway.zh-CN.md)。
 
 ---
 
@@ -46,7 +46,7 @@ flowchart TB
   end
 
   subgraph GW["gateway 进程（单机 HTTP 控制平面）"]
-    gateway["提供唯一 HTTP 入口与控制面 API<br/>gateway：projects · templates · providers · context<br/>Basic Auth / API Token / 登录会话 · UI 挂载 · /p/{id}/ 项目代理"]
+    gateway["提供唯一 HTTP 入口与控制面 API<br/>gateway：projects · templates · providers · context<br/>Basic Auth / API Token / 登录会话 · gateway/auth（client.json / worker.json）<br/>worker 凭据认证 · UI 挂载 · /p/{id}/ 项目代理"]
     launcher["管理项目实例进程与运行状态<br/>launcher：list / start / stop / restart（按 project.json 持久端口）"]
   end
 
@@ -60,7 +60,7 @@ flowchart TB
     end
 
     builtin["按类型构建 worker 并注入能力<br/>builtin.Registry + Builders（mailbox / 出站凭据解析 / hooks）"]
-    identity["管理 worker 身份 / ACL 并投影运行时身份<br/>busidentity.Controller（凭据存储迁移中）"]
+    identity["管理 worker 身份 / ACL 并投影运行时身份<br/>busidentity.Controller（仅身份 + ACL）"]
     process["监管本地 worker 子进程<br/>worker/process.Supervisor：spawn · supervise · restart"]
   end
 
@@ -75,14 +75,14 @@ flowchart TB
   end
 
   subgraph STORE["本地磁盘"]
-    hostDisk[("持久化 gateway 管理的主机配置<br/>niq home：templates · provider 配置 · gateway auth / tokens")]
-    disk[("持久化项目实例运行状态<br/>项目目录：project.json · workers.json · identities.json<br/>state/ · events.db · root_secret")]
+    hostDisk[("持久化 gateway 管理的主机配置<br/>niq home：templates · provider 配置 · gateway/auth（client.json · worker.json）")]
+    disk[("持久化项目实例运行状态<br/>项目目录：project.json · workers.json · identities.json<br/>state/ · events.db")]
   end
 
   human -->|"HTTP / SSE · /login · /p/{id}/..."| gateway
   gateway -->|"项目操作：list / create / link / start / stop / restart"| launcher
   gateway -->|"/p/{id}/api/* 反向代理（逐请求解析端口 · SSE 不缓冲）"| api
-  gateway -->|"模板 / provider 配置 / 认证与 token"| hostDisk
+  gateway -->|"模板 / provider 配置 / gateway/auth"| hostDisk
   launcher -->|"读写 project.json / 持久端口"| disk
   launcher -->|"exec / stop / restart 项目进程"| api
 
@@ -106,7 +106,7 @@ flowchart TB
   lifecycle -->|"in-process：交给 lifecycle 管理器"| lifecycleMgr
   lifecycleMgr -->|"Builder：connect / build / start"| builtin
   lifecycle -->|"managed-process：交给 supervisor"| process
-  lifecycle -->|"unmanaged-process：登记身份（凭据流程）"| identity
+  lifecycle -->|"managed/unmanaged-process：确保身份"| identity
   builtin -->|"构建 worker"| workers
   builtin -->|"注入 MailboxOpener"| inbox
   process -->|"spawn / supervise"| child
@@ -118,8 +118,9 @@ flowchart TB
   inbox -->|"Dispatch / Ack"| userw
   workers -->|"Send / Broadcast"| transport
   workers -->|"LLM / 工具调用"| llm
-  child <-->|"HTTP / SSE 总线"| transport
-  third <-->|"HTTP / SSE 总线"| transport
+  child <-->|"loopback HTTP / SSE 总线（可信）"| transport
+  third <-->|"经 gateway worker 认证的 HTTP / SSE"| gateway
+  gateway -->|"/p/{id}/bus/* 反向代理"| transport
 
   class human,third,child,llm external
   class gateway,launcher,api,manifest,lifecycle,local,builtin,identity,process standalone
@@ -132,12 +133,13 @@ flowchart TB
 | 模块 | 所属层 | 负责什么 |
 |---|---|---|
 | `project.runAssembly` | 装配层（组合根） | 打开项目存储、创建并接线两层模块、注册内建类型、恢复 active worker |
-| `gateway` | 外围接入（唯一 HTTP 入口） | UI 静态资源挂载；控制 API（projects / templates / providers / context）；入站认证：客户端 Basic Auth / API Token / 登录会话（loopback 免认证）与 worker 凭据认证边界；`/p/{id}/` 只代理项目 `/api/*`（SSE 不缓冲、逐请求解析端口），其余路径回落内嵌项目 UI；启动时模板 seed/迁移与端口冲突检测 |
+| `gateway` | 外围接入（唯一 HTTP 入口） | UI 静态资源挂载；控制 API（projects / templates / providers / context）；入站认证：客户端 Basic Auth / token / 登录会话（loopback 免认证）与 worker 凭据认证；`/p/{id}/` 代理项目 `/api/*` 与 `/p/{id}/bus/*`（worker 认证 + 可信上游 header）；启动时模板 seed/迁移与端口冲突检测 |
+| `gateway/auth` | Gateway 凭据模块 | 拥有 `client.json`（kind `basic` / `token`）与 `worker.json`（按项目绑定的 worker 凭据）：签发、校验、轮换、吊销、摘要存储；吊销时关闭匹配的 worker 会话；为本机 project 进程提供 loopback 内部接口 |
 | `launcher` | 装配层（控制平面） | 项目实例 list / start / stop / restart；按 `project.json` 持久端口探测和切换，不维护父子关系表 |
 | `project/api.Server` | 装配层（入口） | 项目 HTTP / SSE 数据端口：读事件与 worker 视图，写入输入、事件、审批、ACL 与 worker 控制请求 |
 | `worker.ControlPlane` | 装配层 | worker 控制面：`manifestController` 管声明，`lifecycleController` 管运行实例，`localState` 提供共享依赖与锁 |
 | `builtin.Registry + Builders` | 装配层 | 类型表与构造器：按类型构建 worker，注入 mailbox、出站凭据解析、活动/持久化回调等能力 |
-| `busidentity.Controller` | 装配层 | 身份与权限：持久化身份/ACL，向 eventbus 投影运行时身份（凭据存储待迁移到 gateway） |
+| `busidentity.Controller` | 装配层 | 身份与权限：持久化身份/ACL，向 eventbus 投影运行时身份；不存凭据 |
 | `worker/process.Supervisor` | 装配层 | 本地 OS 子进程生命周期：启动、监管、退避重启、停止 |
 | `core/runtime/lifecycle` | Worker 运行层 | 本地 in-process 实例管理：connect、build、start、snapshot、restore |
 | `eventbus.Engine` | Worker 运行层 | 总线数据面：路由、订阅匹配、ACL 检查、回复/未送达处理、事件记录 |
@@ -145,8 +147,8 @@ flowchart TB
 | `mailbox + baseworker Inbox` | Worker 运行层 | 每次激活的收件箱：有界 FIFO、窗口 1、过期过滤、满队列拒绝、Ack 推进 |
 | `host worker` / `user worker` | Worker 运行层（内建 / app-hosted） | 控制协议入口 / 人类声音句柄，本身都是总线上的 worker |
 | 其他 `core/workers/*` | Worker 运行层 | 内建成品 worker：directory、history、timer、program、reason、workspace、mcp、niq、credential 等 |
-| `niq home` | 持久化 | gateway 管理的模板、provider 配置、认证与 token 存储 |
-| 项目目录 | 持久化 | 项目实例状态：`project.json`、声明、身份、状态快照、事件、签名根密钥 |
+| `niq home` | 持久化 | gateway 管理的模板、provider 配置与 `gateway/auth`（client.json / worker.json） |
+| 项目目录 | 持久化 | 项目实例状态：`project.json`、声明、身份、状态快照、事件 |
 
 ### 主要运行链路
 
@@ -167,7 +169,7 @@ flowchart TB
 - `launcher` 负责按项目 `project.json` 的持久端口启动/停止项目进程，不维护父子关系表；
   通过端口探测判断实例是否运行。
 - 一个项目实例进程内运行 `runAssembly`（`app/standalone/project/run.go`）：
-  1. 打开项目 secret、identity store、manifest store、event store、state store；
+  1. 打开 identity store、manifest store、event store、state store；
   2. 创建本地 `busidentity.Controller` 并投影 durable identity；
   3. 创建 `eventbus.Engine` 与 transport（inprocess listener + 可选 HTTP bus）；
   4. 创建 `ControlPlane` 与本地 controller；
@@ -187,7 +189,7 @@ ControlPlane.CreateWorker(ctx, manifest, opts) → coreworker.WorkerCreator（Co
 ```
 
 - `localState`：持有 manager / supervisor / manifest store / identity table / bus control /
-  token signer / engine / secrets / log，以及 per-worker 锁、protected 集合、
+  gateway 凭据管理器 / engine / secrets / log，以及 per-worker 锁、protected 集合、
   builtin 名册、ephemeral 标记和底层 helper。
 - `manifestController`：实现纯声明面 `Get/List/Create/Update/Archive/Delete/Protected`。
   - `Create` 只校验并写入声明，不碰总线身份、凭据或激活；
@@ -196,14 +198,16 @@ ControlPlane.CreateWorker(ctx, manifest, opts) → coreworker.WorkerCreator（Co
 - `lifecycleController`：实现运行面 `EnsureActive/Deactivate/Suspend/Resume/Restart/Checkpoint/Destroy`，
   按 placement 分发到 instance manager、process supervisor 或外部 worker 语义。
 - `ControlPlane.CreateWorker`（定义在 `controlplane.go`）是唯一创建事务：
-  解析/校验 manifest → 经身份模块 `SeedIdentity` 初始化总线身份（类型/placement 默认值 + `CreateOptions.Identity`）→ 写 manifest → 激活 → 失败补偿（删 manifest / 注销身份）。`Ephemeral` 不写 manifest 与持久身份，只注册临时运行时身份/凭据。它是 `ControlPlane` 上的方法，不是独立控制器抽象。
+  解析/校验 manifest → 经身份模块 `SeedIdentity` 初始化总线身份（类型/placement 默认值 + `CreateOptions.Identity`）→ 写 manifest → 激活 → 失败补偿（删 manifest / 注销身份）。`Ephemeral` 不写 manifest 与持久身份，只注册临时运行时身份；其凭据由 `gateway/auth` 签发。它是 `ControlPlane` 上的方法，不是独立控制器抽象。
 - 各控制器只共享 `localState` 的依赖和低层状态，不存在统一 backend facade；host worker 调 `Creator.CreateWorker`（由 `ControlPlane` 实现），不再自己拼控制器。
 
 ### 3.3 Identity、ACL 与入站认证边界
 
 - **边界**：入站认证属于唯一外部入口 `gateway`：
-  - 客户端认证：Basic Auth、API Token、登录会话/cookie；
-  - worker 接入认证：worker 凭据签发/校验/吊销与总线连接认证。
+  - 客户端认证：Basic Auth、token（`kind=token`）、登录会话/cookie；
+  - worker 接入认证：`worker.json` 中按项目绑定的 worker 凭据，在 `/p/{id}/bus/*` 校验；
+  - 本机 project 进程通过 loopback 内部接口操作（无需 service 凭据）；
+  - 项目总线只监听 loopback，且只接受 gateway 注入的可信 worker 身份 header。
 - `identity`（`busidentity.Controller` + `identity.Store`）拥有 worker 身份、类型/remote 标记与发布/订阅/入站 ACL：
   - durable identity 与 ACL 落在 `identity.Store`（`identities.json`）；
   - 每次变更先持久化，再投影到运行时 `eventbus.IdentityTable`；
@@ -211,10 +215,12 @@ ControlPlane.CreateWorker(ctx, manifest, opts) → coreworker.WorkerCreator（Co
 - `IdentitySeed`（`PublishAllow` / `SubscribeAllow` / `AcceptFrom`）定义在 `core/itfs/bus`，作为 `CreateOptions` 的创建期输入。
 - `busidentity.Controller.SeedIdentity` 负责总线 ACL 初始化：合并类型默认值 + 显式 seed，只填充 nil 授权字段，
   保留已存在的持久 ACL（含显式拒绝），并重新投影身份。创建与恢复走它；connect 闭包只调 `ProjectIdentity` 重投影已有持久授权。
-- 过渡状态：`busidentity.Controller` 目前仍保存私有 credential 并实现
-  `IssueCredential` / `RevokeCredential`；ephemeral 凭据仍只存内存，`worker.gone` 时吊销。
-  将这些入口收进 gateway 认证边界尚未实施。
-- `TokenSigner` 使用项目根密钥为 managed-process / unmanaged / ephemeral worker 签发 token。
+- `gateway/auth`（`app/standalone/gateway/auth`）拥有两个凭据文件及其生命周期：
+  - `client.json`：`kind=basic`（操作者）与 `kind=token`（全局 API token），token 只存摘要；
+  - `worker.json`：每条记录绑定 `project_id + worker_id`，只存 SHA-256 摘要，支持轮换/吊销；ephemeral 记录只保存在内存；
+  - 吊销会关闭匹配的活跃 worker 流；本机 `worker.gone` 吊销 ephemeral 凭据。
+- `busidentity.Controller` 不保存凭据；项目总线使用 `httptrans.NewTrustedServer` 监听 loopback，不校验 worker token。
+- `TokenSigner` 仅保留给非 standalone transport/测试；standalone 项目进程不再签发或校验总线 token。
 - `RefreshIdentity` 用于代码声明的 builtin（host/directory/user/credential 等），其 ACL 由代码拥有；
   普通声明 worker 在创建/恢复时走 `SeedIdentity`，保留用户在 identity store 中的 ACL 编辑。
 
@@ -244,8 +250,8 @@ ControlPlane.CreateWorker(ctx, manifest, opts) → coreworker.WorkerCreator（Co
 | Placement | 运行位置 | 生命周期 | 说明 |
 |---|---|---|---|
 | `in-process` | 当前项目进程 | `core/runtime/lifecycle.Controller` + mailbox | 由类型 builder 构建；可 snapshot/suspend/resume/restart |
-| `managed-process` | 本地 OS 子进程 | `worker/process.Supervisor` | 由 `command/cwd/params` 启动；token 每次启动临时签发，不持久化 |
-| `unmanaged-process` | 外部进程/服务 | 仅声明 identity + 凭据 | 第三方自己拨入 HTTP bus；ephemeral 为一次性临时 worker |
+| `managed-process` | 本地 OS 子进程 | `worker/process.Supervisor` | 由 `command/cwd/params` 启动；连接项目 loopback 总线，不需要 worker 凭据 |
+| `unmanaged-process` | 外部进程/服务 | 声明 identity + gateway worker 凭据 | 第三方经 gateway `/p/{id}/bus/*` 拨入 HTTP 总线；ephemeral 为一次性临时 worker，凭据只在 gateway 内存 |
 
 这三种 placement 由 standalone 的 `lifecycleController` 统一分发；
 core worker 并不感知 placement。
@@ -254,7 +260,7 @@ core worker 并不感知 placement。
 
 1. `EnsureActive` 查 manifest，按 placement 启动：
    - in-process：`lifecycle.Manager` 调用 `Builder` 得到 `SpawnSpec`，connect 创建 channel，build 创建 worker，Start；
-   - managed/unmanaged：provision 身份与凭据，起子进程或等待外部连接。
+   - managed/unmanaged：确保身份，起子进程或等待外部连接；unmanaged 凭据在声明时由 `gateway/auth` 签发。
 2. worker 的 `Start` 通过 `BaseWorker.OpenInbox(ctx)` 建立本次 activation 的 mailbox：
    - `builtin` 注入的 `MailboxOpener` 创建 `core/runtime/mailbox`；
    - mailbox 包装同一条 `WorkerSideChannel` 的接收侧；
@@ -283,13 +289,14 @@ core worker 并不感知 placement。
 |---|---|---|
 | `project.json` | project/store | 项目 id、持久端口等 |
 | `workers.json` / `workers.archived.json` | manifest store | 活跃/归档 worker 声明 |
-| `identities.json` | identity store | durable identity + ACL（私有 credential 字段为过渡状态，含旧版迁移） |
+| `identities.json` | identity store | durable identity + ACL（不存凭据；旧版 credential 字段直接丢弃，不做迁移） |
 | `workers/<id>/...` | state store | worker 快照与状态记录 |
 | `events.db`（可选） | event store | 事件历史；未配置时用内存 |
-| `root_secret` | signer | 本地 token 签名根密钥 |
 | `logs/` | logging | 项目运行日志 |
 
 `store` 负责路径与布局，`migrate` 负责旧版 schema/字段迁移；core 不感知这些路径。
+
+Gateway 凭据位于项目目录之外的 `<niq home>/gateway/auth/`：`client.json`（basic + token）与 `worker.json`（按项目绑定的 worker 凭据）。旧版 `gateway/host/auth.json` + `tokens.json` 以及旧项目中的 worker credential 不做迁移，需要重新配置/签发。
 
 ---
 
@@ -305,7 +312,8 @@ core worker 并不感知 placement。
   - UI 挂载：按 `UIMount` 最长前缀提供内嵌 SPA/静态资源，`/api/context` 返回 control 模式；
   - 控制 API：`/api/projects`（列表、目录选择、link、create/start、stop、restart、模板预览）、
     `/api/templates`（增删改查、zip 导入、预览）、`/api/providers`（读写 provider 配置）；
-  - 认证与会话：Basic Auth、API Token（digest 存储、可吊销/轮换）、`/login` 与 HttpOnly cookie；loopback 免认证；
+  - 认证与会话：`gateway/auth` 拥有 `client.json`（`kind=basic` / `kind=token`，token 只存 digest、可吊销/轮换）与 `worker.json`（按项目绑定）；`/login` 与 HttpOnly cookie；loopback 控制接口免认证；
+  - `/p/{id}/bus/*` 代理：gateway 校验 worker 凭据并注入可信 `X-Niq-Worker-ID` 后转发到项目 loopback 总线，吊销即关闭匹配流；
   - `/p/{id}/` 代理：只代理项目 `/api/*`（保留 query、`X-Forwarded-*`、SSE 不缓冲，逐请求解析端口）；
     其他路径始终回落到内嵌项目 UI，即使项目停止也能渲染带启动按钮的壳；
   - 启动时 seed 内建模板并做一次兼容迁移、绑定端口与端口冲突检测；项目进程操作交给 `launcher`，不在 gateway 进程内运行项目。
@@ -319,7 +327,7 @@ core worker 并不感知 placement。
 - **快照与恢复**：in-process worker 的 `Snapshot/Restore` 由 `core/runtime/lifecycle` 管理；
   `SnapshotAll` 在关闭时落盘；lazy-restore worker 首次需要时才加载快照。
 - **进程恢复**：`managed-process` 由 supervisor 按 backoff 重启；
-  `unmanaged-process` 断线由 `worker.gone` 清理 runtime 投影，ephemeral 凭据同时吊销。
+  `unmanaged-process` 断线由 `worker.gone` 清理 runtime 投影，ephemeral worker 的 gateway 凭据同时吊销。
 - **失败隔离**：worker 离线/调用失败只体现为请求失败或 `worker.gone`，不影响其他 worker。
 - **mailbox 背压**：每个 activation 独立的队列把慢 worker 与总线隔离；
   队列满时丢弃新事件，请求会收到 `request.rejected`，避免内存无限增长。
@@ -332,7 +340,7 @@ core worker 并不感知 placement。
 |---|---|---|
 | `ManifestStore` | `store`/测试内存实现 | 声明持久化 |
 | `lifecycle.WorkerStore` | `store.State` | 运行状态/快照 |
-| `corebus.IdentityController` | `busidentity.Controller` | 身份、ACL（凭据认证迁移到 gateway 待实施） |
+| `corebus.IdentityController` | `busidentity.Controller` | 仅身份、ACL；worker 凭据认证归 `gateway/auth` |
 | `coreworker.ConfigPatcher` | `builtin.NewConfigPatcher` | worker 自改声明 |
 | `baseworker.MailboxOpener` | `builtin.MailboxOpener` | 注入真实 mailbox |
 | `coreworker.Directory` | standalone 直接用本地状态/名册；distributed 用 HTTP 目录 | 位置/激活 |
