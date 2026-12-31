@@ -133,15 +133,9 @@ type Server struct {
 	// control-plane write (identity is not lifecycle, and it does not belong in
 	// the bus event world), so the WebUI calls it instead of the host worker.
 	busControl corebus.IdentityController
-	// activity reads when each worker last received an event, so the list can
-	// put recently used workers first. Optional (see SetActivity).
-	activity WorkerActivity
-	// workerActivity caches each reason worker's latest activity facts from its
-	// transient worker.activity.changed broadcasts (see reason.ActivityFacts).
-	// A missing entry is queried lazily on GET /api/workers. Guarded by
-	// activityMu.
-	activityMu     sync.RWMutex
-	workerActivity map[string]reason.ActivityFacts
+	// roster is the management-plane worker list read model (identity,
+	// declaration, presence, activity); the API only adapts it to WorkerView.
+	roster *projworker.WorkerRosterController
 
 	ctxMu   sync.RWMutex
 	context ContextInfo
@@ -171,11 +165,12 @@ type Server struct {
 // New creates a WebUI Server.
 // devMode enables Vite-proxy mode (frontend runs on :5173, APIs stay on addr).
 func New(el *eventbusapi.EventLog, engine *eventbus.Engine, catalog workerCatalog, registry eventbus.IdentityTable, addr string, devMode bool) *Server {
-	s := &Server{eventLog: el, engine: engine, catalog: catalog, registry: registry, devMode: devMode,
-		workerActivity: map[string]reason.ActivityFacts{}}
+	s := &Server{eventLog: el, engine: engine, catalog: catalog, registry: registry, devMode: devMode}
+	rosterCfg := projworker.RosterConfig{Registry: registry, Manifests: catalog}
 	if engine != nil {
-		engine.OnEvent(s.observeEvent)
+		rosterCfg.Engine = engine
 	}
+	s.roster = projworker.NewWorkerRosterController(rosterCfg)
 	mux := http.NewServeMux()
 
 	// ── API routes ──
@@ -383,7 +378,9 @@ func (s *Server) SetProjectDir(dir string) {
 // SetActivity installs the activity reader behind GET /api/workers ordering.
 // Without it the list keeps its previous stable ID order.
 func (s *Server) SetActivity(a WorkerActivity) {
-	s.activity = a
+	if s.roster != nil {
+		s.roster.SetActivity(a)
+	}
 }
 
 // SetSecrets installs the shared structured secret store used by the secret
@@ -1093,99 +1090,6 @@ type WorkerView struct {
 	Activity *reason.ActivityFacts `json:"activity,omitempty"`
 }
 
-// observeEvent feeds the activity cache from the engine's routed events. It
-// runs on the engine's event path, so it only takes the server's own lock and
-// never blocks on the bus.
-func (s *Server) observeEvent(evt event.Event) {
-	switch evt.Type {
-	case reason.TypeWorkerActivityChanged:
-		if evt.WorkerId == "" {
-			return
-		}
-		raw, err := json.Marshal(evt.Payload)
-		if err != nil {
-			return
-		}
-		var facts reason.ActivityFacts
-		if json.Unmarshal(raw, &facts) != nil {
-			return
-		}
-		s.storeWorkerActivity(evt.WorkerId, facts)
-	case event.TypeWorkerGone:
-		if evt.WorkerId != "" {
-			s.activityMu.Lock()
-			delete(s.workerActivity, evt.WorkerId)
-			s.activityMu.Unlock()
-		}
-	}
-}
-
-func (s *Server) storeWorkerActivity(id string, facts reason.ActivityFacts) {
-	s.activityMu.Lock()
-	if s.workerActivity == nil {
-		s.workerActivity = map[string]reason.ActivityFacts{}
-	}
-	s.workerActivity[id] = facts
-	s.activityMu.Unlock()
-}
-
-func (s *Server) cachedWorkerActivity(id string) (reason.ActivityFacts, bool) {
-	s.activityMu.RLock()
-	facts, ok := s.workerActivity[id]
-	s.activityMu.RUnlock()
-	return facts, ok
-}
-
-// fillWorkerActivity attaches each online reason worker's activity facts to
-// its list entry. Workers missing from the cache (a fresh API server, or a
-// worker that was already busy before its first broadcast) are asked once in
-// parallel with a short timeout; a failure just leaves the entry without
-// activity for this poll.
-func (s *Server) fillWorkerActivity(ctx context.Context, views []WorkerView, online map[string]bool) {
-	var missing []string
-	for _, v := range views {
-		if !online[v.ID] || !isReasonFamilyType(v.Type) {
-			continue
-		}
-		if _, ok := s.cachedWorkerActivity(v.ID); !ok {
-			missing = append(missing, v.ID)
-		}
-	}
-	if len(missing) > 0 {
-		qctx, cancel := context.WithTimeout(ctx, 800*time.Millisecond)
-		defer cancel()
-		var wg sync.WaitGroup
-		for _, id := range missing {
-			wg.Add(1)
-			go func(id string) {
-				defer wg.Done()
-				req := event.New(reason.TypeWorkerActivityStatus, "", nil)
-				req.Transient = true // read-only query, not durable history
-				reply, err := s.ask(qctx, id, req, event.TypeRequestCompleted, event.TypeRequestFailed)
-				if err != nil || reply.Type == event.TypeRequestFailed {
-					return
-				}
-				var facts reason.ActivityFacts
-				if json.Unmarshal([]byte(replyResultText(reply)), &facts) != nil {
-					return
-				}
-				s.storeWorkerActivity(id, facts)
-			}(id)
-		}
-		wg.Wait()
-	}
-	for i := range views {
-		v := &views[i]
-		if !online[v.ID] || !isReasonFamilyType(v.Type) {
-			continue
-		}
-		if facts, ok := s.cachedWorkerActivity(v.ID); ok {
-			f := facts
-			v.Activity = &f
-		}
-	}
-}
-
 // WorkerActivity is the read side of the activity stamp a worker records when it
 // receives an event (see store.Activity). Any worker type can report one through
 // the assembly's RecordActivity hook; a placement whose runtime state this
@@ -1195,114 +1099,58 @@ type WorkerActivity interface {
 	LastActive(id string) (time.Time, bool, error)
 }
 
-// handleWorkers returns every registered worker identity merged with its
-// connection status and host-managed lifecycle state.
+// handleWorkers returns the management-plane worker roster as the API's
+// WorkerView DTO. The roster read model owns the cross-facet merge, event-fed
+// activity cache, lazy activity fill and sorting; this transport layer only
+// adapts generic activity JSON into the reason-specific typed field the UI uses
+// and derives legacy placement badges.
 func (s *Server) handleWorkers(w http.ResponseWriter, r *http.Request) {
-	online := map[string]bool{}
-	for _, id := range s.engine.OnlineWorkers() {
-		online[id] = true
+	if s.roster == nil {
+		http.Error(w, "worker roster is unavailable", http.StatusServiceUnavailable)
+		return
 	}
-
-	// The manifest catalog is the authority on who is declared, where each
-	// worker runs, what state its owner reports, and the display metadata.
-	// Registry entries supply the identity details (credential, ACL, online).
-	catalog := map[string]worker.WorkerInfo{}
-	var infos []worker.WorkerInfo
-	if s.catalog != nil {
-		infos = s.catalog.List(false)
-		for _, info := range infos {
-			catalog[info.ID] = info
-		}
+	entries, err := s.roster.List(r.Context(), worker.WorkerRosterQuery{})
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
 	}
-
-	applyCatalog := func(v *WorkerView) {
-		info, ok := catalog[v.ID]
-		if !ok {
-			return
-		}
-		v.Label, v.Tags, v.Description = info.Label, info.Tags, info.Description
-		v.Builtin, v.Protected = info.Builtin, info.Protected
-		if v.Params == nil {
-			v.Params = info.Params
-		}
-		v.Placement = string(info.Placement)
-		switch info.Placement {
-		case worker.PlacementInProcess:
-			v.Managed = true
-			v.State = info.State
-		case worker.PlacementManagedProcess:
-			v.Unmanaged = true
-			v.UnmanagedState = info.State
-		case worker.PlacementUnmanagedProcess:
-			v.Unmanaged = true
-			v.UnmanagedState = info.State
-			v.Remote = true
-		}
-		if v.Type == "" {
-			v.Type = info.Type
-		}
+	views := make([]WorkerView, 0, len(entries))
+	for _, e := range entries {
+		views = append(views, workerViewFromRoster(e))
 	}
-
-	var views []WorkerView
-	seen := map[string]bool{}
-	for _, id := range s.registry.List() {
-		v := WorkerView{ID: id.WorkerID, Type: id.Type, Credential: s.credentialOf(id.WorkerID),
-			PublishAllow: id.PublishAllow, SubscribeAllow: id.SubscribeAllow,
-			Online: online[id.WorkerID]}
-		applyCatalog(&v)
-		seen[id.WorkerID] = true
-		views = append(views, v)
-	}
-
-	// Include declared workers with no registry identity yet: a never-started
-	// worker (the UI offers a start button) and a spawn in flight.
-	for _, info := range infos {
-		if seen[info.ID] {
-			continue
-		}
-		v := WorkerView{ID: info.ID, Type: info.Type, Online: online[info.ID]}
-		applyCatalog(&v)
-		views = append(views, v)
-	}
-
-	// The registry's List is already ID-sorted; sort the merged view too, so
-	// transient workers land at a deterministic position instead of trailing in
-	// an ever-changing insertion order.
-	//
-	// With an activity reader installed, "last active" is the primary key, most
-	// recent first: the list answers "who was I working with" at a glance. A
-	// worker that has never received an event has no stamp and sinks below the
-	// stamped ones; ties (and the unstamped group) stay in ID order.
-	active := make(map[string]time.Time, len(views))
-	if s.activity != nil {
-		for i := range views {
-			at, ok, err := s.activity.LastActive(views[i].ID)
-			if err != nil {
-				log.Printf("[webui] worker %s: read activity: %v", views[i].ID, err)
-				continue
-			}
-			if !ok {
-				continue
-			}
-			active[views[i].ID] = at
-			views[i].LastActiveAt = at.UTC().Format(time.RFC3339)
-		}
-	}
-	s.fillWorkerActivity(r.Context(), views, online)
-
-	sort.Slice(views, func(i, j int) bool {
-		a, aOK := active[views[i].ID]
-		b, bOK := active[views[j].ID]
-		switch {
-		case aOK != bOK:
-			return aOK
-		case aOK && !a.Equal(b):
-			return a.After(b)
-		}
-		return views[i].ID < views[j].ID
-	})
-
 	json.NewEncoder(w).Encode(views)
+}
+
+// workerViewFromRoster adapts one generic roster entry to the WebUI DTO.
+func workerViewFromRoster(e worker.WorkerRosterEntry) WorkerView {
+	v := WorkerView{
+		ID: e.ID, Type: e.Type, Label: e.Label, Tags: e.Tags, Description: e.Description,
+		Params: e.Params, PublishAllow: e.PublishAllow, SubscribeAllow: e.SubscribeAllow,
+		Online: e.Online, Builtin: e.Builtin, Protected: e.Protected,
+		Placement: string(e.Placement),
+	}
+	switch e.Placement {
+	case worker.PlacementInProcess:
+		v.Managed = true
+		v.State = e.State
+	case worker.PlacementManagedProcess:
+		v.Unmanaged = true
+		v.UnmanagedState = e.State
+	case worker.PlacementUnmanagedProcess:
+		v.Unmanaged = true
+		v.UnmanagedState = e.State
+		v.Remote = true
+	}
+	if e.LastActiveAt != nil {
+		v.LastActiveAt = e.LastActiveAt.UTC().Format(time.RFC3339)
+	}
+	if len(e.Activity) > 0 {
+		var facts reason.ActivityFacts
+		if json.Unmarshal(e.Activity, &facts) == nil {
+			v.Activity = &facts
+		}
+	}
+	return v
 }
 
 // declaredIn reports whether the catalog knows the worker, so an offline but

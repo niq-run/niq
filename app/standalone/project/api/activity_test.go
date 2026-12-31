@@ -1,51 +1,54 @@
 package api
 
 import (
+	"encoding/json"
 	"testing"
 
-	"github.com/niq-run/niq/core/itfs/event"
-	"github.com/niq-run/niq/core/workers/reason"
+	"github.com/niq-run/niq/core/itfs/worker"
 )
 
-func TestObserveActivityChangedCachesFacts(t *testing.T) {
-	s := &Server{}
-	evt := event.New(reason.TypeWorkerActivityChanged, "worker-a", map[string]any{
-		"worker_id":     "worker-a",
-		"reasoning":     true,
-		"unhandled":     float64(2),
-		"urgent":        float64(1),
-		"pending_tools": float64(3),
-		"tracked_tools": []any{map[string]any{
-			"call_id":    "c1",
-			"name":       "request",
-			"event":      "worker.retry",
-			"target_id":  "worker-b",
-			"status":     "parked",
-			"park_cause": "async",
-			"issued_at":  float64(1798252425000),
-		}},
-		"compacting":           true,
-		"rate_limit_pending":   false,
-		"rate_limit_remaining": float64(0),
+// TestWorkerViewFromRosterAttachesReasonActivity verifies the API DTO decodes
+// the roster's generic activity JSON into the reason-specific typed field,
+// while deriving the legacy placement badges from the raw placement.
+func TestWorkerViewFromRosterAttachesReasonActivity(t *testing.T) {
+	raw := json.RawMessage(`{
+		"reasoning": true,
+		"unhandled": 2,
+		"urgent": 1,
+		"pending_tools": 3,
+		"tracked_tools": [{
+			"call_id": "c1", "name": "request", "event": "worker.retry", "target_id": "worker-b",
+			"status": "parked", "park_cause": "async", "issued_at": 1798252425000
+		}],
+		"compacting": true,
+		"rate_limit_pending": false,
+		"rate_limit_remaining": 0
+	}`)
+	v := workerViewFromRoster(worker.WorkerRosterEntry{
+		ID: "worker-a", Type: "reason", Placement: worker.PlacementInProcess,
+		State: "running", Online: true, Activity: raw,
 	})
-	s.observeEvent(evt)
-	facts, ok := s.cachedWorkerActivity("worker-a")
-	if !ok {
-		t.Fatal("activity was not cached")
+	if !v.Managed || v.State != "running" || v.Unmanaged {
+		t.Fatalf("placement mapping = %+v, want managed/running", v)
 	}
+	if v.Activity == nil {
+		t.Fatal("activity JSON was not decoded into reason.ActivityFacts")
+	}
+	facts := v.Activity
 	if !facts.Reasoning || facts.Unhandled != 2 || facts.Urgent != 1 || facts.PendingTools != 3 || !facts.Compacting {
-		t.Fatalf("cached facts = %+v", facts)
+		t.Fatalf("decoded facts = %+v", facts)
 	}
 	if len(facts.TrackedTools) != 1 {
-		t.Fatalf("cached tracked_tools = %+v, want 1", facts.TrackedTools)
+		t.Fatalf("decoded tracked_tools = %+v, want 1", facts.TrackedTools)
 	}
-	if tool := facts.TrackedTools[0]; tool.CallID != "c1" || tool.Name != "request" || tool.Event != "worker.retry" || tool.TargetID != "worker-b" ||
-		tool.Status != "parked" || tool.ParkCause != "async" || tool.IssuedAt != 1798252425000 {
-		t.Fatalf("cached tracked tool = %+v", tool)
+	if tool := facts.TrackedTools[0]; tool.CallID != "c1" || tool.Event != "worker.retry" || tool.TargetID != "worker-b" || tool.Status != "parked" || tool.ParkCause != "async" {
+		t.Fatalf("decoded tracked tool = %+v", tool)
 	}
-	gone := event.New(event.TypeWorkerGone, "worker-a", nil)
-	s.observeEvent(gone)
-	if _, ok := s.cachedWorkerActivity("worker-a"); ok {
-		t.Fatal("worker.gone should drop the cached activity")
+
+	// Non-matching generic JSON must not break the list entry.
+	other := workerViewFromRoster(worker.WorkerRosterEntry{ID: "w", Type: "other",
+		Placement: worker.PlacementManagedProcess, State: "stopped", Activity: json.RawMessage(`"generic"`)})
+	if other.Activity != nil || !other.Unmanaged || other.UnmanagedState != "stopped" {
+		t.Fatalf("managed-process mapping/activity fallback = %+v", other)
 	}
 }

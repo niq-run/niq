@@ -41,6 +41,9 @@ func (s *Server) SetWorker(h BusHandle) {
 	s.busMu.Lock()
 	s.bus = h
 	s.busMu.Unlock()
+	if s.roster != nil {
+		s.roster.SetRequester(h)
+	}
 
 	log.Printf("[webui] joined the bus as %s", h.ID())
 }

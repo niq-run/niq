@@ -63,6 +63,22 @@ type ConfigPatcher interface {
 Validation, ACL checks and persistence belong to the injected implementation;
 mailbox subscription changes write through this handle.
 
+`WorkerRosterController` is the read-only management-plane roster contract:
+
+```go
+type WorkerRosterController interface {
+    List(ctx context.Context, query WorkerRosterQuery) ([]WorkerRosterEntry, error)
+}
+```
+
+Where `ManifestController`/`LifecycleController` own the declaration and write
+facets, the roster aggregates those authorities with bus online presence and
+activity for management consumers. `WorkerRosterEntry.Activity` is generic JSON
+(`json.RawMessage`) so this core contract does not depend on a worker family;
+presentation layers may decode it into a typed shape. Implementations own any
+event-fed activity cache and live lazy reconciliation; they never mutate worker
+state.
+
 ## Runtime/routing contracts
 
 - `WakeKind` (`event.directed`, `event.subscribed`, `resume`, `restore`,

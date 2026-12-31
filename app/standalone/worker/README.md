@@ -118,6 +118,7 @@ the explicit seed, writes the manifest, activates, and compensates on failure.
 | `local_state.go` | `localConfig` / `localState`: dependencies, per-id locks, protected set, builtin roster, ephemeral markers, manifest lookup helpers. |
 | `manifest_controller.go` | `manifestController`: pure declaration plane `Get` / `List` / `Create` / `Update` / `Archive` / `Delete` / `Protected`. |
 | `lifecycle_controller.go` | `lifecycleController`: runtime plane `EnsureActive` / `Deactivate` / `Suspend` / `Resume` / `Restart` / `Checkpoint` / `Destroy`, placement dispatch. |
+| `roster_controller.go` | `WorkerRosterController`: management-plane worker list read model; merges identity/declaration/presence/activity and keeps the event-fed activity cache. |
 | `manifest.go` | The declaration model alias, `Placement` helpers, display metadata validation, `SanitizeID`, `Instantiate` / `InstantiateForm`, and the `ManifestStore` interface. |
 | `builtin/` | The type-table framework: registry, assembly context, spawn-parameter contract machinery and the identity a builder ensures. See [its README](builtin/README.md). |
 | `builtin/workers/` | The entries: one file per built-in type (contract + builder + registration). See [its README](builtin/workers/README.md). |

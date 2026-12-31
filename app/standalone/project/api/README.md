@@ -48,9 +48,10 @@ Here `...` stands for `/api/workers/{id}`.
 
 The stream is a live tail: `FollowLive` advertises a watermark as the first
 control event, heartbeats every 15 seconds, and history is paged separately
-through `before`. The worker table merges registry identities (credential, ACL,
-online) with the manifest catalog (label, placement, state), including declared
-workers that have never started. Programs degrade to an empty list when the
+through `before`. The worker table comes from the assembly's `WorkerRosterController` read model
+(identity, declaration, presence, last-active, generic activity JSON); `api`
+adapts its entries to `WorkerView` and decodes generic activity into the
+reason-specific typed field. Programs degrade to an empty list when the
 program worker is absent; provider and mount calls report the worker offline.
 
 ## The bus half
