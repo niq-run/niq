@@ -5,6 +5,7 @@ import { REASONING_EFFORTS, type ModelCapability, type ProviderOption, type Prov
 import { useFavoriteModels } from '../../favoriteModels'
 import SelectDropdown from './SelectDropdown'
 import Dropdown, { type DropdownOptionInput } from './Dropdown'
+import FadeText from './FadeText'
 import { CONTROL_H } from './Form'
 import { formatCompact } from '../talk/talk-utils'
 
@@ -480,13 +481,13 @@ export function ModelPicker({ providers, provider, model, effort, contextWindow,
             <span style={{ color: colors.textDimmed }}>{t('talk.target.noProviders')}</span>
           ) : (
             <>
-              <span style={{ color: provider ? colors.text : colors.textDimmed, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              <FadeText style={{ color: provider ? colors.text : colors.textDimmed, flexShrink: 1 }}>
                 {provider || t('wd.provider')}
-              </span>
+              </FadeText>
               <span style={{ color: colors.textDimmed, flexShrink: 0 }}>/</span>
-              <span style={{ color: model ? colors.text : colors.textDimmed, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              <FadeText style={{ color: model ? colors.text : colors.textDimmed, flexShrink: 1 }}>
                 {model || t('wd.model')}
-              </span>
+              </FadeText>
               {effort && (
                 <span style={{ color: colors.textDim, fontSize: fontSizes.sm, flexShrink: 0, marginLeft: 'auto' }}>
                   {effort}

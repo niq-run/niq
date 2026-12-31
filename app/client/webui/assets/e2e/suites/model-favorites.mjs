@@ -8,7 +8,8 @@ import {
 
 export const meta = { name: 'model-favorites', description: 'model dropdown favorites: cross-project storage, favorites-only list, side more flyout, star toggle' }
 
-const MODELS = ['alpha-model', 'beta-model', 'gamma-model', 'delta-model']
+const LONG_MODEL = 'provider-family-extremely-long-model-name-that-should-fade-out-at-the-right-edge-2026'
+const MODELS = ['alpha-model', 'beta-model', 'gamma-model', 'delta-model', LONG_MODEL]
 
 async function installMock(page) {
   await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
@@ -106,6 +107,25 @@ export default async function run({ check, log }) {
     log('initial:', JSON.stringify(initial))
     check(initial && initial.labels.join(',') === MODELS.join(',') && initial.stars.length === MODELS.length && initial.stars.every((s) => !s.on),
       'with no favorites the model dropdown lists every model with an unfilled star', initial)
+    const fadeInfo = await page.js(`(() => {
+      const row = [...document.querySelectorAll('[data-dropdown-panel] [data-dd-row]')].find((r) => (r.textContent || '').includes(${JSON.stringify(LONG_MODEL)}))
+      const label = row?.querySelector('[data-fade-text]')
+      if (!label) return null
+      const cs = getComputedStyle(label)
+      return {
+        clipped: label.getAttribute('data-fade-clipped'),
+        mask: cs.maskImage,
+        textOverflow: cs.textOverflow,
+        whiteSpace: cs.whiteSpace,
+        overflow: cs.overflow,
+        scrollW: label.scrollWidth,
+        clientW: label.clientWidth,
+      }
+    })()`)
+    log('long model fade:', JSON.stringify(fadeInfo))
+    check(!!fadeInfo && fadeInfo.clipped === 'true' && fadeInfo.mask.includes('linear-gradient') && fadeInfo.textOverflow === 'clip' &&
+      fadeInfo.whiteSpace === 'nowrap' && fadeInfo.overflow === 'hidden' && fadeInfo.scrollW > fadeInfo.clientW,
+      'an overflowing model name is clipped with a right-edge gradient fade instead of an ellipsis', fadeInfo)
 
     // Star alpha-model: the panel stays open and collapses to favorites + more.
     await page.js(`document.querySelector('[data-dropdown-panel] [data-favorite-model="alpha-model"]').click()`)

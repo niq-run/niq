@@ -11,6 +11,7 @@ import PopupMenu from '../ui/PopupMenu'
 import ChevronButton, { GRIP_LENGTH, GRIP_THICKNESS } from '../ui/ChevronButton'
 import SelectDropdown from '../ui/SelectDropdown'
 import { ModelPickerFields } from '../ui/ModelPicker'
+import FadeText from '../ui/FadeText'
 import TextButton from '../ui/TextButton'
 import ContextUsagePanel, { type UsageAnchor } from './ContextUsagePanel'
 import MarkdownComposer, { type MarkdownComposerHandle } from './MarkdownComposer'
@@ -2256,13 +2257,13 @@ function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbo
             <span className="niq-spinner" style={{ width: 11, height: 11, borderWidth: 1.5, borderColor: colors.textDimmed, borderTopColor: 'transparent' }} />
           ) : (
             <span style={{ position: 'relative', display: 'inline-flex', minWidth: 0, overflow: 'hidden' }}>
-              <span
+              <FadeText
                 key={shownModelName}
                 className={prevModelName ? 'name-swap-in' : undefined}
-                style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                style={{ minWidth: 0 }}
               >
                 {shownModelName}
-              </span>
+              </FadeText>
               {prevModelName && (
                 <span
                   aria-hidden

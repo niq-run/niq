@@ -6,6 +6,7 @@ import { useIsMobile } from '../../hooks/useIsMobile'
 import { MODAL_RADIUS } from './Modal'
 import { CONTROL_H, COMPACT_CONTROL_H } from './Form'
 import CheckBox from '../CheckBox'
+import FadeText from './FadeText'
 import { reactMenuMoveDelta, menuPageDelta, asMenuKeyEvent, scrollMenuRow } from '../../keyboard/menuKeys'
 import { useMenuNavigation } from '../../keyboard/useMenuNavigation'
 import MenuSearchInput from './MenuSearchInput'
@@ -664,12 +665,12 @@ export default function Dropdown<T extends string = string>({
             {multiple && (
               <CheckBox active={on} size={13} />
             )}
-            <span style={{
-              flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+            <FadeText style={{
+              flex: 1, minWidth: 0,
               textAlign: o.align === 'center' ? 'center' : undefined,
             }}>
               {o.label ?? o.value}
-            </span>
+            </FadeText>
             {o.action && (
               <span data-dd-action style={{ display: 'inline-flex', flexShrink: 0, alignItems: 'center' }}>
                 {o.action}
@@ -746,9 +747,9 @@ export default function Dropdown<T extends string = string>({
                 opacity: o.disabled ? 0.45 : 1,
               }}
             >
-              <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              <FadeText style={{ flex: 1, minWidth: 0 }}>
                 {o.label ?? o.value}
-              </span>
+              </FadeText>
               {o.action && (
                 <span data-dd-action style={{ display: 'inline-flex', flexShrink: 0, alignItems: 'center' }}>
                   {o.action}
@@ -844,9 +845,9 @@ export default function Dropdown<T extends string = string>({
         {renderTrigger ? renderTrigger() : (
           <>
             {prefix && <span style={{ color: colors.textDimmed, flexShrink: 0 }}>{prefix}</span>}
-            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1, minWidth: 0, textAlign: 'left' }}>
+            <FadeText style={{ flex: 1, minWidth: 0, textAlign: 'left' }}>
               {active ? labelOf(chosen[0]) : placeholder}
-            </span>
+            </FadeText>
           </>
         )}
         {/* A drawn chevron, not a text triangle: the glyph's shape and baseline
