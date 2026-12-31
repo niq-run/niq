@@ -8,6 +8,7 @@ import ActivityStatusLabel from '../components/worker/ActivityStatusLabel'
 import { searchFieldStyle } from '../components/ui/MenuSearchInput'
 import WorkerRowMenu from '../components/worker/WorkerRowMenu'
 import ContextMenuSurface from '../components/ui/ContextMenuSurface'
+import SlidingRowHighlight from '../components/ui/SlidingRowHighlight'
 import CheckBox from '../components/CheckBox'
 import { GRIP_LENGTH, GRIP_THICKNESS } from '../components/ui/ChevronButton'
 import ChoicePills from '../components/ui/ChoicePills'
@@ -411,6 +412,8 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
   // row highlight. Excludes the view-setting switches and the worker-selector
   // checkbox rows.
   const [hoverId, setHoverId] = useState<string | null>(null)
+  // The scrolling worker list hosts the sliding selection / hover bands.
+  const workerListRef = useRef<HTMLDivElement>(null)
   // The non-talk "back to Talk view" prompt fades out before the view changes,
   // so its text does not vanish in one frame.
   const [leavingTalkLink, setLeavingTalkLink] = useState(false)
@@ -2443,17 +2446,19 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
   // active until the menu closes.
   const dragActive = !!(dragGroupId || dragPinId || dragRowKey)
   const rowLive = (rowKey: string) => !dragActive && (hoverId === 'row:' + rowKey || rowMenu?.rowKey === rowKey)
+  // The row whose hover band is showing: an open row menu keeps its row live
+  // while the pointer is in the panel, otherwise the pointer's hovered row.
+  const hoverRowKey = dragActive
+    ? null
+    : rowMenu?.rowKey ?? (hoverId?.startsWith('row:') ? hoverId.slice(4) : null)
 
   const workerRowStyle = (rowKey: string, last = false, active = false): CSSProperties => {
     const kbFocused = keyboardFocused && keyboardRowKey === rowKey
     return {
-    // Multi-select rows carry a checkbox as their selected mark; single-select
-    // rows have none, so the selected row gets a background instead.
-    background: kbFocused
-      ? colors.bgLight
-      : active && workerSelectMode === 'single'
-        ? colors.bg
-        : rowLive(rowKey) ? colors.bgLight : 'transparent',
+    // The selected / hovered fills are sliding bands painted behind the rows
+    // (SlidingRowHighlight in the worker list); rows themselves only paint the
+    // keyboard-focus band, which is a transient cursor rather than a selection.
+    background: kbFocused ? colors.bgLight : 'transparent',
     boxShadow: kbFocused ? 'inset 2px 0 0 ' + colors.sidebarAccent : undefined,
     // Rows sit flush: a gap between them would show as a dark seam between a
     // hovered row and its selected neighbour, since their backgrounds are
@@ -2602,7 +2607,14 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
           handleWorkerClick(w.id)
         }}
         onMouseEnter={() => setHoverId('row:' + rowKey)}
-        onMouseLeave={() => setHoverId(null)}
+        onMouseLeave={(e) => {
+          // Moving straight onto another row keeps the old hover target until
+          // the next row's mouseenter updates it, so the hover band can glide
+          // across instead of blinking out and back in.
+          const next = e.relatedTarget as Element | null
+          if (next && next.closest?.('[data-worker-list] [data-worker-row]')) return
+          setHoverId((cur) => (cur === 'row:' + rowKey ? null : cur))
+        }}
         onOpenMenu={(pos) => openRowMenu(pos, w.id, rowKey)}
         {...(allowDrag ? dragPropsFor(w.id, rowKey) : {})}
         rowId={w.id}
@@ -3684,11 +3696,12 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
               the view rows above instead of stopping at the scroll container's
               padding. */}
           <div
+            ref={workerListRef}
             data-worker-list=""
             // overflowAnchor off: scroll anchoring would nudge the scroll offset
             // when a dragged row changes the list's height above the viewport,
             // which reads as the list jumping mid-drag (and skews the FLIP).
-            style={{ flex: 1, minHeight: 0, overflowY: 'auto', overflowX: 'hidden', overflowAnchor: 'none', margin: '0 -' + contentPadX + 'px' }}
+            style={{ flex: 1, minHeight: 0, position: 'relative', overflowY: 'auto', overflowX: 'hidden', overflowAnchor: 'none', margin: '0 -' + contentPadX + 'px' }}
             // Live reorder, one neighbour step per event, for both the group
             // headers and the worker rows. The dragged item swaps with its
             // next/previous neighbour only after the pointer is past that
@@ -3716,6 +3729,15 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
               }
             }}
           >
+          {/* Sliding bands behind the rows: hover below, selected above so a
+              hovered selected row still reads as selected. */}
+          <SlidingRowHighlight listRef={workerListRef} kind="hover" color={colors.bgLight} rowKey={hoverRowKey} />
+          <SlidingRowHighlight
+            listRef={workerListRef}
+            kind="selected"
+            color={colors.bg}
+            matchIds={workerSelectMode === 'single' ? selectorSelected : null}
+          />
           {selectorGroups === null
             ? (
               <>

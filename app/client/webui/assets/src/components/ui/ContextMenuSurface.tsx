@@ -1,4 +1,4 @@
-import type { CSSProperties, ReactNode } from 'react'
+import type { CSSProperties, MouseEvent as ReactMouseEvent, ReactNode } from 'react'
 import { useContextMenu, contextMenuElementStyle, type ContextMenuPosition } from '../../hooks/useContextMenu'
 
 interface ContextMenuSurfaceProps {
@@ -9,7 +9,7 @@ interface ContextMenuSurfaceProps {
   title?: string
   onClick?: () => void
   onMouseEnter?: () => void
-  onMouseLeave?: () => void
+  onMouseLeave?: (e: ReactMouseEvent<HTMLDivElement>) => void
   // Optional HTML5 drag-and-drop wiring (used to reorder pinned rows). Passed
   // straight through to the surface element.
   draggable?: boolean
