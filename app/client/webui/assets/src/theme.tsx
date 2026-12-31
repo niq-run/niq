@@ -452,8 +452,9 @@ function crtCss(r: number, g: number, b: number, light = false): string {
   const glow = (a: number) => `rgba(${r}, ${g}, ${b}, ${a})`
   const ink = light ? '24, 44, 72' : '0, 0, 0'
   // Alphas below are tuned for the default intensity of 100% (see
-  // CRT_VAR_SCHEMA), so the untouched theme matches the original CRT look.
-  const scan = light ? 0.095 : 0.15
+  // CRT_VAR_SCHEMA); the scanline alpha is raised ~1.5x over the original
+  // tube so 100% reads clearly, while 0% still turns them off.
+  const scan = light ? 0.145 : 0.22
   const corner = light ? 0.28 : 0.58
   const edge = light ? 0.155 : 0.43
   const edgeStart = light ? 62 : 60
