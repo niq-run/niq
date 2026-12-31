@@ -15,6 +15,17 @@ if (isDesktopShell()) {
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' || e.key === 'Esc' || e.keyCode === 27) e.preventDefault()
   }, true)
+  // The desktop webview otherwise shows its native context menu (Reload,
+  // Inspect, ...) on right-click. Keep it only inside text entry fields so
+  // cut/copy/paste, spelling and OS text services remain available there;
+  // everywhere else the app's own context menus are the only menus.
+  window.addEventListener('contextmenu', (e) => {
+    const target = e.target instanceof Element ? e.target : null
+    const textEntry = target?.closest('input, textarea') != null
+      || (target instanceof HTMLElement && target.isContentEditable)
+    if (textEntry) return
+    e.preventDefault()
+  }, true)
 }
 
 

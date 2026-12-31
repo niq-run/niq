@@ -45,6 +45,7 @@ function ToggleRow({ label, on, onToggle, colors, size = fontSizes.sm, action }:
           role="switch"
           aria-checked={on}
           aria-label={label}
+          className="niq-switch"
           onClick={(e) => { e.stopPropagation(); onToggle() }}
           style={{
             width: 32, height: 18, borderRadius: 9, display: 'inline-block',

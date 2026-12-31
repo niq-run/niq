@@ -66,8 +66,15 @@ export function nextRevealHeight(
 // (conversation pane, preview box, demo) can pin to the new bottom in the same
 // frame as the DOM height write, before paint.
 export const STREAM_LAYOUT_EVENT = 'niq:stream-layout'
-export function notifyStreamLayout(target: Element | null): void {
-  target?.dispatchEvent(new CustomEvent(STREAM_LAYOUT_EVENT, { bubbles: true }))
+// `growth` is the height (px) the emitting element just gained, when known.
+// A pinned scroller can advance scrollTop by that exact delta without reading
+// scrollHeight (which would force a synchronous layout after every height
+// write); callers that omit it fall back to the full scrollHeight pin.
+export function notifyStreamLayout(target: Element | null, growth?: number): void {
+  target?.dispatchEvent(new CustomEvent(STREAM_LAYOUT_EVENT, {
+    bubbles: true,
+    detail: typeof growth === 'number' && growth > 0 ? growth : undefined,
+  }))
 }
 
 const STREAM_SWEEP_KEY = 'niq-stream-sweep'

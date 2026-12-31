@@ -3,7 +3,7 @@
 // terminal (or the shell sending SIGHUP) no longer takes the service down.
 // `niq status` / `niq stop` / `niq restart` operate on the recorded process.
 //
-// The record lives at <niq root>/gateway/host/runtime.json: the child writes
+// The record lives at <niq root>/gateway/inbound/runtime.json: the child writes
 // it as soon as its listen socket is bound, and the parent waits for it (and
 // for the port to answer) before printing the banner, so both agree on the
 // resolved address even when the user passed ":0".
@@ -368,7 +368,7 @@ func restartControl(withProjects bool) error {
 			addr = saved
 		}
 	}
-	// Credentials survive in ~/.niq/gateway/host/auth.json, so a restart needs no
+	// Credentials survive in ~/.niq/gateway/inbound/auth/client.json, so a restart needs no
 	// --auth to keep remote access behind the same basic-auth pair.
 	st, err := ensureGateway(addr, "", askOnTerminal())
 	if err != nil {

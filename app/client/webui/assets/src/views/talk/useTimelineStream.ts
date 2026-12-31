@@ -14,6 +14,7 @@ import { loadEventsBefore } from '../../services/api'
 import type { EventPayload } from '../../types'
 import { getRoundMeta } from '../../components/talk/talk-utils'
 import { isVisibleRow } from './timeline'
+import { createStreamFinalizer, isStreamDelta } from './streaming'
 
 // One history page, and the frame size older events are merged in. A single
 // 100-row commit spends ~100ms mounting rows and parsing markdown (a visible
@@ -26,6 +27,7 @@ const HISTORY_CHUNK = 10
 // a full 100-event page up front made opening a conversation wait for, and
 // parse, far more history than is visible.
 const INITIAL_HISTORY_PAGE = 40
+const EMPTY_EVENTS: EventPayload[] = []
 
 // Round-watchdog bookkeeping: delivered live but never persisted, and never
 // worth showing. Keep this in sync with the Go constant.
@@ -113,12 +115,21 @@ export function useTimelineStream(cfg: TimelineStreamConfig): TimelineStream {
   // already "loading": the view's dots appear immediately instead of flashing
   // the "no messages yet" line until an effect has had a chance to run.
   const [loadedKey, setLoadedKey] = useState<string | null>(null)
+  // Which subscription key the state's `events`/`noMore` belong to. Reading a
+  // changed key before the effect below has rebuilt the list would otherwise
+  // hand the previous conversation's events to the new scope for one render
+  // and let the scrolling view trigger paging against the old anchor.
+  const [eventsKey, setEventsKey] = useState<string | null>(null)
   const [scopeSeq, setScopeSeq] = useState(0)
   const [deliveries, setDeliveries] = useState<Record<string, string[]>>({})
   const eventsRef = useRef<EventPayload[]>([])
+  const eventsKeyRef = useRef<string | null>(null)
   const seenRef = useRef<Set<string>>(new Set())
   const noMoreRef = useRef(false)
   const loadingMoreRef = useRef(false)
+  // Incremented for every stream subscription (and its cleanup) so an async
+  // history page started under one subscription can never merge into another.
+  const streamGenRef = useRef(0)
   // Following guards the live-window trim: a trim must never run while the
   // reader is scrolled up, or it would shift their viewport.
   const followingRef = useRef(true)
@@ -149,10 +160,31 @@ export function useTimelineStream(cfg: TimelineStreamConfig): TimelineStream {
   // trim are one render and never flash an oversized list. The dropped events
   // are older history still in the store, so the "no older history" latch is
   // cleared to let the reader page them back.
+  //
+  // The window counts DURABLE events only. Stream deltas (thinking/text deltas
+  // and tool partials) never render as rows: counting them let a long in-flight
+  // reply push committed conversation history out of the window, even though
+  // the DOM it added was one live block. Deltas of a finalized phase are
+  // pruned when the terminal event lands (see the stream handler), so what is
+  // left in the list is the live tail's frames plus the durable window.
   const trimLive = useCallback((list: EventPayload[]): EventPayload[] => {
-    const { trimHigh, trimLow } = cfgRef.current
+    const { trimHigh, trimLow, key } = cfgRef.current
     if (!followingRef.current || list.length <= trimHigh) return list
-    let start = list.length - trimLow
+    // Only the talk view consumes deltas into live blocks; the events view
+    // renders every frame as its own table row, so there they count as durable.
+    const talk = key.startsWith('talk-')
+    const durableOf = (e: EventPayload) => !talk || !isStreamDelta(e)
+    let durable = 0
+    for (const e of list) if (durableOf(e)) durable++
+    if (durable <= trimHigh) return list
+    // Keep roughly trimLow durable events from the tail, then walk back to a
+    // visible row so a folded run is never cut in half.
+    let keep = 0
+    let start = list.length
+    while (start > 0 && keep < trimLow) {
+      start--
+      if (durableOf(list[start])) keep++
+    }
     while (start > 0 && !isVisibleRow(list[start])) start--
     if (start <= 0) return list
     markNoMore(false)
@@ -163,6 +195,7 @@ export function useTimelineStream(cfg: TimelineStreamConfig): TimelineStream {
     const conf = cfgRef.current
     if (!conf.enabled) return
     const myKey = conf.key
+    const myGen = ++streamGenRef.current
 
     const params = new URLSearchParams()
     for (const id of conf.workers) params.append('worker', id)
@@ -203,6 +236,12 @@ export function useTimelineStream(cfg: TimelineStreamConfig): TimelineStream {
       deliveriesRef.current = {}
       cfgRef.current.onRebuild?.()
     }
+    // The stream now owns `eventsRef` for this key: mark the state as current
+    // for the new key and clear the previous conversation's "no older" latch
+    // so the first history page can backfill normally.
+    eventsKeyRef.current = myKey
+    setEventsKey(myKey)
+    markNoMore(false)
     // A re-subscription (e.g. the stream was disabled while a panel was open)
     // starts its history pull over; clearing the key marks it loading until the
     // new watermark is answered.
@@ -214,13 +253,12 @@ export function useTimelineStream(cfg: TimelineStreamConfig): TimelineStream {
     // response are newer than the history page and would be lost.
     const loadInitialHistory = async (watermark: string) => {
       if (!watermark) {
-        if (keyRef.current === myKey) setLoadedKey(myKey)
+        if (keyRef.current === myKey && streamGenRef.current === myGen) setLoadedKey(myKey)
         return
       }
-      markNoMore(false)
       try {
         const older = (await loadEventsBefore(watermark, INITIAL_HISTORY_PAGE, conf.history)) as EventPayload[]
-        if (keyRef.current !== myKey) return
+        if (keyRef.current !== myKey || streamGenRef.current !== myGen) return
         const filtered = older.filter((e) => e.type !== 'event.delivered' && !isWatchdogNoise(e))
         const merged = mergeEvents(eventsRef.current, filtered)
         eventsRef.current = merged
@@ -235,7 +273,7 @@ export function useTimelineStream(cfg: TimelineStreamConfig): TimelineStream {
         }
       } catch { /* a failed pull leaves the live timeline as it is */ }
       finally {
-        if (keyRef.current === myKey) setLoadedKey(myKey)
+        if (keyRef.current === myKey && streamGenRef.current === myGen) setLoadedKey(myKey)
       }
     }
 
@@ -267,6 +305,17 @@ export function useTimelineStream(cfg: TimelineStreamConfig): TimelineStream {
       }
       return !!evt.request_id && uiQueryIds.has(evt.request_id)
     }
+
+    // Talk stream: which stream phases have already published their terminal
+    // event. Once a trace's thinking phase has a reason.thinking, its
+    // thinking_delta frames can never be displayed again (computeStreamingTraces
+    // ignores deltas after the terminal); likewise reason.text_delta after
+    // reason.response, and request.progressed after a terminal request answer.
+    // Dropping those frames when the terminal lands keeps the timeline (and the
+    // per-render scans over it) proportional to durable events instead of
+    // session-lifetime delta traffic. Seeded from the current timeline so a
+    // kept-across-scope / reconnected subscription keeps the verdict.
+    const finalizer = createStreamFinalizer(talkStream ? eventsRef.current : [])
 
     const connect = () => {
       if (disposed) return
@@ -332,6 +381,12 @@ export function useTimelineStream(cfg: TimelineStreamConfig): TimelineStream {
         if (seenRef.current.has(evt.id)) return
         if (talkStream && isUiHousekeeping(evt)) return
         if (isWatchdogNoise(evt)) return
+        // Talk stream: a delta whose phase already finalized can never render;
+        // drop it on arrival and remember its id so redelivery stays ignored.
+        if (talkStream && finalizer.isDeadDelta(evt)) {
+          seenRef.current.add(evt.id)
+          return
+        }
         // In-order delivery is the common case: append without the full sort.
         // Only a genuinely out-of-order event falls back to mergeEvents.
         const before = eventsRef.current
@@ -347,6 +402,12 @@ export function useTimelineStream(cfg: TimelineStreamConfig): TimelineStream {
         } else {
           next = mergeEvents(before, [evt])
           seenRef.current = new Set(next.map((e) => e.id))
+        }
+        // A terminal event retires the deltas that built its live block: drop
+        // them from the same commit (no second render, no visual change — the
+        // terminal payload carries the committed content).
+        if (talkStream && finalizer.finalizeFrom(evt)) {
+          next = next.filter((e) => !finalizer.isDeadDelta(e))
         }
         const trimmed = trimLive(next)
         if (trimmed !== next) {
@@ -367,6 +428,7 @@ export function useTimelineStream(cfg: TimelineStreamConfig): TimelineStream {
 
     return () => {
       disposed = true
+      if (streamGenRef.current === myGen) streamGenRef.current++
       window.clearTimeout(retryTimer)
       if (es) es.close()
     }
@@ -379,13 +441,19 @@ export function useTimelineStream(cfg: TimelineStreamConfig): TimelineStream {
   // across the chunks.
   const loadMore = useCallback(async (): Promise<boolean> => {
     if (loadingMoreRef.current || noMoreRef.current) return false
+    // The scope may have changed during the render that triggered paging:
+    // never page the previous conversation's anchor with the new scope's
+    // history filter. The effect below replaces events and bumps the gen.
+    const myKey = keyRef.current
+    const myGen = streamGenRef.current
+    if (eventsKeyRef.current !== myKey) return false
     const oldest = eventsRef.current[0]?.id
     if (!oldest) return false
+    const history = cfgRef.current.history
     loadingMoreRef.current = true
     try {
-      const myKey = keyRef.current
-      const older = (await loadEventsBefore(oldest, HISTORY_PAGE, cfgRef.current.history)) as EventPayload[]
-      if (keyRef.current !== myKey) return false
+      const older = (await loadEventsBefore(oldest, HISTORY_PAGE, history)) as EventPayload[]
+      if (keyRef.current !== myKey || streamGenRef.current !== myGen) return false
       // Fewer than a full page means the store has nothing older that matches.
       if (older.length < HISTORY_PAGE) markNoMore(true)
       const filtered = older.filter((e) => e.type !== 'event.delivered')
@@ -396,7 +464,7 @@ export function useTimelineStream(cfg: TimelineStreamConfig): TimelineStream {
         return false
       }
       for (let i = 0; i < filtered.length; i += HISTORY_CHUNK) {
-        if (keyRef.current !== myKey) return false
+        if (keyRef.current !== myKey || streamGenRef.current !== myGen) return false
         const chunk = filtered.slice(i, i + HISTORY_CHUNK)
         const merged = mergeEvents(eventsRef.current, chunk)
         eventsRef.current = merged
@@ -415,5 +483,6 @@ export function useTimelineStream(cfg: TimelineStreamConfig): TimelineStream {
   }, [markNoMore])
 
   const initialLoading = cfg.enabled && loadedKey !== cfg.key
-  return { events, loadMore, hasOlder: !noMore, initialLoading, scopeSeq, setFollowing, deliveries }
+  const eventsForScope = eventsKey === cfg.key ? events : EMPTY_EVENTS
+  return { events: eventsForScope, loadMore, hasOlder: eventsKey === cfg.key && !noMore, initialLoading, scopeSeq, setFollowing, deliveries }
 }

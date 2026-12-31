@@ -2,12 +2,14 @@
 // WorkerBadge (speaker label) and the RowCtx carrying the colors/l10n/lookups/
 // callbacks they read. TalkView computes the cheap per-row facts (alignment +
 // whether to show the avatar) and hands each event to the matching row.
-import { memo, useEffect, useState, type CSSProperties, type ReactNode } from 'react'
+import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { fontSizes } from '../../theme'
-import { makeMdComponents } from '../../components/talk/MarkdownComponents'
+import remarkFilePaths from '../../components/talk/remarkFilePaths'
+import { fontSizes, withAlphaColor } from '../../theme'
+import { makeMdComponents, filePreviewUrlTransform } from '../../components/talk/MarkdownComponents'
 import CollapsibleCode from '../../components/ui/CollapsibleCode'
+import TextButton from '../../components/ui/TextButton'
 import ThinkingBlock from '../../components/talk/ThinkingBlock'
 import ResponseBlock from '../../components/talk/ResponseBlock'
 import RetryButton from '../../components/talk/RetryButton'
@@ -19,12 +21,13 @@ import {
   type UsageParts, type TurnUsage, type TurnInput,
 } from '../../components/talk/talk-utils'
 import UsageLabel from '../../components/talk/UsageLabel'
-import type { EventPayload } from '../../types'
+import { copyText } from '../../services/clipboard'
+import type { EventPayload, InvalidToolCallPayload } from '../../types'
 import WorkerBadge from './WorkerBadge'
 import MentionTarget from './MentionTarget'
 import type { RowCtx } from './RowCtx'
 import PlaceholderChip from '../../components/talk/PlaceholderChip'
-import { referenceHoverContent, imageHoverContent, workerHoverContent } from '../../components/talk/placeholderChipStyle'
+import { referenceHoverContent, imageHoverContent, fileHoverContent, workerHoverContent } from '../../components/talk/placeholderChipStyle'
 import { parsePlaceholders, resolveReferenceInfo, type ReferenceInfo } from '../../services/references'
 
 // ── Row rendering ──
@@ -83,30 +86,33 @@ export function RowBadge({ ctx, workerId, showBadge, alignRight, extraPad = fals
 const THUMB_H = 140
 
 // The echoed user message carries the exact text that was sent: reference
-// sentences, mid-body @-mentions and pasted image tokens. Replace all of them
-// with the same placeholder chips the composer shows; plain messages keep the
-// markdown renderer.
+// sentences, mid-body @-mentions and pasted image/file tokens. Replace all of
+// them with the same placeholder chips the composer shows; plain messages keep
+// the markdown renderer.
 type TranscriptImage = { src: string; name?: string; size?: number }
+type TranscriptFile = { name?: string; path: string; size?: number }
 
-function InputMessageBody({ content, dark, colors, t, mentions, imageByNo }: {
+function InputMessageBody({ content, dark, colors, t, mentions, imageByNo, fileByNo, collapsed = false }: {
   content: string
   dark: boolean
   colors: RowCtx['colors']
   t: RowCtx['t']
   mentions: RowCtx['mentionSpellings']
   imageByNo: Record<number, TranscriptImage>
+  fileByNo: Record<number, TranscriptFile>
+  collapsed?: boolean
 }) {
   const md = makeMdComponents(dark, colors)
   const parts = parsePlaceholders(content, mentions)
   if (parts.length === 1 && parts[0].type === 'text') {
-    return <Markdown remarkPlugins={[remarkGfm]} components={md}>{content}</Markdown>
+    return <Markdown remarkPlugins={[remarkGfm, remarkFilePaths]} urlTransform={filePreviewUrlTransform} components={md}>{content}</Markdown>
   }
   return (
     // A block wrapper keeps the first chip on its own line below an optional
     // system-reminder caption (which is inline-flex), matching Markdown's <p>.
     // A roomier line-height (plus each chip's own vertical margin) leaves
     // clear breathing room between wrapped lines that carry chips.
-    <div style={{ display: 'block', wordBreak: 'break-word', lineHeight: 1.85 }}>
+    <div style={{ display: 'block', wordBreak: 'break-word', lineHeight: collapsed ? 1.5 : 1.85 }}>
       {parts.map((p, i) => {
         if (p.type === 'text') {
           return <span key={i} style={{ whiteSpace: 'pre-wrap' }}>{p.text}</span>
@@ -147,6 +153,26 @@ function InputMessageBody({ content, dark, colors, t, mentions, imageByNo }: {
             />
           )
         }
+        if (p.type === 'file') {
+          const file = fileByNo[p.n]
+          return (
+            <PlaceholderChip
+              key={i}
+              kindLabel={t('talk.file.kind')}
+              name={`#${p.n}`}
+              dataKind="file"
+              sentence={p.raw}
+              colors={colors}
+              hover={() => fileHoverContent({
+                n: p.n,
+                raw: p.raw,
+                name: file?.name || file?.path,
+                path: file?.path,
+                size: file?.size,
+              }, t)}
+            />
+          )
+        }
         const kindLabel = p.kind === 'skill' ? t('talk.skill') : t('talk.program')
         const info: ReferenceInfo = resolveReferenceInfo({
           kind: p.kind,
@@ -177,10 +203,36 @@ function InputRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; alig
   const { colors, t } = ctx
   // The rendered message body comes from the structured "content" array.
   const parsed = inputContent(evt)
+  const { reminder, content } = splitSystemReminder(parsed.text)
+  // Long human messages clamp to a few lines (four) with a soft right fade and
+  // offer an explicit expand/collapse toggle only when the content overflows
+  // that preview.
+  const [expanded, setExpanded] = useState(false)
+  const [overflowing, setOverflowing] = useState(false)
+  const bodyRef = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (expanded) return
+    const el = bodyRef.current
+    if (!el) return
+    // A line can be a couple of px taller than the clamped box (an inline
+    // chip's lift/border); require at least half a line of overflow so an
+    // exactly-four-line message never shows a pointless toggle.
+    const measure = () => {
+      const lineHeight = parseFloat(getComputedStyle(el).lineHeight) || 21
+      setOverflowing(el.scrollHeight > el.clientHeight + Math.max(4, lineHeight * 0.5))
+    }
+    measure()
+    const ro = new ResizeObserver(measure)
+    ro.observe(el)
+    // The clamp keeps el's own height fixed while collapsed, so observe the
+    // full body too: a width change that rewraps the message across the clamp
+    // must still re-measure even though el keeps its preview height.
+    if (el.firstElementChild) ro.observe(el.firstElementChild)
+    return () => ro.disconnect()
+  }, [content, expanded, ctx.fontScale])
   // Which image the full-screen viewer is showing, if any, plus the clicked
   // thumbnail's rect so the viewer can zoom out of that exact frame.
   const [zoom, setZoom] = useState<{ index: number; origin?: { left: number; top: number; width: number; height: number } } | null>(null)
-  const { reminder, content } = splitSystemReminder(parsed.text)
   const rawMode = (evt.payload?.input_mode as string) || 'append'
   const modeKey = rawMode === 'interrupt' ? 'interrupt' : rawMode === 'schedule' ? 'schedule' : 'append'
   // Recipients: the single target the pre-multi-target bus stamped, or (for a
@@ -206,9 +258,21 @@ function InputRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; alig
   }
   tokenNos.sort((a, b) => a - b)
   tokenNos.forEach((n, i) => { if (images[i]) imageByNo[n] = images[i] })
-  const files = parsed.attachments
-    .filter((a) => a.kind !== 'image')
-    .map((a) => a.name || a.path)
+  const fileAttachments: TranscriptFile[] = parsed.attachments
+    .filter((a) => a.kind === 'file')
+    .map((a) => ({ name: a.name || a.path || '', path: a.path || '', size: a.size }))
+  const files = fileAttachments.map((a) => a.name || a.path)
+  // Match each "[文件 #N]" token to its staged file the same way images pair
+  // with their tokens: both sides are in staging order, ascending by #N.
+  const fileByNo: Record<number, TranscriptFile> = {}
+  const fileTokenNos: number[] = []
+  const fileTokenRe = /\[(?:文件|File) #(\d+)\]/g
+  for (let m: RegExpExecArray | null; (m = fileTokenRe.exec(content)) !== null;) {
+    const n = Number(m[1])
+    if (!fileTokenNos.includes(n)) fileTokenNos.push(n)
+  }
+  fileTokenNos.sort((a, b) => a - b)
+  fileTokenNos.forEach((n, i) => { if (fileAttachments[i]) fileByNo[n] = fileAttachments[i] })
   return (
     <div key={evt.id} data-evt-id={evt.id} data-align={alignRight ? 'right' : undefined} style={{ marginBottom: 6, ...rowBox(ctx, alignRight) }}>
       <RowBadge ctx={ctx} workerId={evt.worker_id} showBadge={showBadge} alignRight={alignRight} extraPad />
@@ -268,7 +332,51 @@ function InputRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; alig
         </div>
         <div className="md-content">
           {reminder && <SystemReminderBlock reminder={reminder} />}
-          {content ? <InputMessageBody content={content} dark={ctx.dark} colors={colors} t={t} mentions={ctx.mentionSpellings} imageByNo={imageByNo} /> : null}
+          {content ? (
+            <>
+              <div
+                ref={bodyRef}
+                data-input-message-body=""
+                data-collapsed={!expanded && overflowing ? '' : undefined}
+                style={{
+                  // line-clamp clips at complete line boundaries, so paragraph
+                  // margins cannot leave a half-visible trailing line in the
+                  // four-line preview.
+                  ...(!expanded ? {
+                    display: '-webkit-box',
+                    WebkitBoxOrient: 'vertical',
+                    WebkitLineClamp: 4,
+                    overflow: 'hidden',
+                  } : {}),
+                  ...(!expanded && overflowing ? {
+                    WebkitMaskImage: 'linear-gradient(to right, #000 calc(100% - 28px), transparent)',
+                    maskImage: 'linear-gradient(to right, #000 calc(100% - 28px), transparent)',
+                  } : {}),
+                }}
+              >
+                <InputMessageBody content={content} dark={ctx.dark} colors={colors} t={t} mentions={ctx.mentionSpellings} imageByNo={imageByNo} fileByNo={fileByNo} collapsed={!expanded} />
+              </div>
+              {(overflowing || expanded) && (
+                <span data-input-message-toggle="" style={{ display: 'inline-flex', marginTop: 2 }}>
+                  <TextButton
+                    size="xs"
+                    tone="dim"
+                    title={expanded ? t('talk.inputMessage.collapse') : t('talk.inputMessage.expand')}
+                    // Cancel the button's horizontal padding on the left so the
+                    // label stays flush with the message text; the hover band
+                    // still extends into the padding when hovered.
+                    style={{ marginLeft: -6 }}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      setExpanded((v) => !v)
+                    }}
+                  >
+                    {expanded ? t('talk.inputMessage.collapse') : t('talk.inputMessage.expand')}
+                  </TextButton>
+                </span>
+              )}
+            </>
+          ) : null}
         </div>
         {parsed.attachments.length > 0 && (
           <div style={{ marginTop: 6 }}>
@@ -516,16 +624,16 @@ function RateLimitedRow({ evt, showBadge, ctx, retryable }: { evt: EventPayload;
   )
 }
 
-function ThinkingRow({ evt, showBadge, ctx }: { evt: EventPayload; showBadge: boolean; ctx: RowCtx }) {
+function ThinkingRow({ evt, showBadge, ctx, streaming = false }: { evt: EventPayload; showBadge: boolean; ctx: RowCtx; streaming?: boolean }) {
   return (
     <div key={evt.id + '-thinking-' + ctx.thinkingExpanded} style={{ ...rowBox(ctx, false, true) }}>
       <RowBadge ctx={ctx} workerId={evt.worker_id} showBadge={showBadge} extraPad />
-      <ThinkingBlock evt={evt} defaultExpanded={ctx.thinkingExpanded} />
+      <ThinkingBlock evt={evt} defaultExpanded={ctx.thinkingExpanded} streaming={streaming} />
     </div>
   )
 }
 
-function ResponseRowInner({ evt, showBadge, ctx, quote, quotePending, turnUsage, turnInputs, turnInputCount, turnStartId, turnDefaultStartAt, turnDefaultStartId, turnDefaultStartType, onPickTurnStart, fetchOlderInputs, retryable }: { evt: EventPayload; showBadge: boolean; ctx: RowCtx; quote?: { text: string; workerId: string; evtId: string }; quotePending?: boolean; turnUsage?: TurnUsage; turnInputs?: TurnInput[]; turnInputCount?: number; turnStartId?: string; turnDefaultStartAt?: number; turnDefaultStartId?: string; turnDefaultStartType?: string; onPickTurnStart?: (responseId: string, startId: string) => void; fetchOlderInputs?: (beforeId: string) => Promise<TurnInput[]>; retryable?: boolean }) {
+function ResponseRowInner({ evt, showBadge, ctx, quote, quotePending, turnUsage, turnInputs, turnInputCount, turnStartId, turnDefaultStartAt, turnDefaultStartId, turnDefaultStartType, onPickTurnStart, fetchOlderInputs, retryable, streaming = false, showTimestamp = true, stickyTop = 0 }: { evt: EventPayload; showBadge: boolean; ctx: RowCtx; quote?: { text: string; workerId: string; evtId: string }; quotePending?: boolean; turnUsage?: TurnUsage; turnInputs?: TurnInput[]; turnInputCount?: number; turnStartId?: string; turnDefaultStartAt?: number; turnDefaultStartId?: string; turnDefaultStartType?: string; onPickTurnStart?: (responseId: string, startId: string) => void; fetchOlderInputs?: (beforeId: string) => Promise<TurnInput[]>; retryable?: boolean; streaming?: boolean; showTimestamp?: boolean; stickyTop?: number }) {
   // The quote is resolved by TalkRows against the full list; it is absent while
   // the trigger sits outside the loaded window.
   const ref = quote
@@ -546,10 +654,10 @@ function ResponseRowInner({ evt, showBadge, ctx, quote, quotePending, turnUsage,
       // is left alone -- on macOS it extends the previous click's selection.
       // Links and the footer's controls keep their clicks.
       onMouseDown={(e) => {
-        if (e.altKey && e.button === 0 && !(e.target as Element | null)?.closest?.('a[href], [data-response-footer], button')) e.preventDefault()
+        if (e.altKey && e.button === 0 && !(e.target as Element | null)?.closest?.('a[href], [data-response-footer], [data-response-actions], button')) e.preventDefault()
       }}
       onClick={(e) => {
-        if (!e.altKey || (e.target as Element | null)?.closest?.('a[href], [data-response-footer], button')) return
+        if (!e.altKey || (e.target as Element | null)?.closest?.('a[href], [data-response-footer], [data-response-actions], button')) return
         e.preventDefault()
         ctx.scrollToEvent(evt.id, 8, '[data-response-card]')
       }}
@@ -581,6 +689,9 @@ function ResponseRowInner({ evt, showBadge, ctx, quote, quotePending, turnUsage,
         fetchOlderInputs={fetchOlderInputs}
         retryable={retryable}
         viewShown={ctx.viewShown}
+        streaming={streaming}
+        showTimestamp={showTimestamp}
+        stickyTop={stickyTop}
       />
     </div>
   )
@@ -612,6 +723,8 @@ function sameTurnInputsPrefix(a?: TurnInput[], b?: TurnInput[], count = 0): bool
 // every event. The quote is recomputed only when the row itself re-renders.
 const ResponseRow = memo(ResponseRowInner, (prev, next) =>
   prev.evt === next.evt && prev.showBadge === next.showBadge && prev.ctx === next.ctx &&
+  prev.streaming === next.streaming && prev.showTimestamp === next.showTimestamp &&
+  prev.stickyTop === next.stickyTop &&
   prev.quote?.evtId === next.quote?.evtId &&
   prev.quotePending === next.quotePending &&
   prev.retryable === next.retryable &&
@@ -1002,6 +1115,200 @@ function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, usage, in
   )
 }
 
+// InvalidToolCallRow renders reason.invalid_tool_call: a model tool call that
+// failed local validation before dispatch, so there is no target capability
+// event and no request.* reply to pair with. It is a terminal failed card of its
+// own — no elapsed badge, no result lookup — with the validation error and the
+// exact raw arguments (copyable) expanded on demand.
+function InvalidToolCallRowImpl({ evt, alignRight, showBadge, segmented, divider, open, toggleTool, ctx }: {
+  evt: EventPayload
+  alignRight: boolean
+  showBadge: boolean
+  segmented?: boolean
+  divider?: boolean
+  open: boolean
+  toggleTool: (key: string) => void
+  ctx: RowCtx
+}) {
+  const { colors, t, dark } = ctx
+  const payload = (evt.payload ?? {}) as Partial<InvalidToolCallPayload>
+  const name = typeof payload.name === 'string' ? payload.name : ''
+  const error = typeof payload.error === 'string' ? payload.error : payload.error == null ? '' : String(payload.error)
+  const rawArgs = typeof payload.raw_arguments === 'string'
+    ? payload.raw_arguments
+    : payload.raw_arguments == null ? '' : JSON.stringify(payload.raw_arguments, null, 2)
+  const callId = typeof payload.call_id === 'string' ? payload.call_id : (evt.request_id || '')
+  const [copied, setCopied] = useState(false)
+  const copyTimer = useRef<number | undefined>(undefined)
+  useEffect(() => () => window.clearTimeout(copyTimer.current), [])
+
+  const copyArgs = async () => {
+    try { await copyText(rawArgs) } catch { /* clipboard unavailable; still show feedback */ }
+    setCopied(true)
+    window.clearTimeout(copyTimer.current)
+    copyTimer.current = window.setTimeout(() => setCopied(false), 1500)
+  }
+
+  const outerStyle: CSSProperties = segmented
+    ? { marginBottom: 0, width: '100%' }
+    : { marginBottom: 6, ...rowBox(ctx, alignRight) }
+  const cardStyle: CSSProperties = segmented
+    ? {
+        textAlign: 'left', boxSizing: 'border-box', width: '100%',
+        padding: ctx.tPad, fontSize: ctx.tFontSize, lineHeight: 1.5, color: colors.textDim,
+        background: ctx.contentBg,
+        borderLeft: '3px solid ' + colors.toolFailed,
+        borderBottom: divider ? '1px dashed ' + colors.borderLight : 'none',
+      }
+    : {
+        ...cardBox(ctx, alignRight),
+        textAlign: 'left', boxSizing: 'border-box',
+        border: '1px solid ' + colors.border,
+        borderLeft: '3px solid ' + colors.toolFailed,
+        padding: ctx.tPad, fontSize: ctx.tFontSize, lineHeight: 1.5, color: colors.textDim,
+        background: ctx.contentBg,
+      }
+  const sepColor = dark ? 'rgba(128,128,128,0.2)' : 'rgba(128,128,128,0.15)'
+  const sectionLabel: CSSProperties = {
+    fontSize: fontSizes.xs, color: colors.textDimmed, marginBottom: 4,
+    textTransform: 'uppercase', letterSpacing: '0.5px',
+  }
+
+  return (
+    <div key={evt.id} data-evt-id={evt.id} style={outerStyle}>
+      <RowBadge ctx={ctx} workerId={evt.worker_id} showBadge={showBadge} alignRight={alignRight} extraPad />
+      <div
+        data-block=""
+        data-invalid-tool-call=""
+        className={!open ? 'block-card' : undefined}
+        style={cardStyle}
+      >
+        <div
+          data-invalid-tool-call-head=""
+          onClick={() => toggleTool(evt.id)}
+          style={{
+            cursor: 'pointer', userSelect: 'none',
+            ...(open ? {
+              position: 'sticky', top: 27, zIndex: 2,
+              margin: '-6px -12px 0', padding: '6px 12px 0',
+              background: ctx.contentBg,
+            } : null),
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+            <span
+              data-invalid-tool-call-badge=""
+              style={{
+                display: 'inline-flex', alignItems: 'center', gap: 5, flexShrink: 0,
+                color: colors.toolFailed,
+                background: withAlphaColor(colors.toolFailed, 0.12),
+                border: '1px solid ' + withAlphaColor(colors.toolFailed, 0.4),
+                borderRadius: 4, padding: '0 6px', fontSize: fontSizes.xs, lineHeight: '18px',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              <span aria-hidden style={{ width: 6, height: 6, borderRadius: 3, background: colors.toolFailed, flexShrink: 0 }} />
+              {t('talk.invalidToolCall.badge')}
+            </span>
+            {name && (
+              <>
+                <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, flexShrink: 0 }}>·</span>
+                <span
+                  data-invalid-tool-call-name=""
+                  title={name}
+                  style={{
+                    fontFamily: 'monospace', color: colors.text, fontSize: ctx.tFontSize,
+                    flex: '1 1 auto', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                  }}
+                >
+                  {name}
+                </span>
+              </>
+            )}
+            <span
+              data-invalid-tool-call-time=""
+              style={{ color: colors.textDimmed, fontSize: fontSizes.xs, whiteSpace: 'nowrap', marginLeft: name ? undefined : 'auto', flexShrink: 0 }}
+            >
+              {formatTime(evt.timestamp)}
+            </span>
+            <span style={{ flexShrink: 0 }}><EventDetailLink evt={evt} ctx={ctx} /></span>
+            <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, flexShrink: 0 }}>{open ? '\u25BE' : '\u25B8'}</span>
+          </div>
+        </div>
+        {!open && error && (
+          <div
+            data-invalid-tool-call-preview=""
+            title={error}
+            style={{
+              marginTop: 4, color: colors.textDim, fontSize: fontSizes.sm,
+              overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+            }}
+          >
+            {error}
+          </div>
+        )}
+        {open && (
+          <div style={{ marginTop: 8, paddingTop: 8, borderTop: '1px solid ' + sepColor }}>
+            {(name || callId) && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 14px', marginBottom: 8, fontSize: fontSizes.xs, color: colors.textDimmed }}>
+                {name && (
+                  <span>
+                    {t('talk.invalidToolCall.name')}{' '}
+                    <span style={{ fontFamily: 'monospace', color: colors.text }}>{name}</span>
+                  </span>
+                )}
+                {callId && (
+                  <span>
+                    {t('talk.invalidToolCall.callId')}{' '}
+                    <span data-invalid-tool-call-id="" style={{ fontFamily: 'monospace', color: colors.text }}>{callId}</span>
+                  </span>
+                )}
+              </div>
+            )}
+            <div style={sectionLabel}>{t('talk.invalidToolCall.error')}</div>
+            <div
+              data-invalid-tool-call-error=""
+              style={{
+                whiteSpace: 'pre-wrap', wordBreak: 'break-word',
+                fontFamily: 'monospace', fontSize: fontSizes.sm, lineHeight: 1.5,
+                color: colors.toolFailed,
+                background: withAlphaColor(colors.toolFailed, 0.08),
+                borderLeft: '2px solid ' + colors.toolFailed,
+                borderRadius: 3, padding: '6px 8px',
+              }}
+            >
+              {error || t('talk.invalidToolCall.error.empty')}
+            </div>
+            <div style={{ marginTop: 10, paddingTop: 8, borderTop: '1px dashed ' + colors.borderLight }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+                <div style={{ ...sectionLabel, marginBottom: 0 }}>{t('talk.invalidToolCall.rawArguments')}</div>
+                {rawArgs && (
+                  <TextButton
+                    size="xs"
+                    tone="dim"
+                    onClick={(e) => { e.stopPropagation(); void copyArgs() }}
+                    title={t('talk.invalidToolCall.copy.tooltip')}
+                    style={{ marginLeft: 'auto' }}
+                  >
+                    {copied ? t('talk.invalidToolCall.copied') : t('talk.invalidToolCall.copy')}
+                  </TextButton>
+                )}
+              </div>
+              {rawArgs ? (
+                <div data-invalid-tool-call-raw="">
+                  <CollapsibleCode code={rawArgs} language="json" />
+                </div>
+              ) : (
+                <div style={{ fontStyle: 'italic', color: colors.textDimmed, fontSize: fontSizes.sm }}>{t('talk.invalidToolCall.rawArguments.empty')}</div>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
 // Rows are memoized so a live SSE event only re-renders rows whose data
 // actually changed (the streaming tail), not all of them — the measured
 // bottleneck is per-event full-list script cost, so skipping unchanged rows
@@ -1029,6 +1336,12 @@ const MemoToolRow = memo(ToolRowImpl,
     p.interrupted === n.interrupted && p.segmented === n.segmented && p.divider === n.divider &&
     p.open === n.open && p.toggleTool === n.toggleTool && p.ctx === n.ctx,
 )
+const MemoInvalidToolCallRow = memo(InvalidToolCallRowImpl,
+  (p, n) =>
+    p.evt === n.evt && p.alignRight === n.alignRight && p.showBadge === n.showBadge &&
+    p.segmented === n.segmented && p.divider === n.divider &&
+    p.open === n.open && p.toggleTool === n.toggleTool && p.ctx === n.ctx,
+)
 
 // Note: response rows are memoized above (ResponseRow) ignoring allEvents on
 // purpose, so they don't re-render on every event.
@@ -1038,4 +1351,5 @@ export {
   MemoInterruptedRow as InterruptedRow, RateLimitedRow,
   MemoThinkingRow as ThinkingRow, ResponseRow,
   MemoApprovalRow as ApprovalRow, MemoToolRow as ToolRow,
+  MemoInvalidToolCallRow as InvalidToolCallRow,
 }

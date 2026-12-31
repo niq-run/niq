@@ -48,7 +48,7 @@ func TestE2EReasonCallsSessionWorkspaceWorker(t *testing.T) {
 	if workerID == "" {
 		t.Fatalf("session/new did not expose the workspace worker id: %v", nw)
 	}
-	stub.SetArgsJSON(fmt.Sprintf(`{"target":%q,"event":"ide.read_text_file","arguments":{"path":"/tmp/hello.txt"}}`, workerID))
+	stub.SetArgsJSON(fmt.Sprintf(`{"target":%q,"event":"ide.read_text_file","payload":{"path":"/tmp/hello.txt"}}`, workerID))
 	_, ch := c.Call(t, "session/prompt", map[string]any{
 		"sessionId": sid,
 		"prompt":    []any{map[string]any{"type": "text", "text": "read the file"}},

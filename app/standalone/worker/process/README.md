@@ -45,7 +45,7 @@ of identity data:
 
 - It uses real `os/exec` and the bus credential machinery; keeping it separate
   lets those be tested with real child processes, without a project file.
-- The parent's `backend.go` is the only orchestrator: it decides *when* a
+- The parent's `lifecycleController` is the only orchestrator: it decides *when* a
   process is launched or provisioned, while this package only knows *how*.
 - The dependency is one-way: parent → process. The package's inputs carry only
   what it needs, so the manifest model can evolve without touching it.

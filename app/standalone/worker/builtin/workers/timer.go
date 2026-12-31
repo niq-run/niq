@@ -37,7 +37,7 @@ func directTimer(ctx builtin.BuildContext) builtin.Direct {
 		PublishAllow:   pub,
 		SubscribeAllow: sub,
 		Spec: coreworker.SpawnSpec{
-			Config: coreworker.WorkerConfig{
+			Manifest: coreworker.WorkerManifest{
 				ID:          id,
 				Type:        "timer",
 				Description: "Timers and reminders: one-shot timeouts, delayed and absolute reminders, repeating timers, list and cancel.",

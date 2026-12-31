@@ -444,12 +444,18 @@ func (w *BaseReasonWorker) Start(ctx context.Context) error {
 	w.cancelRun = cancelFn
 	w.runCtx = runCtx
 
-	busCh, _ := w.Channel.Receive(runCtx)
+	inbox, err := w.OpenInbox(runCtx)
+	if err != nil {
+		cancelFn()
+		w.cancelRun = nil
+		w.runCtx = nil
+		return err
+	}
 	w.started = true
 	if w.Restored() {
 		w.beginPreloadLocked(runCtx)
 	}
-	go w.watch(runCtx, busCh)
+	go w.watch(runCtx, inbox)
 	// The durable-change signal (baseworker) delivers the persistence
 	// callback off the event loop; no goroutine when nothing is installed.
 	w.StartDurableLoop(runCtx)
@@ -464,8 +470,8 @@ func (w *BaseReasonWorker) Start(ctx context.Context) error {
 // watch is the reason event loop: the shared baseworker loop gates restore
 // before each event; the handler starts deferred preload and runs the
 // reasoning gate after dispatch.
-func (w *BaseReasonWorker) watch(ctx context.Context, busCh <-chan event.Event) {
-	w.ServeEvents(ctx, busCh, func(ctx context.Context, evt event.Event) {
+func (w *BaseReasonWorker) watch(ctx context.Context, inbox *baseworker.Inbox) {
+	w.ServeInbox(ctx, inbox, func(ctx context.Context, evt event.Event) {
 		w.ensurePreload()
 		w.process(ctx, evt)
 		w.tryReason(ctx)
@@ -776,6 +782,15 @@ func (w *BaseReasonWorker) restoreState(state []byte) error {
 	// that Restore just brought back. No request.cancel here (unlike
 	// parkPending): nothing has been sent on this instance's channel yet.
 	w.parkRequests(requesttracker.PreemptCauseRestart)
+	// Asynchronous calls parked before the restart cannot be assumed to still be
+	// running in this process. Keep them matchable for late results but mark
+	// them restart-interrupted, so activity/UI no longer advertises stale
+	// background tasks from an old process.
+	for _, tr := range w.requestTracker.ReclassifyParked(requesttracker.PreemptCauseAsync, requesttracker.PreemptCauseRestart) {
+		w.transcript.Apply(transcript.ToolParkedPatch{
+			CallID: tr.CallID, Name: tr.Name, Cause: string(requesttracker.PreemptCauseRestart),
+		})
+	}
 	// A restored transcript means a prompt may already be cached at the provider,
 	// so a program change recorded here must wait for a reset boundary rather than
 	// be rendered on the first round after the restart.
@@ -902,8 +917,8 @@ type BaseReasonWorker struct {
 	compactionState
 
 	// activeTimeout is the current round's tool-call timeout (armed by the
-	// model or the watchdog): the timer id and the worker that owns it,
-	// captured at arm time. Zero = none.
+	// model, request.timeout_ms, or the watchdog): the timer id and the worker
+	// that owns it, captured at arm time. Zero = none.
 	activeTimeout timerTicket
 
 	// rateLimit is the 429 backoff state: attempts consumed + the armed retry
@@ -943,7 +958,12 @@ type BaseReasonWorker struct {
 	budgetHard      float64
 	tailTokens      int
 	lastUsageTokens int
-	budgetReminded  bool
+	// lastUsageCompactionGen is the compaction generation of the request that
+	// produced lastUsageTokens. An applied compaction advances compactionGen,
+	// invalidating older usage for pre-flight decisions without discarding the
+	// recorded value.
+	lastUsageCompactionGen uint64
+	budgetReminded         bool
 
 	// roundBreakdown is the current round's prompt composition, estimated in
 	// prepareReasoning from the exact request that was sent and carried on the

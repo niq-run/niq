@@ -45,7 +45,9 @@ type ActivityFacts struct {
 	// visible after their round is idle.
 	TrackedTools []TrackedTool `json:"tracked_tools,omitempty"`
 	// Compacting: a context compaction is in flight. Independent of Reasoning
-	// (side-compaction can run alongside a round).
+	// (side-compaction can run alongside a round); together with Reasoning and
+	// the tool/queue counts it tells an observer whether other work is still
+	// being processed or the worker is waiting for compaction to finish.
 	Compacting bool `json:"compacting"`
 	// RateLimitPending / RateLimitRemaining: a 429 backoff reminder is
 	// scheduled and the worker is waiting for it; Remaining is how many retries

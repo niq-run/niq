@@ -5,7 +5,8 @@
 // The pieces below it are separate on purpose. app/standalone/worker/builtin
 // holds the type table — the built-in types, the spawn parameters each accepts
 // and the builder for each — as assembly knowledge rather than mechanism.
-// app/standalone/worker/process owns OS children and credential provisioning.
+// app/standalone/worker/process owns OS children and identity provisioning;
+// worker credentials live in gateway/auth.
 // This package assembles them and knows no type of its own.
 //
 // It deliberately does NOT know about the project file layout: manifests are
@@ -24,38 +25,9 @@ import (
 	coreworker "github.com/niq-run/niq/core/itfs/worker"
 )
 
-// Definition is the worker's construction configuration: its identity and the
-// params bag. Everything a builder or a supervised process consumes is here.
-type Definition struct {
-	ID     string         `json:"id"`
-	Type   string         `json:"type"`
-	Params map[string]any `json:"params,omitempty"`
-}
-
-// Manifest is one worker's persisted declaration (workers.json or
-// workers.archived.json): its definition and how it is launched. It is
-// Definition plus the fields that are deliberately NOT construction params:
-// placement, display metadata, and the local-process launch spec.
-//
-// Bus identity — the publish/subscribe grants and the credential — is NOT here.
-// It belongs to the bus control plane (core/itfs/bus.Control), which owns the
-// durable identity record; the manifest names the worker, the identity says what
-// it may do.
-type Manifest struct {
-	Definition
-
-	// Placement says where the worker runs and who owns its lifecycle.
-	Placement coreworker.Placement `json:"placement,omitempty"`
-
-	// Display metadata. Not handed to builders.
-	Label       string   `json:"label,omitempty"`
-	Tags        []string `json:"tags,omitempty"`
-	Description string   `json:"description,omitempty"`
-
-	// Local third-party process launch spec.
-	Command []string `json:"command,omitempty"`
-	Cwd     string   `json:"cwd,omitempty"`
-}
+// Manifest is the shared worker declaration model. Standalone persists this
+// shape directly; there is no second type to translate to and from.
+type Manifest = coreworker.WorkerManifest
 
 // Placement is the core placement type, re-exported for the project layer.
 type Placement = coreworker.Placement
@@ -188,53 +160,6 @@ func instantiateValue(v any, projectID string) any {
 }
 
 func Params(d Manifest) map[string]any { return d.Params }
-
-// SpawnConfig lowers a declaration into the lifecycle-level config the worker
-// manager builds from.
-func SpawnConfig(d Manifest) coreworker.WorkerConfig {
-	return coreworker.WorkerConfig{
-		ID:          d.ID,
-		Type:        d.Type,
-		Params:      d.Params,
-		Label:       d.Label,
-		Tags:        append([]string(nil), d.Tags...),
-		Description: d.Description,
-	}
-}
-
-// Spec lowers a declaration into a full lifecycle spec, including the launch
-// fields a managed-process worker needs. Env is derived from Params by the
-// backend, not stored here.
-func Spec(d Manifest) coreworker.WorkerSpec {
-	return coreworker.WorkerSpec{
-		WorkerConfig: SpawnConfig(d),
-		Placement:    PlacementOf(d),
-		Command:      d.Command,
-		Cwd:          d.Cwd,
-	}
-}
-
-// ManifestFromSpec turns a lifecycle spec into a manifest. The params map is
-// stored verbatim; display metadata is carried on typed fields.
-func ManifestFromSpec(spec coreworker.WorkerSpec) Manifest {
-	placement := spec.Placement
-	if placement == "" {
-		placement = coreworker.PlacementInProcess
-	}
-	return Manifest{
-		Definition: Definition{
-			ID:     spec.ID,
-			Type:   spec.Type,
-			Params: spec.Params,
-		},
-		Placement:   placement,
-		Label:       spec.Label,
-		Tags:        append([]string(nil), spec.Tags...),
-		Description: spec.Description,
-		Command:     spec.Command,
-		Cwd:         spec.Cwd,
-	}
-}
 
 // parseMountsParam extracts the mount list from worker params: "mounts" as a
 // []string (config) or []any of strings (bus payloads), or the single-mount

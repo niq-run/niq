@@ -3,7 +3,6 @@ package harness
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"sync"
 	"testing"
@@ -45,9 +44,8 @@ type DialIn struct {
 // carries no secrets).
 func (g *Gateway) DeclareDialIn(t *testing.T, projectID, peerID string) *DialIn {
 	t.Helper()
-	row, ok := g.Project(t, projectID)
-	if !ok || row.Bus == 0 {
-		t.Fatalf("project %q has no bus port (ok=%v, row=%+v)", projectID, ok, row)
+	if _, ok := g.Project(t, projectID); !ok {
+		t.Fatalf("project %q is not running", projectID)
 	}
 
 	code, body := g.PostJSON(t, "/p/"+projectID+"/api/workers/create", map[string]string{
@@ -72,7 +70,7 @@ func (g *Gateway) DeclareDialIn(t *testing.T, projectID, peerID string) *DialIn 
 	return &DialIn{
 		ID:         created.ID,
 		Credential: created.Credential,
-		BusURL:     fmt.Sprintf("http://127.0.0.1:%d", row.Bus),
+		BusURL:     g.URL() + "/p/" + projectID + "/bus",
 	}
 }
 

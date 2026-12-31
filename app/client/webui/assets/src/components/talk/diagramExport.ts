@@ -8,6 +8,8 @@
 // style, and inline the one app-level cluster border rule, so exports match the
 // current theme on screen.
 
+import { downloadBlob } from '../../services/download'
+
 export interface DiagramPngOptions {
   background: string
   fontFamily?: string
@@ -172,48 +174,10 @@ export async function copySvgAsPng(svgMarkup: string, opts: DiagramPngOptions): 
   await clipboard.write([item])
 }
 
-function copyTextFallback(text: string): void {
-  const area = document.createElement('textarea')
-  area.value = text
-  area.setAttribute('readonly', '')
-  area.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;'
-  document.body.append(area)
-  area.select()
-  const ok = document.execCommand('copy')
-  area.remove()
-  if (!ok) throw new Error('clipboard write failed')
-}
-
-export async function copyPlainText(text: string): Promise<void> {
-  const clipboard = globalThis.navigator?.clipboard as Clipboard | undefined
-  if (!clipboard?.writeText) {
-    copyTextFallback(text)
-    return
-  }
-  try {
-    await clipboard.writeText(text)
-  } catch {
-    copyTextFallback(text)
-  }
-}
-
 function timestampedDiagramName(ext: string, now = new Date()): string {
   const pad = (value: number, width = 2) => String(value).padStart(width, '0')
   const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}-${pad(now.getMilliseconds(), 3)}`
   return `niq-diagram-${stamp}.${ext}`
-}
-
-function downloadBlob(filename: string, blob: Blob): void {
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = filename
-  link.style.display = 'none'
-  document.body.append(link)
-  link.click()
-  link.remove()
-  // Give the browser a moment to start the download before revoking the URL.
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
 export function downloadDiagramSvg(svgMarkup: string, opts: DiagramPngOptions, filename = timestampedDiagramName('svg')): void {

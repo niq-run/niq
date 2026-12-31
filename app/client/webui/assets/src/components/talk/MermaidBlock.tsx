@@ -15,18 +15,19 @@
 // zoom implementation. Every diagram starts contain-fitted to its canvas — as
 // wide or as tall as the viewport allows, whichever fills first, with no
 // scrollbars — and 复位 returns to that default fit after manual adjustments.
-// Full screen has two levels (app-level or split-pane-level), selectable from
+// Full screen has app-level, split-pane and other-pane modes, selectable from
 // the dropdown beside the toolbar button or via Cmd/Ctrl(+Shift)+click.
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import type { MathResolver, Mounted, Zoom } from 'pele'
 import { fontSizes, useTheme, type Palette } from '../../theme'
 import { useI18n } from '../../i18n'
 import { pushEscape } from '../ui/escapeStack'
-import { copyPlainText, copySvgAsPng, downloadDiagramHtml, downloadDiagramPng, downloadDiagramSvg } from './diagramExport'
+import { copyText } from '../../services/clipboard'
+import { copySvgAsPng, downloadDiagramHtml, downloadDiagramPng, downloadDiagramSvg } from './diagramExport'
 import { useMetaKey } from '../../hooks/useMetaKey'
 import { getProjectStorage, setProjectStorage, useProjectScope } from '../../services/projectStorage'
-import { FullscreenMode, fullscreenClickMode, fullscreenShortcutMode, useFullscreenPlacement } from './fullscreen'
+import { FullscreenMode, fullscreenClickMode, fullscreenKey, fullscreenShortcutMode, useFullscreenPlacement, useOtherPaneFullscreenControl } from './fullscreen'
 import { isMacDesktopApp } from '../../services/desktop'
 import MenuButton from './MenuButton'
 import FullscreenCorner from './FullscreenCorner'
@@ -44,6 +45,30 @@ const MAX_ZOOM = 16
 const ZONE_CLASS = 'niq-mermaid-zone'
 const WHEEL_ZOOM_KEY = 'niq-mermaid-wheel-zoom'
 const WHEEL_ZOOM_EVENT = 'niq:mermaid-wheel-zoom'
+const CONTROLS_CORNER_KEY = 'niq-mermaid-controls-corner'
+const CONTROLS_CORNER_EVENT = 'niq:mermaid-controls-corner'
+type ControlsCorner = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right'
+const CONTROLS_CORNERS: ReadonlyArray<ControlsCorner> = ['top-left', 'top-right', 'bottom-left', 'bottom-right']
+function readControlsCorner(scope: string): ControlsCorner {
+  const value = getProjectStorage(CONTROLS_CORNER_KEY, scope)
+  return CONTROLS_CORNERS.includes(value as ControlsCorner) ? value as ControlsCorner : 'top-right'
+}
+// Horizontal/vertical insets match the old padded control group's visible
+// button edges (18px from the top/bottom, 24px from the left/right). The close
+// button stays fixed in the top-right corner, so the top-right group sits just
+// left of it. The bottom-right corner also carries the fullscreen live status
+// / quick-send control (32px tall, 18px from the bottom), so the diagram group
+// sits above it instead of covering it.
+const CORNER_POSITIONS: Record<ControlsCorner, CSSProperties> = {
+  'top-left': { top: 18, left: 24 },
+  'top-right': { top: 18, right: 60 },
+  'bottom-left': { bottom: 18, left: 24 },
+  'bottom-right': { bottom: 62, right: 24 },
+}
+// The macOS desktop shell overlays the native traffic lights on the window's
+// top-left; a window-level top-left toolbar starts after them, matching the
+// main header's inset instead of sitting under the red/yellow/green buttons.
+const MAC_TRAFFIC_LIGHT_INSET = 90
 const MONO_FONT = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
 
 type DiagramAction = 'copy-source' | 'copy-png' | 'export-png' | 'export-svg' | 'export-html'
@@ -375,8 +400,21 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
   const [fullMode, setFullMode] = useState<FullscreenMode | null>(null)
   const full = fullMode !== null
   const fsPlacement = useFullscreenPlacement(fullMode ?? 'app')
+  // Diagrams have no event id of their own; their source is a stable content
+  // key across the single -> split remount that claims an other-pane request.
+  const fullKey = useMemo(() => fullscreenKey('mermaid', code), [code])
+  const { canOtherPane, openOtherPaneFullscreen } = useOtherPaneFullscreenControl({
+    key: fullKey,
+    full: fullMode,
+    setFull: setFullMode,
+  })
+  const fullscreenItems = [
+    { label: t('fullscreen.pane'), onSelect: () => setFullMode('pane') },
+    ...(canOtherPane ? [{ label: t('fullscreen.otherPane'), onSelect: openOtherPaneFullscreen }] : []),
+  ]
   const [zoomRatio, setZoomRatio] = useState(1)
   const [wheelZoom, setWheelZoom] = useState(() => getProjectStorage(WHEEL_ZOOM_KEY, projectScope) === '1')
+  const [controlsCorner, setControlsCorner] = useState<ControlsCorner>(() => readControlsCorner(projectScope))
   const cmdDown = useMetaKey()
   const [hoverDiagram, setHoverDiagram] = useState(false)
   const [actionState, setActionState] = useState<{ action: DiagramAction; state: 'working' | 'done' | 'error' } | null>(null)
@@ -468,6 +506,19 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
     window.dispatchEvent(new Event(WHEEL_ZOOM_EVENT))
   }
 
+  // Full-screen controls corner, also shared by every diagram in the project.
+  useEffect(() => {
+    const load = () => setControlsCorner(readControlsCorner(projectScope))
+    load()
+    window.addEventListener(CONTROLS_CORNER_EVENT, load)
+    return () => window.removeEventListener(CONTROLS_CORNER_EVENT, load)
+  }, [projectScope])
+  const chooseControlsCorner = (corner: ControlsCorner) => {
+    setControlsCorner(corner)
+    setProjectStorage(CONTROLS_CORNER_KEY, corner, projectScope)
+    window.dispatchEvent(new Event(CONTROLS_CORNER_EVENT))
+  }
+
   const applyZoomAction = useCallback((action: (zoom: Zoom) => void) => {
     const zoom = fullRef.current ? fullZoomRef.current : inlineZoomRef.current
     if (!zoom) return
@@ -509,7 +560,7 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
     setActionState({ action, state: 'working' })
     try {
       if (action === 'copy-source') {
-        await copyPlainText(code)
+        await copyText(code)
       } else {
         const fontFamily = getComputedStyle(document.body).fontFamily || 'sans-serif'
         const options = {
@@ -548,7 +599,7 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
       '```',
     ].join('\n')
     try {
-      await copyPlainText(report)
+      await copyText(report)
       setErrorCopyState('done')
     } catch {
       setErrorCopyState('error')
@@ -594,7 +645,7 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
   // single row of matching pills.
   const btn: CSSProperties = {
     cursor: 'pointer', userSelect: 'none', fontSize: fontSizes.xs, color: colors.textDim,
-    background: 'transparent', border: '1px solid ' + colors.border, borderRadius: 0,
+    background: 'var(--btn-bg, transparent)', border: '1px solid ' + colors.border, borderRadius: 'var(--niq-control-radius)',
     boxSizing: 'border-box', height: 24, padding: '0 8px', lineHeight: 1,
     display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
     whiteSpace: 'nowrap', flexShrink: 0,
@@ -630,9 +681,17 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
   // Theme variables live on the wrapper so both the inline SVG and the
   // full-screen portal inherit them; changing theme repaints without a remount.
   const themeVars = peleThemeVars(colors) as unknown as CSSProperties
+  const fullControlsStyle: CSSProperties = (
+    controlsCorner === 'top-left' && isMacDesktopApp() && fsPlacement?.windowLevel
+      ? { ...CORNER_POSITIONS[controlsCorner], left: MAC_TRAFFIC_LIGHT_INSET }
+      : CORNER_POSITIONS[controlsCorner]
+  )
+  // Full-screen controls carry a solid canvas fill; .seg-tint paints the hover
+  // tint over it, so the diagram behind never shows through a button.
+  const fullButtonBg = colors.bg
   const wheelZoomBtn = (
     <button
-      className="btn-hover"
+      className={'btn-hover' + (full ? ' seg-tint' : '')}
       aria-pressed={wheelZoom}
       data-mermaid-wheel-zoom=""
       onClick={toggleWheelZoom}
@@ -641,7 +700,12 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
         ...btn,
         color: wheelZoom ? colors.accent : colors.textDim,
         borderColor: wheelZoom ? colors.accent : colors.border,
-        background: wheelZoom ? colors.accentBg : 'transparent',
+        background: wheelZoom
+          ? (full ? colors.bg : colors.accentBg)
+          : (full ? fullButtonBg : 'var(--btn-bg, transparent)'),
+        backgroundImage: full && wheelZoom
+          ? `linear-gradient(${colors.accentBg}, ${colors.accentBg})`
+          : undefined,
       }}
     >
       {t('mermaid.wheelZoom')}
@@ -682,6 +746,7 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
       disabled={actionBusy}
       triggerDataAttr="data-mermaid-export"
       menuZIndex={full ? 800 : 300}
+      background={full ? colors.bg : undefined}
     />
   )
   const overflowTrigger = (
@@ -692,6 +757,7 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
       items={overflowItems}
       triggerDataAttr="data-mermaid-overflow"
       menuZIndex={full ? 800 : 300}
+      background={full ? colors.bg : undefined}
       icon={(
         <span aria-hidden="true" style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
           {[0, 1, 2].map(i => (
@@ -701,27 +767,78 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
       )}
     />
   )
-  const zoomControls = (
-    <>
-      <button className="btn-hover" onClick={zoomOut} title={t('mermaid.zoomOut')} style={iconBtn}>{glyph(false)}</button>
-      <span style={pctText}>{Math.round(zoomRatio * 100)}%</span>
-      <button className="btn-hover" onClick={zoomIn} title={t('mermaid.zoomIn')} style={iconBtn}>{glyph(true)}</button>
-      {compactToolbar ? (
-        overflowTrigger
-      ) : (
-        <>
-          <button className="btn-hover" onClick={resetZoom} style={btn}>{t('mermaid.reset')}</button>
-          {wheelZoomBtn}
-        </>
-      )}
-      {actionTrigger}
-    </>
+  // In full screen every control gets its own opaque canvas-coloured fill so
+  // the diagram passing behind never makes it unreadable. Only the percentage
+  // readout carries its fill on the text itself; the buttons use their own
+  // border boxes and the +/- are not joined into one band.
+  const zoomControls = (fullscreen = false) => {
+    const buttonBg = fullscreen ? fullButtonBg : 'var(--btn-bg, transparent)'
+    const buttonClass = 'btn-hover' + (fullscreen ? ' seg-tint' : '')
+    return (
+      <>
+        <button className={buttonClass} onClick={zoomOut} title={t('mermaid.zoomOut')} style={{ ...iconBtn, background: buttonBg }}>{glyph(false)}</button>
+        <span
+          data-mermaid-zoom-percent=""
+          style={fullscreen ? { ...pctText, background: colors.bg } : pctText}
+        >
+          {Math.round(zoomRatio * 100)}%
+        </span>
+        <button className={buttonClass} onClick={zoomIn} title={t('mermaid.zoomIn')} style={{ ...iconBtn, background: buttonBg }}>{glyph(true)}</button>
+        {compactToolbar ? (
+          overflowTrigger
+        ) : (
+          <>
+            <button className={buttonClass} onClick={resetZoom} style={{ ...btn, background: buttonBg }}>{t('mermaid.reset')}</button>
+            {wheelZoomBtn}
+          </>
+        )}
+        {actionTrigger}
+      </>
+    )
+  }
+  // The button's own border is the frame; the icon is only a solid block in
+  // the chosen corner, so there is no second outline inside the button.
+  const cornerIcon = (
+    <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true" style={{ display: 'block' }}>
+      <rect
+        x={controlsCorner.includes('left') ? 1.5 : 7.5}
+        y={controlsCorner.includes('top') ? 1.5 : 7.5}
+        width="5" height="5" fill="currentColor"
+      />
+    </svg>
+  )
+  const cornerLabel = (corner: ControlsCorner) => {
+    switch (corner) {
+      case 'top-left': return t('mermaid.corner.topLeft')
+      case 'top-right': return t('mermaid.corner.topRight')
+      case 'bottom-left': return t('mermaid.corner.bottomLeft')
+      case 'bottom-right': return t('mermaid.corner.bottomRight')
+    }
+  }
+  const positionTrigger = (
+    <MenuButton
+      colors={colors}
+      variant="icon"
+      title={t('mermaid.position')}
+      items={CONTROLS_CORNERS.map((corner) => ({
+        label: cornerLabel(corner),
+        value: controlsCorner === corner ? '✓' : undefined,
+        accent: controlsCorner === corner,
+        onSelect: () => chooseControlsCorner(corner),
+      }))}
+      triggerDataAttr="data-mermaid-position"
+      menuZIndex={800}
+      openOnHover={false}
+      background={colors.bg}
+      icon={cornerIcon}
+    />
   )
 
   return (
     <>
       <div
         data-block=""
+        data-niq-sharp=""
         style={{
           margin: '10px 0', padding: 8,
           border: '1px solid ' + colors.border, borderRadius: 0,
@@ -736,14 +853,14 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
         }}
       >
         <div ref={toolbarRef} style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6, flexWrap: 'wrap' }}>
-          {zoomControls}
+          {zoomControls()}
           <MenuButton
             colors={colors}
             variant="split"
             label={t('mermaid.fullscreen')}
             title={t('mermaid.fullscreen')}
             menuTitle={t('fullscreen.menu')}
-            items={[{ label: t('fullscreen.pane'), onSelect: () => setFullMode('pane') }]}
+            items={fullscreenItems}
             style={{ marginLeft: 'auto' }}
             menuDataAttr="data-fullscreen-menu"
             menuZIndex={full ? 800 : 300}
@@ -763,7 +880,7 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
             // The fitted diagram never exceeds the region (70vh cap), so there
             // are no scrollbars to manage; zoom/pan stay inside Pele.
             position: 'relative',
-            overflow: 'hidden', borderRadius: 0,
+            overflow: 'hidden', borderRadius: 'var(--niq-control-radius)',
             cursor: cmdDown ? 'pointer' : 'grab',
           }}
         >
@@ -829,26 +946,30 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
           </div>
           <div
             data-tauri-drag-region="false"
+            data-mermaid-fullscreen-controls={controlsCorner}
             style={{
-              position: 'absolute', top: 14, right: 18, zIndex: 701,
+              position: 'absolute', ...fullControlsStyle, zIndex: 701,
               display: 'flex', alignItems: 'center', gap: 8,
-              background: colors.bg, padding: '4px 6px', borderRadius: 0,
               ...themeVars,
             }}
           >
-            {zoomControls}
-            <span
-              onClick={() => setFullMode(null)}
-              className="btn-hover"
-              title={t('mermaid.exitFullscreen')}
-              style={{
-                ...btn, cursor: 'pointer', userSelect: 'none',
-                fontSize: fontSizes.sm, color: colors.textDim, background: colors.bg,
-              }}
-            >
-              {'\u2715'}
-            </span>
+            {zoomControls(true)}
+            {positionTrigger}
           </div>
+          <span
+            data-tauri-drag-region="false"
+            onClick={() => setFullMode(null)}
+            className="btn-hover seg-tint"
+            title={t('mermaid.exitFullscreen')}
+            style={{
+              ...btn, position: 'absolute', top: 18, right: 24, zIndex: 702,
+              cursor: 'pointer', userSelect: 'none',
+              fontSize: fontSizes.sm, color: colors.textDim,
+              background: fullButtonBg,
+            }}
+          >
+            {'\u2715'}
+          </span>
           <FullscreenCorner onClose={() => setFullMode(null)} position={fsPlacement.contained ? 'absolute' : 'fixed'} />
         </div>,
         fsPlacement.target,

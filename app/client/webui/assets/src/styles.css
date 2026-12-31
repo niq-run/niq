@@ -1,5 +1,12 @@
 /* One shadow for every floating menu / dropdown / popover / tooltip card. */
-:root { --niq-popup-shadow: 0 8px 24px rgba(0, 0, 0, 0.38); --niq-drawer-shadow: -8px 0 24px rgba(0, 0, 0, 0.38); }
+:root {
+  --niq-popup-shadow: 0 8px 24px rgba(0, 0, 0, 0.38);
+  --niq-drawer-shadow: -8px 0 24px rgba(0, 0, 0, 0.38);
+  /* One corner radius for buttons, fields and compact toolbars (composer,
+     response actions, diagram/table toolbars). Tune this value to restyle
+     all of them together. */
+  --niq-control-radius: 5px;
+}
 
 /* Selected text uses the active scheme's accent as a translucent tint. The
    colour is set on :root from the palette so it also covers portals (menus,
@@ -52,8 +59,8 @@ html, body {
 .md-content code:not(pre code) {
   /* Same reasoning as tables: relative to the body, so it scales with it. */
   padding: 1px 5px; border-radius: 0; font-size: 0.86em;
-  background: var(--niq-md-inline-code-bg, #404040);
-  color: var(--niq-md-inline-code-fg, #e6c7a0);
+  background: var(--niq-md-inline-code-bg, rgba(60, 120, 180, 0.22));
+  color: var(--niq-md-inline-code-fg, #e0e0e0);
 }
 /* Fenced blocks: a single panel, clearly distinct from the inline chip.
    The syntax highlighter renders its own inner <div> (with a white bg in
@@ -87,6 +94,37 @@ html, body {
   box-shadow: none !important;
   padding: 0 !important;
   margin: 0 !important;
+}
+/* Fenced code blocks carry a per-block soft-wrap toggle. The wrapper owns the
+   outer spacing while the <pre> stays the scrollable panel. With wrapping off,
+   long lines keep their natural single-line shape and scroll horizontally. */
+.md-content .md-code-block { position: relative; margin: 8px 0; }
+.md-content .md-code-block > pre { margin: 0; }
+/* The wrap button overlays the code block's top-right corner and stays out of
+   the reading flow until the pointer is over the block (or keyboard focus is
+   inside it). Touch devices, which have no hover, keep it visible. */
+.md-content .md-code-toolbar {
+  position: absolute; top: 6px; right: 6px; z-index: 1;
+  display: flex; justify-content: flex-end;
+  opacity: 0; pointer-events: none;
+  transition: opacity 120ms ease;
+}
+.md-content .md-code-block:hover .md-code-toolbar,
+.md-content .md-code-block:focus-within .md-code-toolbar {
+  opacity: 1; pointer-events: auto;
+}
+@media (hover: none) {
+  .md-content .md-code-toolbar { opacity: 1; pointer-events: auto; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .md-content .md-code-toolbar { transition: none; }
+}
+.md-content .md-code-block[data-wrap="false"] pre,
+.md-content .md-code-block[data-wrap="false"] pre > div,
+.md-content .md-code-block[data-wrap="false"] pre code {
+  white-space: pre !important;
+  word-break: normal !important;
+  overflow-wrap: normal !important;
 }
 /* oneLight paints a light-grey background on many token spans; in light
    mode the block must read as one flat surface, so clear any background its
@@ -167,6 +205,24 @@ html, body {
   text-underline-offset: 2px;
 }
 
+/* Workspace group header title: plain caption text, no underline. */
+.workspace-group-title {
+  text-decoration: none;
+}
+
+/* Workspace branch copy pill: like the avatar badge, a dotted underline on
+   hover signals the click-to-copy affordance. Target the inline label itself:
+   WebKit does not propagate text-decoration from a flex container. */
+.workspace-branch-copy,
+.workspace-branch-copy-label {
+  text-decoration: none;
+}
+.workspace-branch-copy:hover .workspace-branch-copy-label {
+  text-decoration: underline;
+  text-decoration-style: dotted;
+  text-underline-offset: 2px;
+}
+
 /* ── Shared option dropdown rows ── */
 /* Every dropdown option row (the shared Dropdown, and the picker lists that
    render their own rows): one hover band, in both themes. An inline background
@@ -211,6 +267,33 @@ html, body {
    on the accent colour. */
 .section-arrow { color: var(--section-arrow); transition: color 0.12s; }
 .section-header:hover .section-arrow { color: var(--section-arrow-hover); }
+/* Section title spacing participates in the body's height transition, so a
+   collapse does not lose its bottom margin in a single snapped frame. */
+.section-header { transition: margin-bottom 240ms cubic-bezier(0.2, 0, 0, 1); }
+
+/* Project-nav section bodies animate between 0 and their natural height using
+   a grid row track. The child must be allowed to shrink and clip vertically;
+   its horizontal padding leaves room for the rows' full-width hover bands. */
+.sidebar-section-collapse {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 240ms cubic-bezier(0.2, 0, 0, 1), opacity 240ms cubic-bezier(0.2, 0, 0, 1);
+}
+.sidebar-section-collapse[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+.sidebar-section-collapse > * {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+@media (prefers-reduced-motion: reduce) {
+  .section-header { transition: none; }
+  .sidebar-section-collapse { transition: none; }
+}
 
 /* Drag grips (sidebar edge, panel edge, composer's top rule) and the nav swap
    grip brighten through :hover for the same reason, and it keeps the hit area
@@ -246,24 +329,31 @@ html, body {
 .dropdown-opt:hover { background: rgba(128,128,128,0.15) !important; }
 .btn-send:hover { opacity: 0.75; }
 .btn-stop:hover { opacity: 0.75; }
-/* Split send + mode arrow: the left half keeps the send affordance while the
-   right segment is the mode dropdown; each keeps its own rounded outer corner. */
-.btn-send-split-main { border-radius: 4px 0 0 4px !important; }
-.btn-send-split-arrow { border-radius: 0 4px 4px 0 !important; }
 .btn-send-split-arrow:hover { opacity: 0.75; }
 
 /* ── Controls: one small radius ──
-   Fields and buttons share the same 4px corner, so an input + button row has
-   one outline language. Native controls carry their own inline styles from the
-   components (and from future ones), so these rules have to win outright.
-   Containers (cards, dialogs, popovers) keep their own radius decisions.
-   Only real <button> elements are matched: role="button" is also used for
-   clickable rows and collapsible blocks, which are containers, not buttons. */
-input, textarea, select { border-radius: 4px !important; }
-button { border-radius: 4px !important; }
+   Fields and buttons share the same --niq-control-radius corner, so an input +
+   button row has one outline language. Native controls carry their own inline
+   styles from the components (and from future ones), so these rules have to
+   win outright. Containers (cards, dialogs, popovers) keep their own radius
+   decisions. Only real <button> elements are matched: role="button" is also
+   used for clickable rows and collapsible blocks, which are containers, not
+   buttons. */
+input, textarea, select { border-radius: var(--niq-control-radius) !important; }
+button { border-radius: var(--niq-control-radius) !important; }
+/* Pill switches are real <button> elements for direct click handling; opt out
+   of the global button corners so the 18px-tall track stays a pill. */
+button.niq-switch { border-radius: 9px !important; }
 /* Conversation content blocks/controls (tables, Mermaid, full-screen readers)
-   use square corners, overriding the global button rounding. */
-.talk-scroll button, [data-niq-sharp] button { border-radius: 0 !important; }
+   and the composer's controls also use the shared control radius (the
+   `[data-niq-sharp]` marker just lets them share the same native-button rule
+   instead of the default container radius). */
+.talk-scroll button, [data-niq-sharp] button { border-radius: var(--niq-control-radius) !important; }
+/* Split send + mode arrow: the left half keeps the send affordance while the
+   right segment is the mode dropdown. Only the outer corners round, so the
+   two halves still read as one control. */
+[data-niq-sharp] button.btn-send-split-main { border-radius: var(--niq-control-radius) 0 0 var(--niq-control-radius) !important; }
+[data-niq-sharp] button.btn-send-split-arrow { border-radius: 0 var(--niq-control-radius) var(--niq-control-radius) 0 !important; }
 /* A control that is a circle by design (the floating jump-to-bottom arrows):
    the global button rule above must not square it off. */
 button.btn-round { border-radius: 50% !important; }
@@ -362,6 +452,27 @@ button.btn-round { border-radius: 50% !important; }
 .niq-loading-dot:nth-child(3) { animation-delay: 0.32s; }
 @media (prefers-reduced-motion: reduce) {
   .niq-loading-dot { animation-duration: 2.4s; }
+}
+
+/* ── Streaming reply dots ──
+   Three dots at the reply's bottom-left whose background colour sweeps from
+   left to right: each dot is staggered, cycling between a muted and the
+   theme accent colour. */
+@keyframes niq-stream-dot {
+  0%, 100% { background-color: var(--niq-stream-dot-dim, #888); }
+  35% { background-color: var(--niq-stream-dot-hi, #4a8); }
+}
+.niq-stream-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background-color: var(--niq-stream-dot-dim, #888);
+  animation: niq-stream-dot 1.05s ease-in-out infinite;
+}
+.niq-stream-dot:nth-child(2) { animation-delay: 0.14s; }
+.niq-stream-dot:nth-child(3) { animation-delay: 0.28s; }
+@media (prefers-reduced-motion: reduce) {
+  .niq-stream-dot { animation-duration: 2.4s; }
 }
 /* Worker activity: a short themed pill marker at the right edge of the row
    (rate limit / compacting / working). It never shrinks or clips — the name on
@@ -533,39 +644,113 @@ button.btn-round { border-radius: 50% !important; }
   --name-cut: 18px;
 }
 
+/* ── Sidebar activity popover ──
+   Fades and slides slightly out of the sidebar row on hover; the panel stays
+   mounted for the exit transition and is removed once it has faded out.
+   Enter is a keyframe animation, not a closed->open transition: the portal
+   mounts and is measured right before opening, and the browser may skip
+   painting the closed frame, which would make a transition snap open. A
+   keyframe always plays from the faded/offset pose on the first open paint.
+   Reduced-motion users get it instantly. */
+.activity-status-popover {
+  opacity: 0;
+  transform: translate(var(--activity-popover-shift-x, 10px), var(--activity-popover-shift-y, 0px));
+  transition: opacity 180ms cubic-bezier(0.4, 0, 0.2, 1), transform 200ms cubic-bezier(0.4, 0, 0.2, 1);
+  will-change: opacity, transform;
+}
+@keyframes niq-activity-popover-in {
+  from { opacity: 0; transform: translate(var(--activity-popover-shift-x, 10px), var(--activity-popover-shift-y, 0px)); }
+  to { opacity: 1; transform: translate(0, 0); }
+}
+.activity-status-popover[data-state="open"] {
+  opacity: 1;
+  transform: translateY(0);
+  /* `backwards` only fills the first frame. `both`/`forwards` would keep
+     holding opacity 1 after the animation ends, which overrides the closed
+     state and cuts off the exit transition. */
+  animation: niq-activity-popover-in 190ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+  transition: opacity 140ms ease-out, transform 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.activity-status-popover[data-state="closed"] {
+  pointer-events: none;
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .activity-status-popover { transition: none; }
+  .activity-status-popover[data-state="open"] { animation: none; }
+}
+
 /* ── Context-window slider ──
    Drawn as an input-sized bar: the inline background gradient is the filled
-   (selected) portion, and the native range thumb stays invisible so the fill
-   edge alone marks the value. */
-input.context-window-slider {
+   (selected) portion, and the fill edge alone marks the value. The control is
+   a pointer-driven surface (not a native range input) so a drag can start
+   anywhere on the bar on touch screens; touch-action keeps the dialog from
+   scrolling under the finger. */
+.context-window-slider {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.context-window-slider:focus-visible {
+  outline: 2px solid var(--niq-accent, rgb(60, 120, 180));
+  outline-offset: 2px;
+}
+
+/* ── Font-size slider ──
+   The same compact range control used beside the text-size presets: a thin
+   filled track with a round accent thumb. Colours arrive from the palette as
+   CSS variables so every theme gets the matching accent and track. */
+input.niq-font-slider {
   -webkit-appearance: none;
   appearance: none;
+  flex: 1;
+  min-width: 0;
+  height: 18px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
   outline: none;
 }
-input.context-window-slider::-webkit-slider-runnable-track {
-  height: 100%;
-  background: transparent;
+input.niq-font-slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(to right, var(--slider-accent) 0%, var(--slider-accent) var(--slider-fill), var(--slider-track) var(--slider-fill), var(--slider-track) 100%);
 }
-input.context-window-slider::-webkit-slider-thumb {
+input.niq-font-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 1px;
-  height: 100%;
-  background: transparent;
-  border: none;
-  box-shadow: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -5px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  background: var(--slider-accent);
+  border: 2px solid var(--slider-thumb-ring);
 }
-input.context-window-slider::-moz-range-track {
-  height: 100%;
-  background: transparent;
-  border: none;
+input.niq-font-slider:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 3px var(--slider-accent);
 }
-input.context-window-slider::-moz-range-thumb {
-  width: 1px;
-  height: 100%;
-  background: transparent;
-  border: none;
-  box-shadow: none;
+input.niq-font-slider::-moz-range-track {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--slider-track);
+}
+input.niq-font-slider::-moz-range-progress {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--slider-accent);
+}
+input.niq-font-slider::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  background: var(--slider-accent);
+  border: 2px solid var(--slider-thumb-ring);
+}
+input.niq-font-slider:focus-visible::-moz-range-thumb {
+  box-shadow: 0 0 0 3px var(--slider-accent);
 }
 
 /* ── Logo brand font ──
@@ -675,8 +860,10 @@ input[type='checkbox']:disabled {
    While active, a soft accent tint breathes inside the circle; the arrow
    itself stays still and nothing pulses or bounces. */
 .scroll-bottom-btn .scroll-bottom-arrow { display: block; position: relative; z-index: 1; }
-.scroll-bottom-primary,
-.scroll-bottom-split { border-radius: 0 !important; }
+.scroll-bottom-primary { border-radius: 0 !important; }
+/* The split label fills the whole capsule when expanded, so its own hover
+   fill and focus ring must follow the rounded ends. */
+.scroll-bottom-split { border-radius: 18px !important; }
 .scroll-bottom-btn.is-active .scroll-bottom-primary::before {
   content: '';
   position: absolute;
@@ -789,3 +976,11 @@ input[type='checkbox']:disabled {
   .tool-opt-dir { display: none !important; }
 }
 
+
+/* ── File preview controls: the address field and render selector sit inside
+   compact preview chrome, so their focus edge uses the theme accent instead of
+   a native browser ring. ── */
+.file-preview-url-input:focus,
+.file-preview-render-select:focus-visible {
+  border-color: var(--niq-accent, rgb(60, 120, 180)) !important;
+}

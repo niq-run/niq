@@ -12,9 +12,9 @@ import { pushEscape } from '../../components/ui/escapeStack'
 
 export default function ScrollToBottomButton({ onClick, onSplitOpen, splitOpenLabel, title, colors, bottom = 12, active = false, unread = false }: {
   onClick: () => void
-  // Optional split action: right-click morphs the circle into a right-growing
-  // capsule carrying the split action, Cmd/Ctrl+click runs it directly, so the
-  // reader can keep their place and watch new messages in a second pane.
+  // Optional split action: right-click swaps the circle for a centered capsule
+  // carrying only the split action (no arrow), Cmd/Ctrl+click runs it directly,
+  // so the reader can keep their place and watch new messages in a second pane.
   onSplitOpen?: () => void
   splitOpenLabel?: string
   title: string
@@ -68,16 +68,19 @@ export default function ScrollToBottomButton({ onClick, onSplitOpen, splitOpenLa
       data-unread={unread ? '' : undefined}
       data-expanded={expanded ? '' : undefined}
       style={{
-        // Anchor the circle's left edge at its original position: the pill
-        // grows only to the right, leaving the arrow where the reader saw it.
-        position: 'absolute', bottom, left: 'calc(50% - 18px)',
+        // Stay centered: the circle becomes a symmetric capsule that grows
+        // from the middle instead of shifting to the right.
+        position: 'absolute', bottom, left: '50%', transform: 'translateX(-50%)',
         width: 'max-content', height: 36, boxSizing: 'border-box',
-        borderRadius: expanded ? '18px 0 0 18px' : 18,
+        // Closed circle or expanded capsule, both ends stay fully rounded. Do
+        // not clip the root: the unread dot sits on the ring's outer edge and
+        // must stay visible; the split button clips its own hover fill instead.
+        borderRadius: 18,
         border: '1px solid ' + (active ? colors.accent : colors.border),
         background: colors.bg,
         boxShadow: '0 2px 8px rgba(0,0,0,0.25)', zIndex: 5,
         display: 'inline-flex', alignItems: 'stretch',
-        transition: 'border-radius 180ms ease',
+        userSelect: 'none', WebkitUserSelect: 'none',
         ['--niq-scroll-bg' as string]: colors.bg,
       } as CSSProperties}
     >
@@ -97,15 +100,22 @@ export default function ScrollToBottomButton({ onClick, onSplitOpen, splitOpenLa
         aria-label={title}
         aria-haspopup={hasSplit ? 'menu' : undefined}
         aria-expanded={hasSplit ? expanded : undefined}
+        aria-hidden={expanded || undefined}
+        tabIndex={expanded ? -1 : 0}
         className="scroll-bottom-primary"
         style={{
-          position: 'relative', width: 34, height: '100%', flex: '0 0 34px',
-          padding: 0, border: 'none', background: 'transparent',
+          position: 'relative', height: '100%',
+          // Collapse to zero width in place instead of unmounting: the arrow
+          // slides out while the label slides in, so the morph stays continuous.
+          width: expanded ? 0 : 34, flex: expanded ? '0 0 0px' : '0 0 34px',
+          padding: 0, border: 'none', background: 'transparent', overflow: 'hidden',
+          opacity: expanded ? 0 : 1,
+          pointerEvents: expanded ? 'none' : 'auto',
           color: active ? colors.accent : colors.textDim,
           cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
+          transition: 'width 180ms ease, flex-basis 180ms ease, opacity 120ms ease',
         }}
       >
-        {unread && <span className="scroll-bottom-unread" aria-hidden="true" />}
         {/* Drawn arrow — glyph baselines sit off-center in the mono font. */}
         <svg className="scroll-bottom-arrow" width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
           <path d="M7 2v9M3.2 7.6 7 11.4 10.8 7.6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
@@ -124,8 +134,10 @@ export default function ScrollToBottomButton({ onClick, onSplitOpen, splitOpenLa
           tabIndex={expanded ? 0 : -1}
           aria-hidden={!expanded}
           className="btn-hover scroll-bottom-split"
+          onMouseDown={(e) => e.preventDefault()}
           style={{
             width: 'max-content', minWidth: 0, height: '100%', display: 'flex', alignItems: 'center', whiteSpace: 'nowrap',
+            userSelect: 'none', WebkitUserSelect: 'none',
             // width auto + max-width animates the action strip open from the
             // circle's right edge and lets the pill hug the translated label.
             maxWidth: expanded ? 180 : 0, padding: expanded ? '0 12px' : 0,
@@ -139,6 +151,7 @@ export default function ScrollToBottomButton({ onClick, onSplitOpen, splitOpenLa
           {splitOpenLabel}
         </button>
       )}
+      {unread && !expanded && <span className="scroll-bottom-unread" aria-hidden="true" />}
     </div>
   )
 }

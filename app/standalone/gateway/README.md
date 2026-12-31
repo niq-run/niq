@@ -50,22 +50,33 @@ request from `p.Ports.WebUI`, so a restart on another port is picked up at once.
 The prefix is stripped, the query preserved, `X-Forwarded-*` set, and SSE stays
 unbuffered. An unknown id is a 404; no assigned port is a 502.
 
-## Basic auth and where the credential lives
+## Credentials and where they live
 
-Auth is opt-in and gates only non-loopback peers: `127.0.0.0/8` and `::1`
-always pass, so a local browser never sees a prompt. `StartupAuth` persists an
-`Options.Auth` spec (`user:pass`, or a bare password with user `niq`) or loads
-it from `store.AuthConfigPath()` (`<niq root>/gateway/host/auth.json`, `0600`). A
-non-loopback bind with no credentials starts anyway and logs a warning naming
-the file; `Run` repeats it on stderr. Comparison is constant-time.
+The credential module (`app/standalone/gateway/auth`) owns two files under
+`<niq root>/gateway/inbound/auth/`:
 
-API tokens (`gateway/host/tokens.json`, digests only) are the programmatic
-counterpart: a caller presents `Authorization: Bearer <token>`, or a browser
-that cannot attach headers to a navigation or an `EventSource` signs in at
-`/login` and carries the token as the HttpOnly `niq_token` cookie. Both paths
-are checked against the same store, so revoking or rotating a token drops its
-sessions immediately. The desktop shell uses the cookie path for a remote,
-token-protected gateway.
+- `client.json` — gateway callers: `kind="basic"` (operator Basic Auth,
+  configured by `StartupAuth`/`Options.Auth`) and `kind="token"` (global API
+  tokens, digest only). Legacy `gateway/inbound/auth.json` + `tokens.json` are
+  not auto-migrated; configure the new file (or use `niq token` / `--auth`).
+- `worker.json` — project-scoped external worker credentials. Each record binds
+  `project_id + worker_id` and stores only a SHA-256 digest; ephemeral records
+  live in gateway memory and are revoked on `worker.gone`. Legacy credentials
+  left in project `identities.json` / `workers.json` are dropped, not migrated.
+
+Client auth is opt-in and gates only non-loopback peers (`127.0.0.0/8` and
+`::1` pass), so a local browser/control call never sees a prompt. Programmatic
+clients use `Authorization: Bearer <token>` or the `/login` HttpOnly cookie
+(`niq_token`); revoking/rotating drops sessions immediately.
+
+`/p/{id}/bus/*` is authenticated separately as the worker realm: the gateway
+accepts a worker credential (Bearer, or legacy query/body credential), verifies
+the project binding, injects trusted `X-Niq-Worker-ID`, and proxies to the
+project's loopback-only bus. Revoking a credential closes matching active SSE
+streams. Loopback control endpoints (`/internal/projects/{id}/worker-credentials`)
+let local project processes issue/revoke worker credentials without a service
+credential; client control endpoints (`/api/projects/{id}/worker-credentials`)
+expose the same lifecycle to the WebUI/API.
 
 ## Binding, and `PortInUseError`
 
@@ -90,7 +101,9 @@ which UI is mounted or whether the caller is a browser.
 | `auth.go` | `AuthConfig` persistence, `StartupAuth` and its warning, `ParseAuthSpec`, `BasicAuth`, the loopback bypass, constant-time comparison, and the shared gate that also accepts a token cookie. |
 | `tokens.go` | The named API-token store (digests only), mint/verify/revoke, and out-of-band reloads. |
 | `session.go` / `login.go` | Signed basic-auth session cookies and the form that plants either a session or a token cookie. |
-| `proxy.go` | The `/p/` prefix, the per-request `proxyTarget`, prefix strip, X-Forwarded, SSE flush, and the bundle-before-proxy rule with its 404/502 answers. |
+| `proxy.go` | The `/p/` prefix, the per-request `proxyTarget`, prefix strip, X-Forwarded, SSE flush, bundle-before-proxy rules, and gateway worker auth for `/p/{id}/bus/*`. |
+| `worker_credentials.go` | Worker credential control APIs (client + loopback internal), session tracking, revocation stream shutdown. |
+| `auth/` | Single credential module: `client.json` / `worker.json` stores, issue/verify/revoke/rotate, loopback HTTP client; legacy-file parsing lives in `store/migrate` rather than here. |
 | `projects.go` | Project handlers: list, server-side directory picker, link, create-and-start, start, stop, restart. |
 | `providers.go` | `GET`/`PUT /api/providers`: verbatim read (or `provider.Example` when absent), name validation, whole-file replace. |
 | `templates.go` | Template CRUD, zip import with a size cap, project→template preview, and the `writeTemplate` helper. |
@@ -108,5 +121,5 @@ which UI is mounted or whether the caller is a browser.
   its persisted ports, not by process parentage.
 - Non-`/api/` paths under `/p/{id}/` are never proxied; they come from the bundle.
 - A proxied request re-reads the upstream port each time.
-- Loopback is always unauthenticated; credentials gate only remote peers.
+- Loopback control calls are trusted; client credentials gate only remote peers, and `/p/{id}/bus/*` always verifies a worker credential (loopback included).
 - No non-test file imports a UI bundle or `project/api`.

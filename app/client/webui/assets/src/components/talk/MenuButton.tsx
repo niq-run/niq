@@ -3,11 +3,13 @@
 //   - split: primary action + hairline + arrow that opens the menu
 //   - single: labelled button with a trailing chevron
 //   - icon: square icon button
-// Split/single menus open on hover only when the pointer is over their
-// dropdown arrow (or the whole icon trigger); hovering the primary label does
-// not open the menu. Clicks still toggle for touch/keyboard users; menus are
-// right-aligned to the trigger with square corners, and only one is open.
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
+// Single menus open on hover anywhere over the button (the Mermaid export/copy
+// control); split menus open on hover only over their dropdown arrow, so
+// hovering the primary action does not cover it with a menu. Icon menus open on
+// hover over the icon. Only mouse hover opens a menu: touch taps toggle via
+// click (touch pointerenter would otherwise open and close in one tap). Menus
+// are right-aligned to the trigger, share the control radius, and only one is open.
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent, type ReactNode } from 'react'
 import { fontSizes, type Palette } from '../../theme'
 import PopupMenu, { type PopupMenuItem } from '../ui/PopupMenu'
 import { pushEscape } from '../ui/escapeStack'
@@ -28,6 +30,15 @@ export interface MenuButtonProps {
   triggerDataAttr?: string
   menuDataAttr?: string
   menuZIndex?: number
+  // Default true: single/icon buttons open their menu on mouse hover.
+  // Set false for click-only menus (e.g. a position chooser).
+  openOnHover?: boolean
+  // Solid fill behind the trigger (full-screen toolbars pass the canvas colour
+  // so controls stay legible over the diagram); hover tints over it via .seg-tint.
+  background?: string
+  // Split controls can render as inline text actions with a trailing arrow
+  // instead of the bordered pill (the reply header action row).
+  textStyle?: boolean
   style?: CSSProperties
 }
 
@@ -39,7 +50,8 @@ const CHEVRON = (
 
 export default function MenuButton({
   colors, title, menuTitle, items, variant = 'split', label, labelColor, icon, disabled = false,
-  onPrimary, triggerDataAttr, menuDataAttr = 'data-fullscreen-menu', menuZIndex = 300, style,
+  onPrimary, triggerDataAttr, menuDataAttr = 'data-fullscreen-menu', menuZIndex = 300,
+  openOnHover = true, background = 'transparent', textStyle = false, style,
 }: MenuButtonProps) {
   const ownerRef = useRef(Symbol('menu-button'))
   const triggerRef = useRef<HTMLSpanElement>(null)
@@ -67,6 +79,9 @@ export default function MenuButton({
     activeMenu = { owner: ownerRef.current, close: closeRef.current }
   }, [disabled])
 
+  const hoverOpen = (e: PointerEvent) => {
+    if (e.pointerType === 'mouse') openMenu()
+  }
   const keepOpen = () => { if (open) window.clearTimeout(closeTimerRef.current) }
   const scheduleClose = () => {
     window.clearTimeout(closeTimerRef.current)
@@ -87,46 +102,62 @@ export default function MenuButton({
     if (activeMenu?.owner === ownerRef.current) activeMenu = null
   }, [])
 
+  // A solid toolbar fill keeps its opaque colour while hovered; the hover tint
+  // is painted over it by .seg-tint's inset shadow instead of replacing it.
+  const solid = background !== 'transparent'
+  const triggerClass = 'btn-hover' + (solid ? ' seg-tint' : '')
+  const triggerBg = (open: boolean) => (solid
+    ? { backgroundColor: open ? colors.bgLight : background }
+    : { background: open ? colors.bgLight : 'var(--btn-bg, transparent)' })
   const segment: CSSProperties = {
     display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
     height: '100%', margin: 0, border: 'none', padding: 0,
-    background: 'var(--btn-bg, transparent)', color: colors.textDim,
+    color: colors.textDim,
     fontFamily: 'inherit', fontSize: fontSizes.xs, lineHeight: 1,
     whiteSpace: 'nowrap', cursor: disabled ? 'default' : 'pointer', flexShrink: 0,
   }
   const dataAttr = (name?: string) => (name ? { [name]: '' } : null)
+  const textSplit = variant === 'split' && textStyle
 
   return (
     <span
       ref={triggerRef}
       onMouseLeave={scheduleClose}
-      style={{ display: 'inline-flex', alignItems: 'stretch', flexShrink: 0, ...style }}
+      style={{ display: 'inline-flex', alignItems: textSplit ? 'center' : 'stretch', flexShrink: 0, ...style }}
     >
       {variant === 'split' ? (
         <span style={{
-          display: 'inline-flex', alignItems: 'stretch', flexShrink: 0,
-          boxSizing: 'border-box', height: 24,
-          border: '1px solid ' + colors.border, borderRadius: 0,
-          overflow: 'hidden',
+          display: 'inline-flex', alignItems: textSplit ? 'center' : 'stretch', flexShrink: 0,
+          boxSizing: 'border-box', height: textSplit ? 18 : 24,
+          ...(textSplit
+            ? { gap: 1 }
+            : { border: '1px solid ' + colors.border, borderRadius: 'var(--niq-control-radius)', overflow: 'hidden' }),
         }}>
           <button
             type="button"
-            className="btn-hover"
+            className={triggerClass}
             onClick={(e) => { closeMenu(); onPrimary?.(e) }}
             title={title}
             disabled={disabled}
-            style={{ ...segment, padding: '0 8px', color: labelColor ?? colors.textDim, opacity: disabled ? 0.6 : 1 }}
+            style={{
+              ...segment,
+              ...triggerBg(false),
+              padding: textSplit ? '0 4px' : '0 8px',
+              borderRadius: textSplit ? 'var(--niq-control-radius)' : undefined,
+              color: labelColor ?? colors.textDim,
+              opacity: disabled ? 0.6 : 1,
+            }}
           >
             {label}
           </button>
-          <span aria-hidden="true" style={{ width: 1, flexShrink: 0, alignSelf: 'stretch', background: colors.border }} />
+          {!textSplit && <span aria-hidden="true" style={{ width: 1, flexShrink: 0, alignSelf: 'stretch', background: colors.border }} />}
           <button
             type="button"
-            className="btn-hover"
+            className={triggerClass}
             {...dataAttr(menuDataAttr)}
             aria-haspopup="menu"
             aria-expanded={open}
-            onMouseEnter={openMenu}
+            onPointerEnter={openOnHover ? hoverOpen : undefined}
             onMouseDown={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation()
@@ -135,8 +166,9 @@ export default function MenuButton({
             }}
             title={menuTitle ?? title}
             style={{
-              ...segment, width: 22,
-              background: open ? colors.bgLight : 'var(--btn-bg, transparent)',
+              ...segment, ...triggerBg(open),
+              width: textSplit ? 16 : 22,
+              borderRadius: textSplit ? 'var(--niq-control-radius)' : undefined,
               color: open ? colors.text : colors.textDim,
             }}
           >
@@ -146,12 +178,12 @@ export default function MenuButton({
       ) : (
         <button
           type="button"
-          className="btn-hover"
+          className={triggerClass}
           {...dataAttr(triggerDataAttr)}
           aria-haspopup="menu"
           aria-expanded={open}
           disabled={disabled}
-          onMouseEnter={variant === 'icon' ? openMenu : undefined}
+          onPointerEnter={openOnHover && (variant === 'icon' || variant === 'single') ? hoverOpen : undefined}
           onMouseDown={(e) => e.stopPropagation()}
           onClick={(e) => {
             e.stopPropagation()
@@ -162,13 +194,13 @@ export default function MenuButton({
           title={title}
           style={{
             ...segment,
+            ...triggerBg(open),
             height: 24, boxSizing: 'border-box',
-            border: '1px solid ' + colors.border, borderRadius: 0,
+            border: '1px solid ' + colors.border, borderRadius: 'var(--niq-control-radius)',
             padding: variant === 'icon' ? 0 : '0 8px',
             width: variant === 'icon' ? 24 : undefined,
             gap: 4,
             color: open ? colors.text : (labelColor ?? colors.textDim),
-            background: open ? colors.bgLight : 'var(--btn-bg, transparent)',
             opacity: disabled ? 0.6 : 1,
           }}
         >
@@ -177,7 +209,6 @@ export default function MenuButton({
               {label}
               <span
                 aria-hidden="true"
-                onMouseEnter={openMenu}
                 style={{ display: 'inline-flex', alignItems: 'center', flexShrink: 0 }}
               >
                 {icon ?? CHEVRON}
@@ -192,7 +223,7 @@ export default function MenuButton({
           x={anchor.x}
           y={anchor.y}
           align="right"
-          radius={0}
+          radius="var(--niq-control-radius)"
           items={items}
           onMouseEnter={keepOpen}
           onMouseLeave={scheduleClose}

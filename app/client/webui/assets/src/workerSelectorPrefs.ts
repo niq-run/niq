@@ -14,9 +14,15 @@ export type WorkerGrouping = 'none' | 'workspace' | 'tag'
 /** How the sidebar orders its worker rows: the user's drag order, or the
  *  server's last_active_at stamp (most recently active first). */
 export type WorkerSortMode = 'manual' | 'active'
-/** What the row's trailing auxiliary slot shows: nothing, the worker id, or
- *  the last-active time rendered as a relative age. */
+/** What a row's auxiliary info shows: nothing, the worker id, or the
+ *  last-active time rendered as a relative age. */
 export type WorkerRowAux = 'none' | 'id' | 'active'
+/** Sidebar worker row layout: one compact line, or two lines with the
+ *  configured auxiliary info on the second line (left and right). */
+export type WorkerRowLayout = 'single' | 'double'
+/** How the two second-line auxiliary items are aligned: split to the two ends
+ *  of the row, or both packed left in order. */
+export type WorkerRowAuxAlign = 'ends' | 'left'
 
 export interface WorkerFilter {
   /** Free-text filter over id / label / type / description / tags. */
@@ -31,10 +37,23 @@ export interface WorkerFilter {
   /** The sidebar's grouping (default none). A display option, so it stays out
    *  of workerFilterActive. */
   groupBy?: WorkerGrouping
-  /** Trailing auxiliary info beside the worker name (default none): nothing,
-   *  id, or relative last-active time. A display option, so it stays out of
-   *  workerFilterActive. `showId` is the legacy boolean this replaced. */
+  /** Show the workspace worker's current git branch in its group header
+   *  (default true). A display option, so it stays out of workerFilterActive. */
+  showWorkspaceBranch?: boolean
+  /** Trailing auxiliary info beside the worker name in single-line layout
+   *  (default none): nothing, id, or relative last-active time. A display
+   *  option, so it stays out of workerFilterActive. `showId` is the legacy
+   *  boolean this replaced. */
   rowAux?: WorkerRowAux
+  /** Row layout (default double): two lines puts the auxiliary info under
+   *  the name instead of beside it. A display option. */
+  rowLayout?: WorkerRowLayout
+  /** Auxiliary info on the left / right of the second line in double layout. */
+  rowAuxLeft?: WorkerRowAux
+  rowAuxRight?: WorkerRowAux
+  /** Second-line auxiliary alignment (default ends): split between the two
+   *  ends, or both left-aligned in order. */
+  rowAuxAlign?: WorkerRowAuxAlign
   /** @deprecated use rowAux; kept only to migrate old saved filters. */
   showId?: boolean
   /** Row ordering (default manual): the persisted drag order, or last_active_at
@@ -48,7 +67,12 @@ export const DEFAULT_WORKER_FILTER: WorkerFilter = {
   online: 'online',
   groupByTag: true,
   groupBy: 'none',
+  showWorkspaceBranch: true,
   rowAux: 'none',
+  rowLayout: 'double',
+  rowAuxLeft: 'id',
+  rowAuxRight: 'active',
+  rowAuxAlign: 'ends',
   sortBy: 'manual',
 }
 
@@ -60,6 +84,10 @@ const GROUP_ORDER_KEY = 'niq-sidebar-group-order'
 
 function isOnlineFilter(v: unknown): v is WorkerOnlineFilter {
   return v === '' || v === 'online' || v === 'offline'
+}
+
+function isRowAux(v: unknown): v is WorkerRowAux {
+  return v === 'none' || v === 'id' || v === 'active'
 }
 
 function emptyFilter(): WorkerFilter {
@@ -80,9 +108,14 @@ export function normalizeWorkerFilter(parsed: Partial<WorkerFilter> | null | und
     groupBy: parsed.groupBy === 'workspace' || parsed.groupBy === 'tag' || parsed.groupBy === 'none'
       ? parsed.groupBy
       : (parsed as { groupByWorkspace?: unknown }).groupByWorkspace === true ? 'workspace' : 'none',
+    showWorkspaceBranch: typeof parsed.showWorkspaceBranch === 'boolean' ? parsed.showWorkspaceBranch : true,
     rowAux: parsed.rowAux === 'id' || parsed.rowAux === 'active'
       ? parsed.rowAux
       : parsed.showId === true ? 'id' : 'none',
+    rowLayout: parsed.rowLayout === 'single' ? 'single' : 'double',
+    rowAuxLeft: isRowAux(parsed.rowAuxLeft) ? parsed.rowAuxLeft : 'id',
+    rowAuxRight: isRowAux(parsed.rowAuxRight) ? parsed.rowAuxRight : 'active',
+    rowAuxAlign: parsed.rowAuxAlign === 'left' ? 'left' : 'ends',
     sortBy: parsed.sortBy === 'active' ? 'active' : 'manual',
   }
 }
@@ -101,7 +134,12 @@ export function workerFiltersEqual(a: WorkerFilter, b: WorkerFilter): boolean {
     x.online === y.online &&
     x.groupByTag === y.groupByTag &&
     x.groupBy === y.groupBy &&
+    x.showWorkspaceBranch === y.showWorkspaceBranch &&
     x.rowAux === y.rowAux &&
+    x.rowLayout === y.rowLayout &&
+    x.rowAuxLeft === y.rowAuxLeft &&
+    x.rowAuxRight === y.rowAuxRight &&
+    x.rowAuxAlign === y.rowAuxAlign &&
     x.sortBy === y.sortBy &&
     ax.length === ay.length &&
     ax.every((tag, i) => tag === ay[i])

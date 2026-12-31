@@ -12,10 +12,12 @@ import { isMacOS } from './shortcuts'
 // (fields, buttons, switches) stay at 4.
 export const POPUP_RADIUS = 8
 
-// One timing/easing for the sidebar slide, the persistent toggle and the
-// header title reflow so all three start and finish on the same frame.
-export const SIDEBAR_SLIDE_MS = 220
-export const SIDEBAR_SLIDE_EASE = 'cubic-bezier(0.4, 0, 0.2, 1)'
+// One timing/easing for the sidebar slide, its synced fade, the persistent
+// toggle and the header title reflow so all of them start and finish on the
+// same frame. 320ms gives the panel time to glide and fade without feeling
+// slow; the emphasized ease-out starts moving on the click and settles gently.
+export const SIDEBAR_SLIDE_MS = 320
+export const SIDEBAR_SLIDE_EASE = 'cubic-bezier(0.2, 0, 0, 1)'
 
 export const VIEW_HEADER_HEIGHT = 56
 // macOS desktop uses a compact header (half height) so it can sit under the
@@ -262,6 +264,87 @@ const lightPalette: Palette = {
   },
 }
 
+// ── Theme variables ──
+// A scheme may expose a small schema of adjustable variables in addition to
+// its palette. They are rendered as controls in the theme flyout and exposed
+// to the scheme's own CSS as `--niq-var-<key>` custom properties (booleans as
+// 1/0, numbers as unitless numbers, enums as their value string).
+export type ThemeVarDef =
+  | {
+      key: string
+      type: 'boolean'
+      labelKey: string
+      hintKey?: string
+      default: boolean
+    }
+  | {
+      key: string
+      type: 'number'
+      labelKey: string
+      hintKey?: string
+      default: number
+      min: number
+      max: number
+      step?: number
+      unit?: string
+    }
+  | {
+      key: string
+      type: 'enum'
+      labelKey: string
+      hintKey?: string
+      default: string
+      options: { value: string; labelKey: string; hintKey?: string }[]
+    }
+export type ThemeVarSchema = ThemeVarDef[]
+export type ThemeVarValue = boolean | number | string
+export type ThemeVarValues = Record<string, ThemeVarValue>
+
+function normalizeThemeVar(def: ThemeVarDef, raw: unknown): ThemeVarValue | undefined {
+  if (def.type === 'boolean') return typeof raw === 'boolean' ? raw : undefined
+  if (def.type === 'number') {
+    if (typeof raw !== 'number' || !Number.isFinite(raw)) return undefined
+    const step = def.step && def.step > 0 ? def.step : 0
+    const snapped = step ? Math.round((raw - def.min) / step) * step + def.min : raw
+    return Math.min(def.max, Math.max(def.min, snapped))
+  }
+  if (typeof raw === 'string' && def.options.some((o) => o.value === raw)) return raw
+  return undefined
+}
+
+// resolveThemeVars returns every schema key, falling back to its default for
+// missing or malformed stored values.
+export function resolveThemeVars(schema: ThemeVarSchema | undefined, raw?: ThemeVarValues): ThemeVarValues {
+  const out: ThemeVarValues = {}
+  if (!schema) return out
+  for (const def of schema) {
+    const value = normalizeThemeVar(def, raw?.[def.key])
+    out[def.key] = value === undefined ? def.default : value
+  }
+  return out
+}
+
+function parseStoredThemeVars(schema: ThemeVarSchema | undefined, raw: unknown): ThemeVarValues {
+  const out: ThemeVarValues = {}
+  if (!schema || !raw || typeof raw !== 'object' || Array.isArray(raw)) return out
+  for (const def of schema) {
+    const value = normalizeThemeVar(def, (raw as Record<string, unknown>)[def.key])
+    if (value !== undefined) out[def.key] = value
+  }
+  return out
+}
+
+function themeVarCss(schema: ThemeVarSchema | undefined, values: ThemeVarValues): string {
+  if (!schema || schema.length === 0) return ''
+  const lines = schema.map((def) => {
+    const value = values[def.key] ?? def.default
+    const cssValue = typeof value === 'boolean' ? (value ? '1' : '0') : String(value)
+    const safeKey = def.key.replace(/[^a-zA-Z0-9_-]/g, '-')
+    return `  --niq-var-${safeKey}: ${cssValue};`
+  })
+  return `:root {\n${lines.join('\n')}\n}`
+}
+
 // ── Color schemes ──
 // A color scheme is one complete palette (dark or light). Several built-in
 // accents ship in each group; hover previews a scheme globally and clicking
@@ -285,6 +368,9 @@ export interface ColorScheme {
   // Optional switchable surface texture (e.g. Hextech's blueprint grid). It is
   // injected alongside `css` only while the global texture option is on.
   textureCss?: string
+  // Schema of user-adjustable variables. Values are stored per scheme and are
+  // exposed to `css` as --niq-var-<key> custom properties.
+  varsSchema?: ThemeVarSchema
 }
 
 // Palette fields the scheme editor exposes. The first few are surfaced as the
@@ -312,7 +398,7 @@ type SchemeExtraKey =
   | 'eventType' | 'typeTag' | 'usage'
 
 type SchemeVariant = {
-  key: 'blue' | 'classic' | 'carbon' | 'solarized' | 'desert' | 'github' | 'monokai' | 'cobalt2' | 'ayu' | 'one' | 'gruvbox' | 'dracula' | 'nord' | 'tokyoNight' | 'catppuccin' | 'terminal' | 'niqcrt' | 'vscode2026' | 'hextech' | 'hextechLight' | 'zaun' | 'piltover'
+  key: 'blue' | 'classic' | 'carbon' | 'solarized' | 'desert' | 'github' | 'monokai' | 'cobalt2' | 'ayu' | 'one' | 'gruvbox' | 'dracula' | 'nord' | 'tokyoNight' | 'catppuccin' | 'terminal' | 'niqcrt' | 'niqcrtLight' | 'vscode2026' | 'hextech' | 'hextechLight' | 'zaun' | 'piltover'
   // Optional distinct labels for the dark / light members (e.g. One Dark and
   // One Light share a family key but read as their own names).
   darkLabelKey?: string
@@ -334,6 +420,8 @@ type SchemeVariant = {
   css?: string
   // Switchable texture layer (see ColorScheme.textureCss).
   textureCss?: string
+  // Adjustable variable schema (see ColorScheme.varsSchema).
+  varsSchema?: ThemeVarSchema
 }
 
 const DARK_BASE_SURFACE: SurfaceTint = {
@@ -354,18 +442,46 @@ const LIGHT_BASE_SURFACE: SurfaceTint = {
 // Classic presets. Each scheme tunes both the accent and the neutral surfaces
 // (sidebar/inputBg, content canvas/bg, panels, borders, detail cards), with
 // light and dark members of the same family under their groups.
-// crtCss is the shared CRT treatment (Terminal and niq CRT): a phosphor glow
-// on the characters, scanlines plus a vignette over the whole app, an in-reply
-// bloom and the power-on entry animation. Only the glow takes the scheme's own
-// accent, so the same tube can wear green phosphor or the niq blue.
-function crtCss(r: number, g: number, b: number): string {
+// crtCss is the shared CRT treatment (Terminal, niq CRT and niq CRT Light):
+// a phosphor glow on the characters, scanlines plus a four-corner falloff and
+// edge vignette over the whole app, an in-reply bloom and the power-on entry
+// animation. Only the glow takes the scheme's own accent, so the same tube can
+// wear green phosphor or the niq blue. The light variant uses an ink-blue
+// shadow so the darkened corners read as glass falloff rather than dirt.
+function crtCss(r: number, g: number, b: number, light = false): string {
   const glow = (a: number) => `rgba(${r}, ${g}, ${b}, ${a})`
+  const ink = light ? '24, 44, 72' : '0, 0, 0'
+  // Alphas below are tuned for the default intensity of 100% (see
+  // CRT_VAR_SCHEMA), so the untouched theme matches the original CRT look.
+  const scan = light ? 0.095 : 0.15
+  const corner = light ? 0.28 : 0.58
+  const edge = light ? 0.155 : 0.43
+  const edgeStart = light ? 62 : 60
+  const scanStrength = 'var(--niq-var-scanlines, 100)'
+  const shadowStrength = 'var(--niq-var-vignette, 100)'
   return `
-.app-shell { text-shadow: 0 0 8px ${glow(0.22)}; }
-/* The tube itself: scanlines and a vignette that darkens the edges. It hangs
-   on body rather than .app-shell: .app-shell is a stacking context
-   (position: relative; z-index: 1), while menus/modals/pickers portal to
-   document.body -- an ::after inside .app-shell would paint underneath them. */
+.app-shell { text-shadow: 0 0 ${light ? 6 : 8}px ${glow(light ? 0.10 : 0.22)}; }
+/* The tube itself: half-pixel scanlines and a vignette that darkens the
+   corners. They hang on body rather than .app-shell: .app-shell is a stacking
+   context (position: relative; z-index: 1), while menus/modals/pickers portal
+   to document.body -- pseudo-elements inside .app-shell would paint underneath
+   them. The two layers are separate so the theme variables can scale each
+   intensity independently. */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 9999;
+  background: repeating-linear-gradient(
+    to bottom,
+    rgba(${ink}, ${scan}) 0px,
+    rgba(${ink}, ${scan}) 0.5px,
+    transparent 0.5px,
+    transparent 3px
+  );
+  opacity: calc(${scanStrength} * 0.007);
+}
 body::after {
   content: '';
   position: fixed;
@@ -373,15 +489,14 @@ body::after {
   pointer-events: none;
   z-index: 9999;
   background:
-    repeating-linear-gradient(
-      to bottom,
-      rgba(0, 0, 0, 0.22) 0px,
-      rgba(0, 0, 0, 0.22) 1px,
-      transparent 1px,
-      transparent 3px
-    ),
-    radial-gradient(ellipse at 50% 45%, transparent 58%, rgba(0, 0, 0, 0.42) 100%);
-  opacity: 0.9;
+    /* Four corner falloffs give the tube its darkened corners; the edge
+       vignette below is softer so the corners, not the sides, dominate. */
+    radial-gradient(ellipse 42% 46% at 0% 0%, rgba(${ink}, ${corner}), transparent 78%),
+    radial-gradient(ellipse 42% 46% at 100% 0%, rgba(${ink}, ${corner}), transparent 78%),
+    radial-gradient(ellipse 42% 46% at 0% 100%, rgba(${ink}, ${corner}), transparent 78%),
+    radial-gradient(ellipse 42% 46% at 100% 100%, rgba(${ink}, ${corner}), transparent 78%),
+    radial-gradient(ellipse at 50% 45%, transparent ${edgeStart}%, rgba(${ink}, ${edge}) 100%);
+  opacity: calc(${shadowStrength} * 0.007);
 }
 /* Switching conversations: instead of the default fade, the picture comes
    back like a CRT warming up -- a bright line in the middle that opens into
@@ -391,16 +506,16 @@ body::after {
   0% {
     clip-path: inset(49.8% 0 49.8% 0);
     opacity: 0.5;
-    filter: brightness(3);
+    filter: brightness(${light ? 1.8 : 3});
   }
   30% {
     clip-path: inset(48% 0 48% 0);
     opacity: 1;
-    filter: brightness(2.4);
+    filter: brightness(${light ? 1.45 : 2.4});
   }
   65% {
     clip-path: inset(12% 0 12% 0);
-    filter: brightness(1.5);
+    filter: brightness(${light ? 1.15 : 1.5});
   }
   100% {
     clip-path: inset(0 0 0 0);
@@ -418,14 +533,41 @@ body::after {
   pointer-events: none;
   background: radial-gradient(
     ellipse at 50% 50%,
-    ${glow(0.08)} 0%,
-    ${glow(0.05)} 40%,
-    ${glow(0.025)} 65%,
+    ${glow(light ? 0.05 : 0.08)} 0%,
+    ${glow(light ? 0.03 : 0.05)} 40%,
+    ${glow(light ? 0.015 : 0.025)} 65%,
     transparent 95%
   );
 }
 `
 }
+
+// Shared by the CRT schemes: scanline and corner-shadow intensity (percent of
+// the shipped strength; 100 reproduces the original look, up to 150%).
+const CRT_VAR_SCHEMA: ThemeVarSchema = [
+  {
+    key: 'scanlines',
+    type: 'number',
+    labelKey: 'theme.var.crt.scanlines',
+    hintKey: 'theme.var.crt.scanlines.hint',
+    default: 100,
+    min: 0,
+    max: 150,
+    step: 5,
+    unit: '%',
+  },
+  {
+    key: 'vignette',
+    type: 'number',
+    labelKey: 'theme.var.crt.vignette',
+    hintKey: 'theme.var.crt.vignette.hint',
+    default: 100,
+    min: 0,
+    max: 150,
+    step: 5,
+    unit: '%',
+  },
+]
 
 // Hextech texture: a faint gold blueprint grid with node ticks and arcane
 // teal corner washes. It lives on .app-shell::before at negative z-index so
@@ -924,6 +1066,7 @@ const SCHEME_VARIANTS: SchemeVariant[] = [
     // while this scheme is active (see ColorScheme.css), so it is scoped
     // without a scheme-id selector.
     css: crtCss(51, 255, 51),
+    varsSchema: CRT_VAR_SCHEMA,
   },
   {
     // niq CRT - the brand palette (the "niq" blue scheme) wearing the Terminal
@@ -934,6 +1077,17 @@ const SCHEME_VARIANTS: SchemeVariant[] = [
     darkAccent: [60, 120, 180],
     darkSurface: DARK_BASE_SURFACE,
     css: crtCss(60, 120, 180),
+    varsSchema: CRT_VAR_SCHEMA,
+  },
+  {
+    // niq CRT Light - the same niq palette in daylight wearing the tube: pale
+    // scanlines, ink-blue corner falloff and a faint blue phosphor halo.
+    key: 'niqcrtLight',
+    lightOnly: true,
+    lightAccent: [60, 120, 180],
+    lightSurface: LIGHT_BASE_SURFACE,
+    css: crtCss(60, 120, 180, true),
+    varsSchema: CRT_VAR_SCHEMA,
   },
   {
     // VS Code 2026 Dark / Light — the current default workbench themes from
@@ -1132,6 +1286,7 @@ function builtinScheme(variant: SchemeVariant, dark: boolean): ColorScheme {
     colors: accentPalette({ ...base, ...surface, ...extra }, rgb, dark, sidebarRgb),
     ...(variant.css ? { css: variant.css } : null),
     ...(variant.textureCss ? { textureCss: variant.textureCss } : null),
+    ...(variant.varsSchema ? { varsSchema: variant.varsSchema } : null),
   }
 }
 
@@ -1156,6 +1311,9 @@ interface StoredSchemes {
   // Per-scheme CSS edits layered over the scheme's own css (a built-in's CRT
   // layer, a custom scheme's text). An empty string deliberately removes it.
   cssOverrides: Record<string, string>
+  // Per-scheme values for the optional theme variable schema (see varsSchema).
+  // Missing keys fall back to the schema default when resolved.
+  varsValues: Record<string, ThemeVarValues>
   // Whether a scheme's optional surface texture (Hextech's blueprint grid) is
   // drawn. Global preference, kept with the theme config.
   textureEnabled: boolean
@@ -1186,6 +1344,12 @@ export interface ThemeBackground {
   // thinking/tool cards and message bubbles let the background image show
   // through as this goes down. Text stays fully opaque.
   contentOpacity: number
+  // Opacity of the message composer / input box background (0.05..1), so an
+  // app-wide or talk-area image can show through the bottom input panel too.
+  inputOpacity: number
+  // Opacity of the full-screen reply reader's canvas (0.05..1): lower values
+  // let the scheme's background image show behind the full-screen message.
+  fullscreenOpacity: number
 }
 
 export const DEFAULT_THEME_BACKGROUND: ThemeBackground = {
@@ -1195,6 +1359,8 @@ export const DEFAULT_THEME_BACKGROUND: ThemeBackground = {
   imageOpacity: 0.85,
   sidebarOpacity: 1,
   contentOpacity: 1,
+  inputOpacity: 1,
+  fullscreenOpacity: 1,
 }
 
 const clampOpacity = (n: unknown, fallback = 0.85): number => {
@@ -1229,6 +1395,9 @@ function normalizeBackground(bg: ThemeBackground): ThemeBackground {
   next.image = typeof next.image === 'string' ? normalizeBackgroundImageUrl(next.image) : ''
   next.imageOpacity = clampOpacity(next.imageOpacity, DEFAULT_THEME_BACKGROUND.imageOpacity)
   next.sidebarOpacity = clampOpacity(next.sidebarOpacity, DEFAULT_THEME_BACKGROUND.sidebarOpacity)
+  next.contentOpacity = clampOpacity(next.contentOpacity, DEFAULT_THEME_BACKGROUND.contentOpacity)
+  next.inputOpacity = clampOpacity(next.inputOpacity, DEFAULT_THEME_BACKGROUND.inputOpacity)
+  next.fullscreenOpacity = clampOpacity(next.fullscreenOpacity, DEFAULT_THEME_BACKGROUND.fullscreenOpacity)
   return next
 }
 
@@ -1337,6 +1506,7 @@ const defaultStoredSchemes = (): StoredSchemes => ({
   hidden: [],
   overrides: {},
   cssOverrides: {},
+  varsValues: {},
   textureEnabled: true,
   order: [],
 })
@@ -1372,6 +1542,8 @@ function parseBackground(raw: any): ThemeBackground {
     imageOpacity: clampOpacity(src.image_opacity ?? src.imageOpacity ?? src.content_opacity ?? src.contentOpacity, DEFAULT_THEME_BACKGROUND.imageOpacity),
     sidebarOpacity: clampOpacity(src.sidebar_opacity ?? src.sidebarOpacity, DEFAULT_THEME_BACKGROUND.sidebarOpacity),
     contentOpacity: clampOpacity(src.content_opacity ?? src.contentOpacity, DEFAULT_THEME_BACKGROUND.contentOpacity),
+    inputOpacity: clampOpacity(src.input_opacity ?? src.inputOpacity, DEFAULT_THEME_BACKGROUND.inputOpacity),
+    fullscreenOpacity: clampOpacity(src.fullscreen_opacity ?? src.fullscreenOpacity, DEFAULT_THEME_BACKGROUND.fullscreenOpacity),
   }
 }
 
@@ -1444,6 +1616,16 @@ function parseThemeConfig(parsed: any): { mode?: ThemeMode; schemes: StoredSchem
       cssOverrides[id] = value
     }
   }
+  const varsValues: Record<string, ThemeVarValues> = {}
+  const rawVars = parsed?.scheme_vars ?? parsed?.schemeVars
+  if (rawVars && typeof rawVars === 'object' && !Array.isArray(rawVars)) {
+    for (const [id, rawValue] of Object.entries(rawVars)) {
+      const scheme = all.find((sc) => sc.id === id)
+      if (!scheme?.varsSchema) continue
+      const parsedVars = parseStoredThemeVars(scheme.varsSchema, rawValue)
+      if (Object.keys(parsedVars).length) varsValues[id] = parsedVars
+    }
+  }
   const overrides: SchemeEdits = {}
   const rawOverrides = parsed?.scheme_overrides ?? parsed?.schemeOverrides
   if (rawOverrides && typeof rawOverrides === 'object' && !Array.isArray(rawOverrides)) {
@@ -1485,7 +1667,7 @@ function parseThemeConfig(parsed: any): { mode?: ThemeMode; schemes: StoredSchem
     ? rawOrder.filter((id: unknown): id is string => typeof id === 'string' && knownIds.has(id))
     : []
   const textureEnabled = parsed?.texture_enabled !== false && parsed?.textureEnabled !== false
-  return { mode, schemes: { selectedDark, selectedLight, custom, hidden, overrides, cssOverrides, textureEnabled, order }, backgrounds }
+  return { mode, schemes: { selectedDark, selectedLight, custom, hidden, overrides, cssOverrides, varsValues, textureEnabled, order }, backgrounds }
 }
 
 // ── Conversation font scale ──
@@ -1588,6 +1770,10 @@ interface ThemeCtx {
   // Save the scheme's extra CSS (see ColorScheme.css). An empty string removes
   // it; saving the scheme's own css again clears the override.
   saveSchemeCss: (id: string, css: string) => void
+  // Resolved values of the active scheme's variable schema (defaults included).
+  themeVars: ThemeVarValues
+  // Update one variable of the active scheme (validated against its schema).
+  setThemeVar: (key: string, value: ThemeVarValue) => void
   // Whether a scheme's optional surface texture (e.g. Hextech) is shown.
   textureEnabled: boolean
   setTextureEnabled: (on: boolean) => void
@@ -1617,6 +1803,9 @@ interface ThemeCtx {
   // (same as colors.bg / colors.inputBg when no image is showing).
   contentBg: string
   contentInputBg: string
+  // Background for the composer / input panel, with the background image's
+  // input transparency applied.
+  inputBg: string
 }
 
 // Optional nested override: App wraps the content area (or the whole shell for
@@ -1638,6 +1827,8 @@ const ThemeContext = createContext<ThemeCtx>({
   saveSchemeEdit: () => {},
   resetSchemeEdit: () => {},
   saveSchemeCss: () => {},
+  themeVars: {},
+  setThemeVar: () => {},
   textureEnabled: true,
   setTextureEnabled: () => {},
   moveSchemeTo: () => {},
@@ -1653,6 +1844,7 @@ const ThemeContext = createContext<ThemeCtx>({
   uploadBackground: async () => '',
   contentBg: darkPalette.bg,
   contentInputBg: darkPalette.inputBg,
+  inputBg: darkPalette.inputBg,
 })
 
 function systemIsDark(): boolean {
@@ -1756,6 +1948,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       hidden_schemes: schemeState.hidden,
       scheme_overrides: schemeState.overrides,
       scheme_css: schemeState.cssOverrides,
+      scheme_vars: schemeState.varsValues,
       texture_enabled: schemeState.textureEnabled,
       scheme_order: schemeState.order,
       scheme_backgrounds: Object.fromEntries(
@@ -1763,7 +1956,9 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
           .filter(([, bg]) => bg.image || bg.enabled === false || bg.scope !== 'app'
             || bg.imageOpacity !== DEFAULT_THEME_BACKGROUND.imageOpacity
             || bg.sidebarOpacity !== DEFAULT_THEME_BACKGROUND.sidebarOpacity
-            || bg.contentOpacity !== DEFAULT_THEME_BACKGROUND.contentOpacity)
+            || bg.contentOpacity !== DEFAULT_THEME_BACKGROUND.contentOpacity
+            || bg.inputOpacity !== DEFAULT_THEME_BACKGROUND.inputOpacity
+            || bg.fullscreenOpacity !== DEFAULT_THEME_BACKGROUND.fullscreenOpacity)
           .map(([id, bg]) => [id, {
             enabled: bg.enabled !== false,
             image: bg.image,
@@ -1771,6 +1966,8 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
             image_opacity: bg.imageOpacity,
             sidebar_opacity: bg.sidebarOpacity,
             content_opacity: bg.contentOpacity,
+            input_opacity: bg.inputOpacity,
+            fullscreen_opacity: bg.fullscreenOpacity,
           }]),
       ),
     })
@@ -1818,6 +2015,11 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   // globally instead of only swapping colors inside the dark CSS layer.
   const dark = previewScheme ? previewScheme.dark : modeDark
   const colors = activeScheme.colors
+  // The drawer's unsaved preview borrows the edited scheme's variable schema
+  // and saved values, so editing colors keeps the active CRT settings alive.
+  const varsOwner = previewScheme?.id === '__theme-drawer-preview__' ? selectedScheme : activeScheme
+  const varsSchema = activeScheme.varsSchema ?? varsOwner.varsSchema
+  const activeVars = resolveThemeVars(varsSchema, schemeState.varsValues[varsOwner.id])
   // Hover previews wear the hovered scheme's own background; an unsaved
   // palette-drawer preview (no stored id) keeps the selected scheme's
   // background so editing colors does not flash the image away.
@@ -1827,6 +2029,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   const contentImageOn = background.enabled !== false && !!background.image
   const contentBg = contentImageOn ? withAlphaColor(colors.bg, background.contentOpacity) : colors.bg
   const contentInputBg = contentImageOn ? withAlphaColor(colors.inputBg, background.contentOpacity) : colors.inputBg
+  const inputBg = contentImageOn ? withAlphaColor(colors.inputBg, background.inputOpacity) : colors.inputBg
 
 
   const setPreviewScheme = useCallback((scheme: ColorScheme | null) => {
@@ -1874,6 +2077,25 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       return { ...prev, cssOverrides: next }
     })
   }, [])
+
+  const setThemeVar = useCallback((key: string, value: ThemeVarValue) => {
+    const def = varsSchema?.find((d) => d.key === key)
+    if (!def) return
+    const normalized = normalizeThemeVar(def, value)
+    if (normalized === undefined) return
+    const targetId = varsOwner.id
+    setSchemeState((prev) => {
+      const prevValues = prev.varsValues[targetId] ?? {}
+      if (prevValues[key] === normalized) return prev
+      return {
+        ...prev,
+        varsValues: {
+          ...prev.varsValues,
+          [targetId]: { ...prevValues, [key]: normalized },
+        },
+      }
+    })
+  }, [varsOwner, varsSchema])
 
   const setTextureEnabled = useCallback((on: boolean) => {
     setSchemeState((prev) => (prev.textureEnabled === on ? prev : { ...prev, textureEnabled: on }))
@@ -1950,6 +2172,8 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       next.imageOpacity = clampOpacity(next.imageOpacity, prev.imageOpacity)
       next.sidebarOpacity = clampOpacity(next.sidebarOpacity, prev.sidebarOpacity)
       next.contentOpacity = clampOpacity(next.contentOpacity, prev.contentOpacity)
+      next.inputOpacity = clampOpacity(next.inputOpacity, prev.inputOpacity)
+      next.fullscreenOpacity = clampOpacity(next.fullscreenOpacity, prev.fullscreenOpacity)
       return { ...prevMap, [id]: next }
     })
   }, [activeScheme.id])
@@ -1965,6 +2189,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   }, [activeScheme.id])
 
   const activeCss = [
+    themeVarCss(varsSchema, activeVars),
     activeScheme.css,
     schemeState.textureEnabled ? activeScheme.textureCss : '',
   ].filter(Boolean).join('\n')
@@ -1974,10 +2199,11 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       dark, mode, setMode, colors,
       schemes, hiddenSchemes: schemeState.hidden, setSchemeHidden,
       editedSchemes, saveSchemeEdit, resetSchemeEdit, saveSchemeCss, moveSchemeTo, setSchemeOrder,
+      themeVars: activeVars, setThemeVar,
       textureEnabled: schemeState.textureEnabled, setTextureEnabled,
       selectedByGroup, activeScheme, previewScheme,
       setPreviewScheme, confirmScheme, saveCustomScheme,
-      background, setBackground, uploadBackground, contentBg, contentInputBg,
+      background, setBackground, uploadBackground, contentBg, contentInputBg, inputBg,
     }}>
       {/* A scheme's own extra CSS and switchable texture, only while it is in
           force (a hover preview swaps it too). One style element, keyed by

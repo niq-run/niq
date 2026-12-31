@@ -14,22 +14,31 @@ import (
 // the host is a pure protocol front-end: it lifts control fields, forwards the
 // rest, and never invents ids.
 type fakeBackend struct {
-	created   []worker.WorkerSpec
-	resolved  string
-	suspended []string
-	resumed   []string
-	restarted []string
-	destroyed []string
-	patches   map[string]worker.WorkerPatch
-	archived  map[string]bool
-	createErr error
-	protected map[string]bool
+	created     []worker.WorkerManifest
+	createdOpts []worker.CreateOptions
+	resolved    string
+	activated   []string
+	deactivated []string
+	suspended   []string
+	resumed     []string
+	restarted   []string
+	destroyed   []string
+	deleted     []string
+	patches     map[string]worker.WorkerPatch
+	archived    map[string]bool
+	createErr   error
+	protected   map[string]bool
 }
 
 func (b *fakeBackend) Protected(id string) bool { return b.protected[id] }
 
-func (b *fakeBackend) Create(_ context.Context, spec worker.WorkerSpec) (worker.WorkerInfo, error) {
+func (b *fakeBackend) Create(_ context.Context, spec worker.WorkerManifest) (worker.WorkerInfo, error) {
+	return worker.WorkerInfo{ID: spec.ID, Type: spec.Type, Placement: spec.Placement, State: "stopped"}, nil
+}
+
+func (b *fakeBackend) CreateWorker(_ context.Context, spec worker.WorkerManifest, opts worker.CreateOptions) (worker.WorkerInfo, error) {
 	b.created = append(b.created, spec)
+	b.createdOpts = append(b.createdOpts, opts)
 	if b.createErr != nil {
 		return worker.WorkerInfo{}, b.createErr
 	}
@@ -38,6 +47,23 @@ func (b *fakeBackend) Create(_ context.Context, spec worker.WorkerSpec) (worker.
 		id = spec.ID
 	}
 	return worker.WorkerInfo{ID: id, Type: spec.Type, Placement: spec.Placement, State: "running"}, nil
+}
+
+func (b *fakeBackend) EnsureActive(_ context.Context, id string, _ worker.WakeReason) (worker.Activation, error) {
+	b.activated = append(b.activated, id)
+	return worker.Activation{WorkerID: id}, nil
+}
+
+func (b *fakeBackend) Deactivate(_ context.Context, id string) error {
+	b.deactivated = append(b.deactivated, id)
+	return nil
+}
+
+func (b *fakeBackend) Checkpoint(_ context.Context, _ string) error { return nil }
+
+func (b *fakeBackend) Delete(_ context.Context, id string) error {
+	b.deleted = append(b.deleted, id)
+	return nil
 }
 
 func (b *fakeBackend) Suspend(_ context.Context, id string) error {
@@ -105,7 +131,7 @@ func call(t *testing.T, w *HostWorker, ch *recordingChannel, typ event.EventType
 func TestSpawnLiftsPlacementAndLaunchFields(t *testing.T) {
 	ch := &recordingChannel{}
 	be := &fakeBackend{}
-	w := New(Config{ID: "host", Bus: ch, Engine: be})
+	w := New(Config{ID: "host", Bus: ch, Manifest: be, Lifecycle: be, Creator: be})
 
 	reply, ok := call(t, w, ch, TypeSpawn, map[string]any{
 		"type":      "mcp",
@@ -153,7 +179,7 @@ func TestSpawnLiftsPlacementAndLaunchFields(t *testing.T) {
 func TestSpawnRepliesWithResolvedID(t *testing.T) {
 	ch := &recordingChannel{}
 	be := &fakeBackend{resolved: "ws-derived"}
-	w := New(Config{ID: "host", Bus: ch, Engine: be})
+	w := New(Config{ID: "host", Bus: ch, Manifest: be, Lifecycle: be, Creator: be})
 
 	reply, ok := call(t, w, ch, TypeSpawn, map[string]any{"type": "workspace", "params": map[string]any{"path": "/tmp/x"}})
 	if !ok {
@@ -169,7 +195,7 @@ func TestSpawnRepliesWithResolvedID(t *testing.T) {
 func TestSpawnFailureIsReported(t *testing.T) {
 	ch := &recordingChannel{}
 	be := &fakeBackend{createErr: errors.New("boom")}
-	w := New(Config{ID: "host", Bus: ch, Engine: be})
+	w := New(Config{ID: "host", Bus: ch, Manifest: be, Lifecycle: be, Creator: be})
 
 	reply, ok := call(t, w, ch, TypeSpawn, map[string]any{"type": "reason", "id": "r"})
 	if ok {
@@ -185,7 +211,7 @@ func TestSpawnFailureIsReported(t *testing.T) {
 func TestLifecycleToolsForwardIDs(t *testing.T) {
 	ch := &recordingChannel{}
 	be := &fakeBackend{}
-	w := New(Config{ID: "host", Bus: ch, Engine: be})
+	w := New(Config{ID: "host", Bus: ch, Manifest: be, Lifecycle: be, Creator: be})
 
 	if _, ok := call(t, w, ch, TypeSuspend, map[string]any{"worker_id": "w1"}); !ok {
 		t.Fatal("suspend failed")
@@ -214,7 +240,7 @@ func TestLifecycleToolsForwardIDs(t *testing.T) {
 func TestDestroyRefusesProtected(t *testing.T) {
 	ch := &recordingChannel{}
 	be := &fakeBackend{protected: map[string]bool{"host": true}}
-	w := New(Config{ID: "host", Bus: ch, Engine: be})
+	w := New(Config{ID: "host", Bus: ch, Manifest: be, Lifecycle: be, Creator: be})
 
 	reply, ok := call(t, w, ch, TypeDestroy, map[string]any{"worker_id": "host"})
 	if ok {
@@ -231,7 +257,7 @@ func TestDestroyRefusesProtected(t *testing.T) {
 func TestUpdateSendsOnlyGivenFields(t *testing.T) {
 	ch := &recordingChannel{}
 	be := &fakeBackend{}
-	w := New(Config{ID: "host", Bus: ch, Engine: be})
+	w := New(Config{ID: "host", Bus: ch, Manifest: be, Lifecycle: be, Creator: be})
 
 	if _, ok := call(t, w, ch, TypeUpdate, map[string]any{
 		"worker_id": "r1",
@@ -278,7 +304,7 @@ func TestUpdateSendsOnlyGivenFields(t *testing.T) {
 func TestArchiveForwardsIntent(t *testing.T) {
 	ch := &recordingChannel{}
 	be := &fakeBackend{protected: map[string]bool{"host": true}}
-	w := New(Config{ID: "host", Bus: ch, Engine: be})
+	w := New(Config{ID: "host", Bus: ch, Manifest: be, Lifecycle: be, Creator: be})
 
 	if _, ok := call(t, w, ch, TypeArchive, map[string]any{"worker_id": "r1", "archived": true}); !ok {
 		t.Fatal("archive failed")
@@ -307,7 +333,7 @@ func TestArchiveForwardsIntent(t *testing.T) {
 func TestSpawnTakesParamsObject(t *testing.T) {
 	ch := &recordingChannel{}
 	be := &fakeBackend{}
-	w := New(Config{ID: "host", Bus: ch, Engine: be})
+	w := New(Config{ID: "host", Bus: ch, Manifest: be, Lifecycle: be, Creator: be})
 
 	if _, ok := call(t, w, ch, TypeSpawn, map[string]any{
 		"type":   "reason",
@@ -333,7 +359,7 @@ func TestSpawnTakesParamsObject(t *testing.T) {
 func TestSpawnRejectsFlatArguments(t *testing.T) {
 	ch := &recordingChannel{}
 	be := &fakeBackend{}
-	w := New(Config{ID: "host", Bus: ch, Engine: be})
+	w := New(Config{ID: "host", Bus: ch, Manifest: be, Lifecycle: be, Creator: be})
 
 	reply, ok := call(t, w, ch, TypeSpawn, map[string]any{
 		"type": "reason",

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/niq-run/niq/app/standalone/busidentity"
 	"github.com/niq-run/niq/app/standalone/store"
 	"github.com/niq-run/niq/app/standalone/store/identity"
 	projworker "github.com/niq-run/niq/app/standalone/worker"
@@ -12,7 +13,6 @@ import (
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/worker"
 	"github.com/niq-run/niq/core/kit/baseworker"
-	"github.com/niq-run/niq/core/runtime/busctl"
 	"github.com/niq-run/niq/core/runtime/eventbus"
 	"github.com/niq-run/niq/core/runtime/transport/inprocess"
 )
@@ -29,11 +29,11 @@ func (w *idWorker) Restore([]byte) error      { return nil }
 // fakeType builds a trivial in-process worker: enough to exercise the state
 // store through the real control plane.
 type fakeType struct {
-	registry corebus.IdentityRegistry
+	registry eventbus.IdentityTable
 	listener *inprocess.InProcListener
 }
 
-func (f fakeType) build(cfg worker.WorkerConfig) (worker.SpawnSpec, error) {
+func (f fakeType) build(cfg worker.WorkerManifest) (worker.SpawnSpec, error) {
 	id := cfg.ID
 	connect := func() (corebus.WorkerSideChannel, error) {
 		if err := projprocess.RegisterIdentity(f.registry, corebus.Identity{WorkerID: id, Type: cfg.Type}); err != nil {
@@ -48,7 +48,7 @@ func (f fakeType) build(cfg worker.WorkerConfig) (worker.SpawnSpec, error) {
 	build := func(ch corebus.WorkerSideChannel) worker.ManagedWorker {
 		return &idWorker{BaseWorker: baseworker.NewBaseWorker(id, ch)}
 	}
-	return worker.SpawnSpec{Config: cfg, Connect: connect, Build: build}, nil
+	return worker.SpawnSpec{Manifest: cfg, Connect: connect, Build: build}, nil
 }
 
 // TestStateStorePersistsAndRecovers exercises the concrete project StateStore
@@ -92,7 +92,7 @@ func TestStateStorePersistsAndRecovers(t *testing.T) {
 			Manifests:  store.NewManifest(store.ProjectDir("p")),
 			StateStore: stateStore,
 			Registry:   registry,
-			Bus:        busctl.New(ids, registry),
+			Bus:        busidentity.New(ids, registry),
 		})
 		ft := fakeType{registry: registry, listener: listener}
 		cp.RegisterBuilder("probe", ft.build, nil)
@@ -100,7 +100,7 @@ func TestStateStorePersistsAndRecovers(t *testing.T) {
 	}
 
 	cp := newCP()
-	if _, err := cp.Manager().Create(ctx, worker.WorkerConfig{ID: "w1", Type: "probe"}); err != nil {
+	if _, err := cp.Manager().Create(ctx, worker.WorkerManifest{ID: "w1", Type: "probe"}); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
 	if err := cp.Manager().Suspend("w1"); err != nil {
@@ -133,7 +133,7 @@ func TestStateStorePersistsAndRecovers(t *testing.T) {
 	}
 
 	// Destroying through the control plane removes the state directory.
-	if err := cp2.HostBackend().Destroy(ctx, "w1"); err != nil {
+	if err := cp2.LifecycleController().Destroy(ctx, "w1"); err != nil {
 		t.Fatalf("Destroy: %v", err)
 	}
 	if recs, _ := stateStore.LoadAll(); len(recs) != 0 {
@@ -148,7 +148,7 @@ func TestProjectManifestStore(t *testing.T) {
 		t.Fatalf("CreateProject: %v", err)
 	}
 	manifests := store.NewManifest(store.ProjectDir("p"))
-	m := projworker.Manifest{Definition: projworker.Definition{ID: "w", Type: "timer"}}
+	m := projworker.Manifest{ID: "w", Type: "timer"}
 	if err := manifests.Add(&m); err != nil {
 		t.Fatalf("Add: %v", err)
 	}

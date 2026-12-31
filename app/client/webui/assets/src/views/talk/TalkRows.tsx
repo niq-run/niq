@@ -2,7 +2,7 @@
 // right-alignment rule, the trailing run markers, and the per-event-type
 // dispatch to the row components. TalkView hands it the scoped events plus the
 // resolved per-request lookups; this module turns them into the row list.
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { fontSizes } from '../../theme'
 import {
   isToolEvent, isToolInvocation, isToolResult, toolCallId,
@@ -23,12 +23,11 @@ import BlockReveal from '../../components/talk/BlockReveal'
 import { useStreamSweep } from '../../services/streamSweep'
 import { normalizeAgentEvents } from './agentEvents'
 import type { QuotedTrigger, ResolvedQuotes } from './quotes'
-import StreamingTail from './StreamingTail'
 import type { StreamTrace } from './streaming'
 import {
   InputRow, AbortRow, RetryRequestRow, TimeoutRow,
   CancelRow, ReasonStartRow, InterruptedRow, RateLimitedRow, ThinkingRow, ResponseRow, ApprovalRow, ToolRow,
-  RowBadge,
+  InvalidToolCallRow, RowBadge,
 } from './rows'
 
 export interface TalkRowsProps {
@@ -55,11 +54,9 @@ export interface TalkRowsProps {
   // quoted trigger has not loaded yet reserves the quote box (loading) only
   // while this is true; once the store is exhausted a missing trigger is final.
   mayHaveOlder?: boolean
-  // Live traces (accumulated deltas) rendered with the same row geometry and
-  // chrome as their committed rows, so the final swap does not move anything.
-  // The tail renders inside the final open process run so the turn stays one
-  // visual group until the terminal response lands; folded/absent runs fall
-  // back to rendering it after the rows.
+  // Live traces (accumulated deltas). They enter rowFacts as provisional
+  // reason.thinking / reason.response rows, so the same timeline folding,
+  // badges, trails and block keys handle them as their terminal rows will.
   streamingTraces?: StreamTrace[]
   // True while the pane is pinned at the bottom: newly appended process-event
   // rows/groups ease their height in instead of snapping the whole page up.
@@ -107,7 +104,11 @@ function isRightAligned(evt: EventPayload, ctx: RowCtx, talkWorkers: Set<string>
 // ended on a reason.response carrying usage. Reuses WorkerBadge so the marker
 // has the same click (details), ⌘-click (mention) and right-click (menu)
 // affordances as the top badge.
-function TrailMarker({ workerId, usage, ctx }: { workerId: string; usage?: UsageParts; ctx: RowCtx }) {
+// Memoized like the rows: TalkRows re-renders on every live event, but a
+// trailer only changes when its own usage (now a cached, stable object) or the
+// shared ctx changes. Without this, every streamed delta re-rendered each
+// trailing marker and re-measured its usage label on a canvas.
+const TrailMarker = memo(function TrailMarker({ workerId, usage, ctx }: { workerId: string; usage?: UsageParts; ctx: RowCtx }) {
   const { humanId, isReason, isPartner, onMention, onOpenDetail, onFocusWorker, displayName, columnMax, isMobile, centered } = ctx
   // The usage label shares this row with the badge. Measure what is left for
   // it (row width minus badge minus the row gap) so a narrow pane folds it
@@ -156,7 +157,7 @@ function TrailMarker({ workerId, usage, ctx }: { workerId: string; usage?: Usage
       </span>
     </div>
   )
-}
+})
 
 // ProcessGroup is the folded stand-in for a run: one chip naming what was
 // folded, expandable in place. Because a run is one speaker on one side, the
@@ -281,7 +282,7 @@ function ProcessGroup({ run, open, badge, onToggle, children, ctx, blockKey, ela
 }
 
 export default function TalkRows({ relevantEvents, resolvedQuotes, liveQuotes, responseOnly, talkWorkers, resultByRequestId, decisionByRequestId, toolPartials, turnUsageExtra, quoteExtra, mayHaveOlder = false, streamingTraces, revealNewProcess = false, expandedContent, toggleExpanded, openToolId, toggleTool, ctx }: TalkRowsProps) {
-  const streamingTail = !responseOnly && !!streamingTraces && streamingTraces.length > 0
+  const hasLiveTraces = !responseOnly && !!streamingTraces && streamingTraces.length > 0
   const [sweep] = useStreamSweep()
   const growthSpeed = sweep.followSpeed
   const growthDuration = sweep.durationMs
@@ -307,7 +308,13 @@ export default function TalkRows({ relevantEvents, resolvedQuotes, liveQuotes, r
   // Track the last DISPLAYED avatar's worker id. Avatars render for reason
   // workers and the human; hidden workers (workspace, timer, ...) don't reset
   // the streak, so a single speaker's avatar stays until the speaker switches.
-  const rowFacts: { evt: EventPayload; alignRight: boolean; showBadge: boolean; roundUsage?: UsageParts }[] = []
+  // Provisional live rows (streaming thinking / answer) travel through this
+  // same row-fact list as committed events. buildBlocks therefore folds live
+  // thinking into the surrounding process run and keeps a live answer visible,
+  // with no separate tail renderer or placement special cases. They carry no
+  // request/accounting shape and are replaced by their terminal event as soon
+  // as it lands.
+  const rowFacts: { evt: EventPayload; alignRight: boolean; showBadge: boolean; roundUsage?: UsageParts; live?: { kind: 'thinking' | 'response'; traceId: string } }[] = []
   // Agent-bridge events (pi / codex) are reshaped into the vocabulary the rows
   // already render; reason events pass through untouched. See agentEvents.ts.
   const displayEvents = useMemo(() => normalizeAgentEvents(relevantEvents), [relevantEvents])
@@ -536,6 +543,33 @@ export default function TalkRows({ relevantEvents, resolvedQuotes, liveQuotes, r
     rowFacts.push({ evt, alignRight, showBadge: false, roundUsage: roundUsage.get(evt.trace_id || '') })
   }
 
+  // Append the live streaming phases after the committed rows. The phase
+  // accumulators drop a phase as soon as its terminal event commits, so the
+  // same turn is never shown twice.
+  if (hasLiveTraces && streamingTraces) {
+    for (const tr of streamingTraces) {
+      const addLive = (kind: 'thinking' | 'response', content: string) => {
+        const evt: EventPayload = {
+          id: `stream-${kind}-${tr.traceId}`,
+          type: kind === 'thinking' ? 'reason.thinking' : 'reason.response',
+          worker_id: tr.workerId,
+          target_worker_id: '',
+          timestamp: tr.lastTs,
+          trace_id: tr.traceId,
+          payload: { content: [content] },
+        }
+        rowFacts.push({
+          evt,
+          alignRight: isRightAligned(evt, ctx, talkWorkers),
+          showBadge: false,
+          live: { kind, traceId: tr.traceId },
+        })
+      }
+      if (tr.thinking && !tr.thinkingDone) addLive('thinking', tr.thinking)
+      if (tr.text && !tr.textDone) addLive('response', tr.text)
+    }
+  }
+
   // Delegated sub-calls (what a program.run script invoked) fold under the call
   // that spawned them, keyed by parent_request_id → the parent invocation's
   // request_id. A child nests only when its parent is itself present as a
@@ -630,10 +664,13 @@ export default function TalkRows({ relevantEvents, resolvedQuotes, liveQuotes, r
     }
   }
 
-  // Newly appended tail rows: compare the previous committed row ids with the
+  // Newly appended tail rows: compare the previous rendered row ids with the
   // current ones. The previous tail id still marks the old end, so only rows
   // after it are genuinely appended live events (history prepends and scope
   // rebuilds are ignored), and only when the pane was following at the bottom.
+  // Live rows use stable per-trace ids, so their deltas never count as newly
+  // appended rows; replacing one with its terminal event likewise skips the
+  // reveal because the old synthetic tail id is gone.
   const prevRowIdsRef = useRef<string[] | null>(null)
   const prevRowIds = prevRowIdsRef.current
   // Thinking phases that were visible in the live streaming tail on the
@@ -658,6 +695,9 @@ export default function TalkRows({ relevantEvents, resolvedQuotes, liveQuotes, r
   const revealOn = newFrom >= 0
   const canRevealRow = (j: number) => {
     if (!revealOn || j < newFrom) return false
+    // Live rows are already on screen and grow in place; height-revealing them
+    // would animate every delta instead of only newly committed process rows.
+    if (rowFacts[j].live) return false
     const evt = rowFacts[j].evt
     if (evt.type === 'reason.thinking' && evt.trace_id && prevLiveThinking.has(evt.trace_id)) return false
     return true
@@ -667,21 +707,7 @@ export default function TalkRows({ relevantEvents, resolvedQuotes, liveQuotes, r
     prevLiveThinkingRef.current = liveThinking
   })
 
-  // The live tail reuses the committed row markup (badge streak, quote bar,
-  // card, trailing marker). Only the footer's "● streaming" line differs from
-  // the final duration/timestamp, which sits on the same line and adds no
-  // height, so terminalization is a pure content/state swap.
-  const liveTail = streamingTail && streamingTraces ? (
-    <StreamingTail
-      traces={streamingTraces}
-      ctx={ctx}
-      quotes={liveQuotes}
-      initialAvatarId={lastAvatarId}
-      renderTrail={(workerId, key) => <TrailMarker key={key + '-live-trail'} workerId={workerId} ctx={ctx} />}
-    />
-  ) : null
-
-  const renderRowBody = (i: number, suppressBadge: boolean, segmented: boolean, divider: boolean): React.ReactNode => {
+  const renderRowBody = (i: number, suppressBadge: boolean, segmented: boolean, divider: boolean, inRun = false): React.ReactNode => {
     const { evt, alignRight } = rowFacts[i]
     const showBadge = rowFacts[i].showBadge && !suppressBadge
     // Agent-bridge narrative, reshaped by agentEvents.ts: reuse the thinking
@@ -709,17 +735,20 @@ export default function TalkRows({ relevantEvents, resolvedQuotes, liveQuotes, r
       case 'reason.start':
         return <ReasonStartRow key={evt.id} evt={evt} ctx={ctx} />
       case 'reason.thinking':
-        return <ThinkingRow key={evt.id} evt={evt} showBadge={showBadge} ctx={ctx} />
+        return <ThinkingRow key={evt.id} evt={evt} showBadge={showBadge} ctx={ctx} streaming={rowFacts[i].live?.kind === 'thinking'} />
       case 'reason.response': {
+        const live = rowFacts[i].live?.kind === 'response'
         const lookedUp = quoteExtra && Object.prototype.hasOwnProperty.call(quoteExtra, evt.id)
         const extra = lookedUp ? quoteExtra![evt.id] : undefined
-        const quote = quoteByResponse.get(evt.id) ?? extra ?? undefined
+        const quote = live
+          ? liveQuotes?.get(evt.trace_id || '')
+          : quoteByResponse.get(evt.id) ?? extra ?? undefined
         // The turn's terminal response is known but its trigger is above the
         // loaded window: reserve the quote box while an older page or the
         // targeted trace lookup can still supply it, so filling it in does not
         // shift the rows below. A completed lookup with no trigger drops the
         // placeholder instead of leaving it pending forever.
-        const quotePending = !quote && !lookedUp && mayHaveOlder && lastTerminalByTrace.get(evt.trace_id || '') === evt.id
+        const quotePending = !live && !quote && !lookedUp && mayHaveOlder && lastTerminalByTrace.get(evt.trace_id || '') === evt.id
         const baseTurnUsage = turnUsage[evt.id]
         const pickedStart = turnStarts[evt.id] || ''
         const overrideUsage = pickedStart ? customTurnUsage[evt.id] : undefined
@@ -735,7 +764,10 @@ export default function TalkRows({ relevantEvents, resolvedQuotes, liveQuotes, r
             turnDefaultStartType={baseTurnUsage?.startType}
             onPickTurnStart={baseTurnUsage ? onPickTurnStart : undefined}
             fetchOlderInputs={baseTurnUsage ? loadOlderInputs : undefined}
-            retryable={retryableResponseIds.has(evt.id)}
+            retryable={!live && retryableResponseIds.has(evt.id)}
+            streaming={live}
+            showTimestamp={!live}
+            stickyTop={inRun ? 27 : 0}
           />
         )
       }
@@ -751,6 +783,11 @@ export default function TalkRows({ relevantEvents, resolvedQuotes, liveQuotes, r
         const interrupted = !resultEvt && (stoppedAt > i || rowFacts[i].evt.worker_id === ctx.humanId)
         return <ToolRow key={evt.id} evt={evt} alignRight={alignRight} showBadge={showBadge} resultEvt={resultEvt} partial={partial} usage={rowFacts[i].roundUsage} interrupted={interrupted} segmented={segmented} divider={divider} open={openToolId === evt.id} toggleTool={toggleTool} ctx={ctx} />
       }
+      case 'reason.invalid_tool_call':
+        // Deliberately does not consult resultsForRows/resultByRequestId: this
+        // event is terminal on its own, and its request_id is just the rejected
+        // call's id (there is no request.* answer to pair with).
+        return <InvalidToolCallRow key={evt.id} evt={evt} alignRight={alignRight} showBadge={showBadge} segmented={segmented} divider={divider} open={openToolId === evt.id} toggleTool={toggleTool} ctx={ctx} />
       default: {
         const callId = toolCallId(evt)
         const resultEvt = resultsForRows[callId]
@@ -774,9 +811,9 @@ export default function TalkRows({ relevantEvents, resolvedQuotes, liveQuotes, r
   // group when collapsed), not gated on the parent card's own accordion — else
   // opening a child card (which switches the single openToolId) would collapse
   // the parent and unmount the child just clicked.
-  const renderRow = (i: number, suppressBadge = false): React.ReactNode => {
+  const renderRow = (i: number, suppressBadge = false, inRun = false): React.ReactNode => {
     const kids = childrenOfParent.get(i)
-    if (!kids) return renderRowBody(i, suppressBadge, false, false)
+    if (!kids) return renderRowBody(i, suppressBadge, false, false, inRun)
     const wrap: CSSProperties = ctx.centered
       ? { width: '100%', maxWidth: ctx.columnMax, marginLeft: 'auto', marginRight: 'auto' }
       : { width: '100%', maxWidth: ctx.columnMax }
@@ -788,9 +825,9 @@ export default function TalkRows({ relevantEvents, resolvedQuotes, liveQuotes, r
     })
     return (
       <div style={{ ...wrap, marginBottom: 6, boxSizing: 'border-box', border: '1px solid ' + (hasApproval ? ctx.colors.accent : ctx.colors.border), overflow: 'hidden' }}>
-        {renderRowBody(i, suppressBadge, true, true)}
+        {renderRowBody(i, suppressBadge, true, true, inRun)}
         {kids.map((ci, k) => (
-          <Fragment key={rowFacts[ci].evt.id}>{renderRowBody(ci, true, true, k < kids.length - 1)}</Fragment>
+          <Fragment key={rowFacts[ci].evt.id}>{renderRowBody(ci, true, true, k < kids.length - 1, inRun)}</Fragment>
         ))}
       </div>
     )
@@ -798,11 +835,9 @@ export default function TalkRows({ relevantEvents, resolvedQuotes, liveQuotes, r
 
   // The speaker marker closes a run; it travels with whatever ends the run, so
   // a collapsed run keeps it too (below the chip) rather than swallowing it.
-  const lastVisibleIdx = visibleIdx.length > 0 ? visibleIdx[visibleIdx.length - 1] : -1
   const trailFor = (i: number): React.ReactNode => {
     const trail = trails[i]
     if (!trail || rowFacts[i].alignRight) return null
-    if (streamingTail && i === lastVisibleIdx) return null
     return <TrailMarker key={rowFacts[i].evt.id + '-trail'} workerId={trail} usage={trailUsage[i]} ctx={ctx} />
   }
 
@@ -830,7 +865,6 @@ export default function TalkRows({ relevantEvents, resolvedQuotes, liveQuotes, r
   const toggleRun = (run: RowRun) => setOpenState(prev => ({ ...prev, [run.key]: !(prev[run.key] ?? defaultOpen) }))
 
   const nodes: React.ReactNode[] = []
-  let tailPlaced = false
   for (let bi = 0; bi < blocks.length; bi++) {
     const block = blocks[bi]
     const isLastBlock = bi === blocks.length - 1
@@ -902,7 +936,7 @@ export default function TalkRows({ relevantEvents, resolvedQuotes, liveQuotes, r
                 anchoring; folded, only the run's chip marker exists. */}
             <div data-sub-block={'row:' + rowFacts[j].evt.id} aria-hidden style={{ height: 0, overflow: 'hidden' }} />
             <BlockReveal animate={rowReveal(j)} speed={growthSpeed} durationMs={growthDuration}>
-              {renderRow(j, j === head)}
+              {renderRow(j, j === head, true)}
             </BlockReveal>
             {/* The trailing avatar stays outside the clipped reveal: when a
                 row is appended the marker simply moves from the previous row
@@ -911,12 +945,11 @@ export default function TalkRows({ relevantEvents, resolvedQuotes, liveQuotes, r
             {trailFor(j)}
           </Fragment>
         ))}
-        {open && isLastBlock && liveTail && (() => { tailPlaced = true; return liveTail })()}
         </ProcessGroup>
         {!open && trailFor(run.rows[run.rows.length - 1])}
         </BlockReveal>
       </Fragment>,
     )
   }
-  return <>{nodes}{liveTail && !tailPlaced ? liveTail : null}</>
+  return <>{nodes}</>
 }

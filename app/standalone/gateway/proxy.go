@@ -6,8 +6,11 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	stdhttp "net/http"
@@ -16,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 
+	authpkg "github.com/niq-run/niq/app/standalone/gateway/auth"
 	"github.com/niq-run/niq/app/standalone/project"
 )
 
@@ -26,9 +30,10 @@ const projectPrefix = "/p/"
 // proxyTarget is resolved per request and carries the project's loopback WebUI
 // address plus the path prefix to strip, from the handler to the proxy Rewrite.
 type proxyTarget struct {
-	id     string // project id (for diagnostics)
-	addr   string // 127.0.0.1:<webui port>
-	prefix string // /p/<id>
+	id       string // project id (for diagnostics)
+	addr     string // 127.0.0.1:<webui port>
+	prefix   string // /p/<id>
+	WorkerID string // bus only: authenticated worker id injected upstream
 }
 
 type proxyTargetKey struct{}
@@ -150,7 +155,25 @@ func (c *Gateway) newBusProxy() *httputil.ReverseProxy {
 			pr.Out.URL.Host = t.addr
 			pr.Out.URL.Path = strings.TrimPrefix(pr.In.URL.Path, t.prefix)
 			pr.Out.URL.RawPath = ""
+			// The external worker credential stops at the gateway. Never let a
+			// caller supply the trusted upstream identity header, and strip the
+			// legacy query credential before forwarding.
+			pr.Out.Header.Del("X-Niq-Worker-ID")
+			if t.WorkerID != "" {
+				pr.Out.Header.Set("X-Niq-Worker-ID", t.WorkerID)
+			}
+			q := pr.Out.URL.Query()
+			if q.Get("credential") != "" {
+				q.Del("credential")
+				pr.Out.URL.RawQuery = q.Encode()
+			}
 			pr.SetXForwarded()
+			// SetXForwarded only touches X-Forwarded-*; re-assert our principal
+			// after it in case a future helper also copies headers.
+			pr.Out.Header.Del("X-Niq-Worker-ID")
+			if t.WorkerID != "" {
+				pr.Out.Header.Set("X-Niq-Worker-ID", t.WorkerID)
+			}
 		},
 		ErrorHandler: func(w stdhttp.ResponseWriter, r *stdhttp.Request, err error) {
 			t, _ := r.Context().Value(proxyTargetKey{}).(proxyTarget)
@@ -160,11 +183,11 @@ func (c *Gateway) newBusProxy() *httputil.ReverseProxy {
 	}
 }
 
-// handleBusProxy serves /p/{id}/bus/{events,publish} from the project's own bus
-// port. Only those two endpoints are exposed: the gateway is not a general
-// proxy for the bus. The bus authenticates each request with its signed token
-// (query for /events, body for /publish), so this route is exempt from basic
-// auth and the gateway never inspects the credential.
+// handleBusProxy serves /p/{id}/bus/{events,publish} from the project's own
+// loopback bus port. Only those two endpoints are exposed: the gateway is not a
+// general proxy for the bus. It authenticates the external worker credential
+// (Bearer header, or the legacy query/body credential), binds it to the project
+// in the path, and forwards the verified worker id as a trusted upstream header.
 func (c *Gateway) handleBusProxy(w stdhttp.ResponseWriter, r *stdhttp.Request) {
 	id := r.PathValue("id")
 	p, err := project.LoadProject(id)
@@ -182,12 +205,69 @@ func (c *Gateway) handleBusProxy(w stdhttp.ResponseWriter, r *stdhttp.Request) {
 		stdhttp.NotFound(w, r)
 		return
 	}
+	// External worker authentication belongs to the gateway. Even a loopback
+	// peer connecting to this bus-mounted route is authenticated: local managed
+	// workers attach to their project's loopback bus directly and never come
+	// through this proxy.
+	cred, ok := c.authenticateWorkerRequest(w, r, id)
+	if !ok {
+		return
+	}
 	t := proxyTarget{
-		id:     id,
-		addr:   "127.0.0.1:" + strconv.Itoa(p.Ports.Bus),
-		prefix: prefix,
+		id:       id,
+		addr:     "127.0.0.1:" + strconv.Itoa(p.Ports.Bus),
+		prefix:   prefix,
+		WorkerID: cred.WorkerID,
+	}
+	if rel == "/events" {
+		ctx, cancel := context.WithCancel(r.Context())
+		defer cancel()
+		sess := c.trackWorkerSession(id, cred.ID, cred.WorkerID, cancel)
+		defer c.untrackWorkerSession(sess)
+		r = r.WithContext(ctx)
 	}
 	c.busProxy.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), proxyTargetKey{}, t)))
+}
+
+// authenticateWorkerRequest verifies the external worker credential against the
+// project in the route. It accepts Authorization: Bearer, plus the legacy
+// query credential (/events) and JSON body credential (/publish) so existing
+// SDK/transport clients can migrate without a flag day.
+func (c *Gateway) authenticateWorkerRequest(w stdhttp.ResponseWriter, r *stdhttp.Request, projectID string) (authpkg.WorkerCredential, bool) {
+	secret := ""
+	if h := r.Header.Get("Authorization"); strings.HasPrefix(strings.ToLower(h), "bearer ") {
+		secret = strings.TrimSpace(h[len("Bearer "):])
+	}
+	if secret == "" {
+		if q := r.URL.Query().Get("credential"); q != "" {
+			secret = q
+		} else if r.Method == stdhttp.MethodPost {
+			body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+			if err == nil {
+				r.Body = io.NopCloser(bytes.NewReader(body))
+				var probe struct {
+					Credential string `json:"credential"`
+					WorkerID   string `json:"worker_id"`
+				}
+				_ = json.Unmarshal(body, &probe)
+				secret = probe.Credential
+			}
+		}
+	}
+	st, err := c.credentials()
+	if err != nil {
+		stdhttp.Error(w, "credential store unavailable", stdhttp.StatusInternalServerError)
+		return authpkg.WorkerCredential{}, false
+	}
+	rec, ok := st.VerifyWorker(projectID, secret)
+	if !ok {
+		w.Header().Set("X-Niq-Auth-Error", "invalid")
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(stdhttp.StatusUnauthorized)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid", "message": "invalid worker credential"})
+		return authpkg.WorkerCredential{}, false
+	}
+	return rec, true
 }
 
 // redactURI removes a credential query value before a URI is logged. The bus

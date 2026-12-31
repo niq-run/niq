@@ -127,7 +127,7 @@ jobs:
 
   # The bundle is committed and go:embed-ed, so the repository can drift from its
   # source: a frontend change that is not rebuilt leaves `go build ./...` green
-  # while the binary serves the old page (doc/build-and-test.md §2). Build it and
+  # while the binary serves the old page (doc/help/build-and-test.md §2). Build it and
   # require the committed files to match.
   webui:
     name: webui bundle is current

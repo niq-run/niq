@@ -19,49 +19,56 @@ import (
 	"sort"
 	"sync"
 
+	corebus "github.com/niq-run/niq/core/itfs/bus"
 	coreworker "github.com/niq-run/niq/core/itfs/worker"
-	"github.com/niq-run/niq/core/runtime/workerctl"
+	"github.com/niq-run/niq/core/runtime/lifecycle"
 )
 
 // SpecFunc builds one worker type. The assembly's context is the first
 // argument so a type's file can register itself without closing over it.
-type SpecFunc func(BuildContext, coreworker.WorkerConfig) (coreworker.SpawnSpec, error)
+type SpecFunc func(BuildContext, coreworker.WorkerManifest) (coreworker.SpawnSpec, error)
 
 // Registry is the type table: which types exist, how each is built, and which
 // spawn parameters each accepts.
 //
-// workerctl.Manager receives exactly one Build function and never learns that
+// lifecycle.Controller receives exactly one Build function and never learns that
 // types exist; this table is the layer that decides what a project may spawn.
 type Registry struct {
 	mu       sync.RWMutex
-	builders map[string]workerctl.Builder
+	builders map[string]lifecycle.Builder
 	checks   map[string]func(params map[string]any) error
 	accepted map[string][]string
 	// specs is the full contract a type registered. accepted is its derived view,
 	// kept so the control plane and tests can read the same registration.
 	specs map[string][]ParamSpec
+	// defaults is each type's code-owned bus ACL seed. Identity initialization
+	// belongs to the bus/identity module; the type table only supplies the
+	// defaults that creation merges with explicit CreateOptions.
+	defaults map[string]corebus.IdentitySeed
 }
 
 // NewRegistry returns an empty table.
 func NewRegistry() *Registry {
 	return &Registry{
-		builders: map[string]workerctl.Builder{},
+		builders: map[string]lifecycle.Builder{},
 		checks:   map[string]func(map[string]any) error{},
 		accepted: map[string][]string{},
 		specs:    map[string][]ParamSpec{},
+		defaults: map[string]corebus.IdentitySeed{},
 	}
 }
 
 // RegisterType records one built-in type: its builder, the parameters it
-// accepts, and the check derived from that list.
+// accepts, the check derived from that list, and the code-owned default bus ACL
+// seed that the identity module merges on first registration.
 //
 // The contract is registered with the builder, in one call, because the valid
 // parameter set is the type's own knowledge: drift between "what the builder
 // reads" and "what the check allows" is then a visible edit rather than a silent
 // gap.
-func (r *Registry) RegisterType(typ string, specs []ParamSpec, ctx BuildContext, build SpecFunc) {
+func (r *Registry) RegisterType(typ string, specs []ParamSpec, ctx BuildContext, identity corebus.IdentitySeed, build SpecFunc) {
 	keys := Names(specs)
-	r.RegisterBuilder(typ, func(cfg coreworker.WorkerConfig) (coreworker.SpawnSpec, error) {
+	r.RegisterBuilder(typ, func(cfg coreworker.WorkerManifest) (coreworker.SpawnSpec, error) {
 		spec, err := build(ctx, cfg)
 		if err != nil {
 			return spec, err
@@ -73,7 +80,29 @@ func (r *Registry) RegisterType(typ string, specs []ParamSpec, ctx BuildContext,
 	r.mu.Lock()
 	r.accepted[typ] = keys
 	r.specs[typ] = specsCopy
+	r.defaults[typ] = cloneIdentitySeed(identity)
 	r.mu.Unlock()
+}
+
+// DefaultIdentity returns the code-owned default bus ACL seed for typ. Types
+// registered through RegisterBuilder have no declared defaults and report
+// ok=false.
+func (r *Registry) DefaultIdentity(typ string) (corebus.IdentitySeed, bool) {
+	r.mu.RLock()
+	seed, ok := r.defaults[typ]
+	r.mu.RUnlock()
+	if !ok {
+		return corebus.IdentitySeed{}, false
+	}
+	return cloneIdentitySeed(seed), true
+}
+
+func cloneIdentitySeed(seed corebus.IdentitySeed) corebus.IdentitySeed {
+	return corebus.IdentitySeed{
+		PublishAllow:   append(seed.PublishAllow[:0:0], seed.PublishAllow...),
+		SubscribeAllow: append(seed.SubscribeAllow[:0:0], seed.SubscribeAllow...),
+		AcceptFrom:     append(seed.AcceptFrom[:0:0], seed.AcceptFrom...),
+	}
 }
 
 // Specs returns the contract a type registered with, sorted by name. A type
@@ -93,7 +122,7 @@ func (r *Registry) Specs(typ string) ([]ParamSpec, bool) {
 
 // RegisterBuilder is the seam for types this package does not ship: tests and
 // out-of-tree worker types. A nil check accepts any parameters.
-func (r *Registry) RegisterBuilder(typ string, b workerctl.Builder, check func(map[string]any) error) {
+func (r *Registry) RegisterBuilder(typ string, b lifecycle.Builder, check func(map[string]any) error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.builders[typ] = b
@@ -102,8 +131,8 @@ func (r *Registry) RegisterBuilder(typ string, b workerctl.Builder, check func(m
 	}
 }
 
-// Build implements workerctl.Builder.
-func (r *Registry) Build(cfg coreworker.WorkerConfig) (coreworker.SpawnSpec, error) {
+// Build implements lifecycle.Builder.
+func (r *Registry) Build(cfg coreworker.WorkerManifest) (coreworker.SpawnSpec, error) {
 	r.mu.RLock()
 	b, ok := r.builders[cfg.Type]
 	r.mu.RUnlock()
@@ -118,7 +147,7 @@ func (r *Registry) Build(cfg coreworker.WorkerConfig) (coreworker.SpawnSpec, err
 // persisting a manifest, so a rejected spawn leaves nothing behind. Recovery
 // deliberately skips it: a manifest already accepted must not be stranded by a
 // stricter check added later.
-func (r *Registry) Validate(cfg coreworker.WorkerConfig) error {
+func (r *Registry) Validate(cfg coreworker.WorkerManifest) error {
 	r.mu.RLock()
 	_, ok := r.builders[cfg.Type]
 	check := r.checks[cfg.Type]

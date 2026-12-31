@@ -27,6 +27,18 @@ export interface EventPayload {
   payload: Record<string, any>
 }
 
+// InvalidToolCallPayload is the payload of reason.invalid_tool_call: a model
+// tool call that failed local validation and was never dispatched to a
+// capability. No capability event or request.* reply exists for it, so it is
+// rendered as its own terminal failed-call card rather than paired by request_id.
+export interface InvalidToolCallPayload {
+  call_id: string
+  name: string
+  status: 'invalid'
+  error: string
+  raw_arguments: string
+}
+
 // WatchEntry is one capability a worker declares in the contract it answers a
 // directed worker.discover with (request.completed "responds_to"): the event
 // type (its identity) plus an optional parameter schema (JSON Schema object
@@ -432,10 +444,10 @@ export interface McpToolInfo {
 // these become blocks of the structured worker.input "content" array.
 export type StagedAttachment =
   // `n` is the reference number shown in the draft as an inline token and on
-  // the attachment chip, so a message with several pictures stays tellable
+  // the attachment chip, so a message with several attachments stays tellable
   // apart in the text.
   | { id: string; kind: 'image'; name: string; mime: string; data: string; size: number; n?: number }
-  | { id: string; kind: 'file'; name: string; path: string; size: number }
+  | { id: string; kind: 'file'; name: string; path: string; size: number; n?: number }
 
 // InputContent is one block of the structured worker.input "content" array —
 // the llm-like shape HIW sends instead of the legacy <attachment> text
@@ -567,7 +579,7 @@ export interface ProjectStartResult {
 // workers, workspace.attach / workspace.detach) is likewise offered for reason
 // workers. 'io' is the input/output history of an agent-bridge worker
 // (pi / codex).
-export type WorkerDetailTab = 'info' | 'mounts' | 'readme' | 'io' | 'context' | 'model' | 'programs' | 'workspaces' | 'events' | 'perms'
+export type WorkerDetailTab = 'info' | 'mounts' | 'readme' | 'io' | 'context' | 'model' | 'programs' | 'workspaces' | 'events' | 'perms' | (string & {})
 
 // WorkerSkill is one skill a workspace worker exposes in its mounts: the
 // SKILL.md frontmatter metadata plus the directory to read for instructions.

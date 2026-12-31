@@ -21,21 +21,21 @@ import (
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	coreworker "github.com/niq-run/niq/core/itfs/worker"
 	"github.com/niq-run/niq/core/runtime/eventbus"
-	"github.com/niq-run/niq/core/runtime/workerctl"
+	"github.com/niq-run/niq/core/runtime/lifecycle"
 )
 
 // Config is everything the control plane needs from the deployment form. Every
 // storage boundary is an interface the project implements; every mechanism
 // (instance manager, process supervisor) is a library this package assembles.
 type Config struct {
-	ProjectID  string
-	Manifests  ManifestStore
-	StateStore workerctl.WorkerStore
-	Registry   corebus.IdentityRegistry
-	Bus        corebus.Control
-	Signer     *eventbus.TokenSigner
-	Engine     *eventbus.Engine
-	Supervisor *process.Supervisor
+	ProjectID   string
+	Manifests   ManifestStore
+	StateStore  lifecycle.WorkerStore
+	Registry    eventbus.IdentityTable
+	Bus         corebus.IdentityController
+	Credentials WorkerCredentialManager
+	Engine      *eventbus.Engine
+	Supervisor  *process.Supervisor
 	// Protect lists ids that may never be suspended, restarted, archived or
 	// destroyed (the host, the WebUI's interface worker).
 	Protect []string
@@ -47,23 +47,27 @@ type Config struct {
 
 // ControlPlane owns the worker subsystem for one project.
 type ControlPlane struct {
-	backend    *workerHostBackend
-	manager    *workerctl.Manager
-	types      *builtin.Registry
-	manifests  ManifestStore
-	state      workerctl.WorkerStore
-	supervisor *process.Supervisor
-	protect    []string
-	logf       func(string, ...any)
+	local        *localState
+	manifestCtl  *manifestController
+	lifecycleCtl *lifecycleController
+	manager      *lifecycle.Controller
+	types        *builtin.Registry
+	manifests    ManifestStore
+	state        lifecycle.WorkerStore
+	supervisor   *process.Supervisor
+	protect      []string
+	logf         func(string, ...any)
 
 	// Direct builtins are injected by the assembly rather than declared in a
 	// manifest. The manager's builder resolves them by id before asking the
-	// declarative type registry; the backend mirrors the descriptors into the
+	// declarative type registry; the local state mirrors the descriptors into the
 	// read-only roster.
 	builtinMu   sync.RWMutex
 	builtins    []builtin.Direct
 	builtinByID map[string]builtin.Direct
 }
+
+var _ coreworker.WorkerCreator = (*ControlPlane)(nil)
 
 // New wires a control plane. It installs the manager's spawn hook: a worker
 // created at runtime records its manifest from the config the builder actually
@@ -83,23 +87,25 @@ func New(cfg Config) *ControlPlane {
 		types:       types,
 		builtinByID: map[string]builtin.Direct{},
 	}
-	manager := workerctl.New(workerctl.Config{Store: cfg.StateStore, Build: cp.build})
+	manager := lifecycle.New(lifecycle.Config{Store: cfg.StateStore, Build: cp.build})
 	cp.manager = manager
-	cp.backend = newBackend(backendConfig{
-		ProjectID:  cfg.ProjectID,
-		Manager:    manager,
-		Types:      types,
-		Manifests:  cfg.Manifests,
-		Supervisor: cfg.Supervisor,
-		Registry:   cfg.Registry,
-		Signer:     cfg.Signer,
-		Bus:        cfg.Bus,
-		Engine:     cfg.Engine,
-		Logf:       logf,
-		Secrets:    cfg.Secrets,
+	cp.local = newLocalState(localConfig{
+		ProjectID:   cfg.ProjectID,
+		Manager:     manager,
+		Types:       types,
+		Manifests:   cfg.Manifests,
+		Supervisor:  cfg.Supervisor,
+		Registry:    cfg.Registry,
+		Credentials: cfg.Credentials,
+		Bus:         cfg.Bus,
+		Engine:      cfg.Engine,
+		Logf:        logf,
+		Secrets:     cfg.Secrets,
 	})
-	manager.SetSpawnHook(func(conf coreworker.WorkerConfig) error {
-		m := cp.backend.manifestFromSpec(coreworker.WorkerSpec{WorkerConfig: conf})
+	cp.manifestCtl = &manifestController{localState: cp.local}
+	cp.lifecycleCtl = &lifecycleController{localState: cp.local}
+	manager.SetSpawnHook(func(conf coreworker.WorkerManifest) error {
+		m := cp.local.manifestFromSpec(conf)
 		if _, ok, err := cp.manifests.Get(m.ID); err != nil || ok {
 			return err
 		}
@@ -112,13 +118,13 @@ func New(cfg Config) *ControlPlane {
 // declarative type registry. Direct specs are fixed at registration and never
 // written to a manifest; the manager's spawn hook is only reached by Create,
 // not recovery.
-func (c *ControlPlane) build(cfg coreworker.WorkerConfig) (coreworker.SpawnSpec, error) {
+func (c *ControlPlane) build(cfg coreworker.WorkerManifest) (coreworker.SpawnSpec, error) {
 	c.builtinMu.RLock()
 	d, ok := c.builtinByID[cfg.ID]
 	c.builtinMu.RUnlock()
 	if ok && cfg.Type == d.Type {
 		spec := d.Spec
-		spec.Config = cfg
+		spec.Manifest = cfg
 		return spec, nil
 	}
 	return c.types.Build(cfg)
@@ -152,8 +158,8 @@ func (c *ControlPlane) RegisterBuiltins(specs []builtin.Direct) error {
 		if d.ID == "" || d.Type == "" {
 			return fmt.Errorf("builtin: id and type are required")
 		}
-		if d.Spec.Config.ID != d.ID || d.Spec.Config.Type != d.Type {
-			return fmt.Errorf("builtin %s: spec config is %s/%s, want %s/%s", d.ID, d.Spec.Config.ID, d.Spec.Config.Type, d.ID, d.Type)
+		if d.Spec.Manifest.ID != d.ID || d.Spec.Manifest.Type != d.Type {
+			return fmt.Errorf("builtin %s: spec config is %s/%s, want %s/%s", d.ID, d.Spec.Manifest.ID, d.Spec.Manifest.Type, d.ID, d.Type)
 		}
 		if d.Spec.Connect == nil || d.Spec.Build == nil {
 			return fmt.Errorf("builtin %s: spec needs Connect and Build", d.ID)
@@ -175,8 +181,8 @@ func (c *ControlPlane) RegisterBuiltins(specs []builtin.Direct) error {
 	for _, d := range specs {
 		c.builtins = append(c.builtins, d)
 		c.builtinByID[d.ID] = d
-		cfg := d.Spec.Config
-		c.backend.addBuiltin(coreworker.WorkerInfo{
+		cfg := d.Spec.Manifest
+		c.local.addBuiltin(coreworker.WorkerInfo{
 			ID:          d.ID,
 			Type:        d.Type,
 			Placement:   coreworker.PlacementInProcess,
@@ -193,7 +199,7 @@ func (c *ControlPlane) RegisterBuiltins(specs []builtin.Direct) error {
 // RegisterHostedBuiltin adds an app-hosted worker (the credential broker or
 // the WebUI's user worker) to the read-only builtin roster. Its lifecycle is
 // joined by the assembly rather than driven through the instance manager, so
-// the backend only records it as protected metadata.
+// the local state only records it as protected metadata.
 func (c *ControlPlane) RegisterHostedBuiltin(id, typ, description string) error {
 	if id == "" || typ == "" {
 		return fmt.Errorf("hosted builtin: id and type are required")
@@ -217,7 +223,7 @@ func (c *ControlPlane) RegisterHostedBuiltin(id, typ, description string) error 
 			}
 		}
 	}
-	c.backend.addBuiltin(coreworker.WorkerInfo{
+	c.local.addBuiltin(coreworker.WorkerInfo{
 		ID:          id,
 		Type:        typ,
 		Placement:   coreworker.PlacementInProcess,
@@ -247,7 +253,7 @@ func (c *ControlPlane) RegisterBuilders(ctx builtin.BuildContext) { workers.Regi
 
 // RegisterBuilder registers a single type. It is the seam tests and
 // out-of-tree worker types use; the built-in set goes through RegisterBuilders.
-func (c *ControlPlane) RegisterBuilder(typ string, b workerctl.Builder, check func(map[string]any) error) {
+func (c *ControlPlane) RegisterBuilder(typ string, b lifecycle.Builder, check func(map[string]any) error) {
 	c.types.RegisterBuilder(typ, b, check)
 }
 
@@ -256,16 +262,27 @@ func (c *ControlPlane) Types() []string { return c.types.Types() }
 
 // Manager exposes the instance manager to the assembly: builders use it to
 // checkpoint a worker whose durable state changed at runtime.
-func (c *ControlPlane) Manager() *workerctl.Manager { return c.manager }
+func (c *ControlPlane) Manager() *lifecycle.Controller { return c.manager }
 
-// HostBackend is the exit the host worker drives: the full lifecycle plus
-// manifest surface, with no ACL editing (identity writes belong to the bus
-// control plane).
-func (c *ControlPlane) HostBackend() coreworker.Backend { return c.backend }
+// ManifestController is the declaration exit the host worker and display layer
+// consume.
+func (c *ControlPlane) ManifestController() coreworker.ManifestController { return c.manifestCtl }
 
-// Manifest is the exit a display layer consumes: Get / List / Update over the
-// unified WorkerInfo view.
-func (c *ControlPlane) Manifest() coreworker.Manifest { return c.backend }
+// Manifest is kept as the concise display-layer spelling.
+func (c *ControlPlane) Manifest() coreworker.ManifestController { return c.manifestCtl }
+
+// ConfigPatcher returns the per-worker self-service declaration writer backed
+// by this deployment's ManifestController.
+func (c *ControlPlane) ConfigPatcher(workerID string) coreworker.ConfigPatcher {
+	return builtin.NewConfigPatcher(c.manifestCtl, workerID)
+}
+
+// LifecycleController is the runtime lifecycle exit the host worker drives.
+func (c *ControlPlane) LifecycleController() coreworker.LifecycleController { return c.lifecycleCtl }
+
+// Creator is the unified creation exit: it composes declaration, identity,
+// activation and rollback in one transaction.
+func (c *ControlPlane) Creator() coreworker.WorkerCreator { return c }
 
 // Recover restores the whole active manifest set. In-process workers are
 // recovered first (through the instance manager and their persisted snapshots),
@@ -277,28 +294,34 @@ func (c *ControlPlane) Recover(ctx context.Context) error {
 	for _, d := range direct {
 		// Direct builtins own their grants in code: refresh them on every
 		// start, before any channel connects. There is no stored ACL to edit.
-		if err := builtin.RefreshIdentity(c.backend.bus, d.Identity()); err != nil {
+		if err := builtin.RefreshIdentity(c.local.bus, d.Identity()); err != nil {
 			return fmt.Errorf("recover: builtin %s identity: %w", d.ID, err)
 		}
 		if d.Protected {
 			protect = append(protect, d.ID)
 		}
 	}
-	c.backend.markProtected(protect)
+	c.local.markProtected(protect)
 
 	manifests, err := c.manifests.List(false)
 	if err != nil {
 		return fmt.Errorf("recover: list manifests: %w", err)
 	}
-	inProc := make([]coreworker.WorkerConfig, 0, len(direct)+len(manifests))
+	inProc := make([]coreworker.WorkerManifest, 0, len(direct)+len(manifests))
 	// Direct infrastructure starts first so the declarative workers can call
 	// host/directory/timer/program during their own start.
 	for _, d := range direct {
-		inProc = append(inProc, d.Spec.Config)
+		inProc = append(inProc, d.Spec.Manifest)
 	}
 	for _, m := range manifests {
 		if PlacementOf(*m) == coreworker.PlacementInProcess {
-			inProc = append(inProc, SpawnConfig(*m))
+			if c.local.bus != nil {
+				defaults, _ := c.types.DefaultIdentity(m.Type)
+				if _, err := c.local.bus.SeedIdentity(corebus.Identity{WorkerID: m.ID, Type: m.Type}, defaults, corebus.IdentitySeed{}); err != nil {
+					return fmt.Errorf("recover: seed identity %s: %w", m.ID, err)
+				}
+			}
+			inProc = append(inProc, *m)
 		}
 	}
 	if err := c.manager.RecoverAll(ctx, inProc, protect); err != nil {
@@ -321,11 +344,11 @@ func (c *ControlPlane) Recover(ctx context.Context) error {
 			continue
 		}
 		if PlacementOf(*m) == coreworker.PlacementManagedProcess && len(m.Command) == 0 {
-			c.logf("[worker %s] managed-process %s: empty command, skipping", c.backend.projectID, m.ID)
+			c.logf("[worker %s] managed-process %s: empty command, skipping", c.local.projectID, m.ID)
 			continue
 		}
-		if err := c.backend.Resume(ctx, m.ID); err != nil {
-			c.logf("[worker %s] resume %s: %v", c.backend.projectID, m.ID, err)
+		if err := c.lifecycleCtl.Resume(ctx, m.ID); err != nil {
+			c.logf("[worker %s] resume %s: %v", c.local.projectID, m.ID, err)
 		}
 	}
 	return nil
@@ -362,11 +385,11 @@ func (c *ControlPlane) SaveState(id string, snapshot []byte) error {
 	return c.state.SaveState(id, coreworker.StateRunning, snapshot)
 }
 
-// stateLoader is the point-read extension to workerctl.WorkerStore: a store
+// stateLoader is the point-read extension to lifecycle.WorkerStore: a store
 // can serve one worker's persisted record without scanning every worker's
 // file. It is optional so any store implementing only WorkerStore still works.
 type stateLoader interface {
-	LoadState(id string) (workerctl.StateRecord, bool, error)
+	LoadState(id string) (lifecycle.StateRecord, bool, error)
 }
 
 // State returns the persisted snapshot for an app-hosted worker. A store that
@@ -396,4 +419,161 @@ func (c *ControlPlane) State(id string) ([]byte, bool, error) {
 		}
 	}
 	return nil, false, nil
+}
+
+// CreateWorker implements worker.WorkerCreator. A single per-worker id lock
+// spans identity seeding, manifest write, activation and rollback so two
+// creates for the same id cannot partially interleave.
+func (c *ControlPlane) CreateWorker(ctx context.Context, spec coreworker.WorkerManifest, opts coreworker.CreateOptions) (coreworker.WorkerInfo, error) {
+	if opts.Ephemeral {
+		return c.createEphemeral(spec, opts)
+	}
+	resolved, err := c.manifestCtl.resolveCreate(spec)
+	if err != nil {
+		return coreworker.WorkerInfo{}, err
+	}
+	placement := placementOfSpec(resolved)
+	switch placement {
+	case coreworker.PlacementManagedProcess:
+		if c.supervisor == nil {
+			return coreworker.WorkerInfo{}, fmt.Errorf("placement managed-process needs a bus: no process supervisor configured")
+		}
+	case coreworker.PlacementUnmanagedProcess:
+		if c.local.bus == nil {
+			return coreworker.WorkerInfo{}, fmt.Errorf("placement unmanaged-process needs a bus identity control plane")
+		}
+	}
+	l := c.local.idLock(resolved.ID)
+	l.Lock()
+	defer l.Unlock()
+	created, err := c.seedIdentity(resolved, placement, opts.Identity)
+	if err != nil {
+		return coreworker.WorkerInfo{}, err
+	}
+	info, err := c.manifestCtl.createLocked(resolved)
+	if err != nil {
+		c.rollbackIdentity(resolved.ID, created)
+		return coreworker.WorkerInfo{}, err
+	}
+	if _, err := c.lifecycleCtl.ensureActiveLocked(ctx, resolved.ID, coreworker.WakeReason{Kind: coreworker.WakeControl, Note: "spawn"}); err != nil {
+		// deleteLocked removes the declaration and its durable identity; the
+		// instance manager/process supervisor rolls back any partial activation
+		// inside its own create/start path.
+		if derr := c.manifestCtl.deleteLocked(resolved.ID); derr != nil {
+			c.logf("[worker %s] rollback create %s: %v", c.local.projectID, resolved.ID, derr)
+		}
+		return coreworker.WorkerInfo{}, err
+	}
+	if got, ok, gerr := c.manifestCtl.Get(resolved.ID); gerr == nil && ok {
+		return got, nil
+	}
+	return info, nil
+}
+
+// seedIdentity asks the bus identity module to create the worker's first
+// identity from the type/placement defaults overridden by the creation seed. An
+// already-existing durable identity is a conflict for a create transaction.
+func (c *ControlPlane) seedIdentity(spec coreworker.WorkerManifest, placement coreworker.Placement, seed corebus.IdentitySeed) (bool, error) {
+	if c.local.bus == nil {
+		return false, fmt.Errorf("worker %s: no bus identity control plane", spec.ID)
+	}
+	defaults := c.defaultIdentitySeed(spec, placement)
+	idt := corebus.Identity{
+		WorkerID: spec.ID,
+		Type:     spec.Type,
+		Remote:   placement != coreworker.PlacementInProcess,
+	}
+	created, err := c.local.bus.SeedIdentity(idt, defaults, seed)
+	if err != nil {
+		return false, err
+	}
+	if !created {
+		return false, fmt.Errorf("worker %s already exists", spec.ID)
+	}
+	return true, nil
+}
+
+func (c *ControlPlane) defaultIdentitySeed(spec coreworker.WorkerManifest, placement coreworker.Placement) corebus.IdentitySeed {
+	if placement == coreworker.PlacementInProcess {
+		if seed, ok := c.types.DefaultIdentity(spec.Type); ok {
+			return seed
+		}
+		return corebus.IdentitySeed{}
+	}
+	return process.DefaultIdentitySeed(spec.Type)
+}
+
+func (c *ControlPlane) rollbackIdentity(id string, created bool) {
+	if !created || c.local.bus == nil {
+		return
+	}
+	if err := c.local.bus.Unregister(id); err != nil {
+		c.logf("[worker %s] rollback identity %s: %v", c.local.projectID, id, err)
+	}
+}
+
+// createEphemeral handles a session-scoped worker: no manifest and no durable
+// identity are written; a temporary runtime identity lives until the
+// connection / worker.gone cleanup. Its credential is issued by the gateway.
+
+func (c *ControlPlane) createEphemeral(spec coreworker.WorkerManifest, opts coreworker.CreateOptions) (coreworker.WorkerInfo, error) {
+	if spec.ID == "" {
+		return coreworker.WorkerInfo{}, fmt.Errorf("ephemeral worker requires an id")
+	}
+	placement := placementOfSpec(spec)
+	if err := c.manifestCtl.validateCreate(spec, placement); err != nil {
+		return coreworker.WorkerInfo{}, err
+	}
+	if err := c.manifestCtl.checkParamRefs(spec.Params); err != nil {
+		return coreworker.WorkerInfo{}, err
+	}
+	if spec.Placement != "" && spec.Placement != coreworker.PlacementUnmanagedProcess {
+		return coreworker.WorkerInfo{}, fmt.Errorf("ephemeral worker %s must use unmanaged-process", spec.ID)
+	}
+	l := c.local.idLock(spec.ID)
+	l.Lock()
+	defer l.Unlock()
+	if c.local.bus != nil {
+		if _, ok := c.local.bus.Lookup(spec.ID); ok {
+			return coreworker.WorkerInfo{}, fmt.Errorf("worker %s already exists", spec.ID)
+		}
+	}
+	// The connection credential is issued by the gateway when the caller needs
+	// it (project API / client); here we only register the process-lifetime
+	// runtime identity so the worker can attach through the bus.
+	idt := process.BuildRemoteIdentity(&process.IdentitySpec{
+		ID:            spec.ID,
+		Type:          spec.Type,
+		Publish:       opts.Identity.PublishAllow,
+		Subscriptions: opts.Identity.SubscribeAllow,
+		AcceptFrom:    opts.Identity.AcceptFrom,
+	})
+	if err := process.RegisterTempIdentity(c.local.registry, idt); err != nil {
+		return coreworker.WorkerInfo{}, err
+	}
+	c.local.ephemeralMu.Lock()
+	c.local.ephemeral[spec.ID] = true
+	c.local.ephemeralMu.Unlock()
+	return coreworker.WorkerInfo{
+		ID:        spec.ID,
+		Type:      spec.Type,
+		Placement: coreworker.PlacementUnmanagedProcess,
+		State:     "running",
+	}, nil
+}
+
+// IsEphemeral reports whether id is a session-scoped unmanaged worker that has
+// no manifest and no durable identity. The assembly uses it on worker.gone to
+// revoke the gateway credential without touching durable unmanaged workers.
+func (c *ControlPlane) IsEphemeral(id string) bool {
+	c.local.ephemeralMu.Lock()
+	defer c.local.ephemeralMu.Unlock()
+	return c.local.ephemeral[id]
+}
+
+// ForgetEphemeral drops the ephemeral marker after worker.gone cleanup.
+func (c *ControlPlane) ForgetEphemeral(id string) {
+	c.local.ephemeralMu.Lock()
+	delete(c.local.ephemeral, id)
+	c.local.ephemeralMu.Unlock()
 }

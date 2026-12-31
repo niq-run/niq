@@ -8,11 +8,12 @@ import SelectDropdown from '../ui/SelectDropdown'
 import SegmentedControl from '../ui/SegmentedControl'
 import TextButton from '../ui/TextButton'
 import { createProject, discoverModels, fetchProviders, fetchTemplates, updateProviders } from '../../services/api'
+import { copyText } from '../../services/clipboard'
 
 // Where the agent-to-agent migration note lives. The text the user copies
 // points here; the document itself (where each agent keeps its config, where
 // niq keeps its own, and the data shape) is maintained outside this bundle.
-const AGENT_GUIDE_URL = 'https://github.com/niq-run/niq/blob/main/doc/model-providers.md'
+const AGENT_GUIDE_URL = 'https://github.com/niq-run/niq/blob/main/doc/help/model-providers.md'
 
 // The quick presets fill the two fields a user actually has at hand (an
 // endpoint and a key) — the type is a separate choice of three below. Naming one
@@ -210,7 +211,7 @@ export default function Onboarding({ onFinish, embedded = false, onOpenProviders
   const guideText = t('onboarding.agentGuide.text', { url: AGENT_GUIDE_URL })
   const copyGuide = async () => {
     try {
-      await navigator.clipboard.writeText(guideText)
+      await copyText(guideText)
       setCopied(true)
       window.setTimeout(() => setCopied(false), 1500)
     } catch { /* clipboard unavailable: the text stays selectable */ }

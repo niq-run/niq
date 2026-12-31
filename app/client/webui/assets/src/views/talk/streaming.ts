@@ -3,6 +3,68 @@
 // TalkView can memoize them on their inputs.
 import type { EventPayload } from '../../types'
 
+// isStreamDelta reports whether an event is a transient streaming frame (a
+// text/thinking delta or a tool partial) rather than a durable timeline event.
+// Deltas never render as standalone rows: they fold into a live block while
+// their trace/request is in flight, and are dead weight once it finalizes.
+export function isStreamDelta(evt: EventPayload): boolean {
+  const t = evt.type
+  return t === 'reason.thinking_delta' || t === 'reason.text_delta' || t === 'request.progressed'
+}
+
+// isToolTerminal reports whether a request type closes a tool call: its
+// partial (request.progressed) output is cleared once one of these lands.
+export function isToolTerminal(type: string): boolean {
+  return type === 'request.completed' || type === 'request.failed' || type === 'request.rejected' || type === 'request.cancel'
+}
+
+// StreamFinalizer tracks which streaming phases have published their terminal
+// event, so the live stream handler can drop delta frames that can never render
+// again (the accumulators ignore deltas after a phase's terminal, and kept
+// deltas would otherwise bloat the timeline and its per-render scans until the
+// live-window cap cuts them). Seeding with an existing timeline makes the
+// verdict survive reconnects / kept-across-scope subscriptions.
+export interface StreamFinalizer {
+  // True when `e` is a delta for a phase that is already finalized (or a delta
+  // that can never accumulate: missing its trace/request id).
+  isDeadDelta(e: EventPayload): boolean
+  // Records the terminal carried by `e`; true when it finalizes a new phase.
+  finalizeFrom(e: EventPayload): boolean
+}
+
+export function createStreamFinalizer(seed: readonly EventPayload[] = []): StreamFinalizer {
+  const thinking = new Set<string>()
+  const text = new Set<string>()
+  const calls = new Set<string>()
+  const finalizeFrom = (e: EventPayload): boolean => {
+    if (e.type === 'reason.thinking' && e.trace_id) {
+      if (thinking.has(e.trace_id)) return false
+      thinking.add(e.trace_id)
+      return true
+    }
+    if (e.type === 'reason.response' && e.trace_id) {
+      if (text.has(e.trace_id)) return false
+      text.add(e.trace_id)
+      return true
+    }
+    if (isToolTerminal(e.type) && e.request_id) {
+      if (calls.has(e.request_id)) return false
+      calls.add(e.request_id)
+      return true
+    }
+    return false
+  }
+  const isDeadDelta = (e: EventPayload): boolean => {
+    const t = e.type
+    if (t === 'reason.thinking_delta') return !e.trace_id || thinking.has(e.trace_id)
+    if (t === 'reason.text_delta') return !e.trace_id || text.has(e.trace_id)
+    if (t === 'request.progressed') return !e.request_id || calls.has(e.request_id)
+    return false
+  }
+  for (const e of seed) finalizeFrom(e)
+  return { isDeadDelta, finalizeFrom }
+}
+
 // StreamTrace is one in-flight reason trace being accumulated from
 // reason.*_delta events. Thinking and text are tracked (and finalized)
 // independently: a trace is only dropped from the live view once BOTH its
@@ -81,7 +143,7 @@ export function computeToolPartials(events: EventPayload[], talkWorkers: Set<str
   // invocation card is cleared. Progressed events are NOT terminal — they
   // keep accumulating above.
   for (const evt of events) {
-    if (evt.type === 'request.completed' || evt.type === 'request.failed' || evt.type === 'request.rejected' || evt.type === 'request.cancel') {
+    if (isToolTerminal(evt.type)) {
       const callId = (evt.request_id as string) || ''
       if (callId) delete map[callId]
     }

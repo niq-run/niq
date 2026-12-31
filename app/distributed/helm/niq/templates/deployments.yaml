@@ -1,0 +1,51 @@
+{{- range .Values.services }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .name }}
+  labels:
+    app: {{ .name }}
+spec:
+  replicas: {{ .replicas }}
+  selector:
+    matchLabels:
+      app: {{ .name }}
+  template:
+    metadata:
+      labels:
+        app: {{ .name }}
+    spec:
+      containers:
+        - name: {{ .name }}
+          image: "{{ $.Values.image.repository }}:{{ $.Values.image.tag }}"
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          args: ["{{ .name }}"]
+          env:
+            - name: NIQ_DISTRIBUTED_ADDR
+              value: ":{{ .port }}"
+            - name: NIQ_DISTRIBUTED_PROVIDER
+              value: {{ $.Values.provider | quote }}
+            - name: NIQ_DISTRIBUTED_WORKER_DIRECTORY_ADDR
+              value: {{ $.Values.peers.workerDirectory | quote }}
+            - name: NIQ_DISTRIBUTED_WORKER_RUNTIME_ADDRS
+              value: {{ $.Values.peers.workerRuntime | quote }}
+            - name: NIQ_DISTRIBUTED_MANIFEST_ADDR
+              value: {{ $.Values.peers.manifest | quote }}
+            - name: NIQ_DISTRIBUTED_BUS_IDENTITY_ADDR
+              value: {{ $.Values.peers.busIdentity | quote }}
+            - name: NIQ_DISTRIBUTED_RUNTIME_ENDPOINT
+              value: "{{ .name }}:{{ .port }}"
+            - name: NIQ_DISTRIBUTED_EVENT_ROUTER_ADDR
+              value: {{ $.Values.peers.eventRouter | quote }}
+            - name: NIQ_DISTRIBUTED_ROCKETMQ_ENDPOINT
+              value: {{ $.Values.middleware.rocketmqEndpoint | quote }}
+            - name: NIQ_DISTRIBUTED_PARENT_TOPIC
+              value: {{ $.Values.middleware.parentTopic | quote }}
+            - name: NIQ_DISTRIBUTED_REDIS_ADDR
+              value: {{ $.Values.middleware.redisAddr | quote }}
+            - name: NIQ_DISTRIBUTED_POSTGRES_DSN
+              value: {{ $.Values.middleware.postgresDSN | quote }}
+          ports:
+            - containerPort: {{ .port }}
+{{- end }}

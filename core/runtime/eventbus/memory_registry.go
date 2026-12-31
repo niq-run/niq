@@ -10,7 +10,7 @@ import (
 )
 
 // MemoryIdentityRegistry is the runtime identity table: an in-memory
-// corebus.IdentityRegistry with no persistence. The assembly seeds it from the
+// IdentityTable with no persistence. The assembly seeds it from the
 // durable identity store at startup, and callers that must survive a restart
 // write through the bus control plane instead of relying on this registry.
 type MemoryIdentityRegistry struct {
@@ -74,4 +74,4 @@ func (r *MemoryIdentityRegistry) List() []corebus.Identity {
 	return out
 }
 
-var _ corebus.IdentityRegistry = (*MemoryIdentityRegistry)(nil)
+var _ IdentityTable = (*MemoryIdentityRegistry)(nil)

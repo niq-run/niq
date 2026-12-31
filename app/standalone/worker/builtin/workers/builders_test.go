@@ -2,21 +2,20 @@ package workers
 
 import (
 	"context"
+	"github.com/niq-run/niq/app/standalone/busidentity"
+	"github.com/niq-run/niq/app/standalone/store/identity"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
-	"sync"
 	"testing"
 
 	providerpkg "github.com/niq-run/niq/app/standalone/provider"
 	"github.com/niq-run/niq/app/standalone/worker/builtin"
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	coreworker "github.com/niq-run/niq/core/itfs/worker"
-	"github.com/niq-run/niq/core/runtime/busctl"
 	"github.com/niq-run/niq/core/runtime/eventbus"
+	"github.com/niq-run/niq/core/runtime/lifecycle"
 	"github.com/niq-run/niq/core/runtime/transport/inprocess"
-	"github.com/niq-run/niq/core/runtime/workerctl"
 	"github.com/niq-run/niq/core/workers/niq"
 )
 
@@ -72,12 +71,12 @@ func TestParseMountsParamPathSugar(t *testing.T) {
 func TestBuildNIWSpecRequiresRemoteParams(t *testing.T) {
 	var empty builtin.BuildContext
 
-	if _, err := buildNIQSpec(empty, coreworker.WorkerConfig{ID: "peer"}); err == nil {
+	if _, err := buildNIQSpec(empty, coreworker.WorkerManifest{ID: "peer"}); err == nil {
 		t.Fatal("expected error for missing remote params, got nil")
 	}
 
 	// remote_worker_id alone (no URL) is still invalid.
-	if _, err := buildNIQSpec(empty, coreworker.WorkerConfig{
+	if _, err := buildNIQSpec(empty, coreworker.WorkerManifest{
 		ID:     "peer",
 		Params: map[string]any{"remote_worker_id": "far"},
 	}); err == nil {
@@ -86,7 +85,7 @@ func TestBuildNIWSpecRequiresRemoteParams(t *testing.T) {
 
 	// A recipient is NOT required at build time: it is only the seed — the live
 	// binding is a runtime property set via niq.recipient.* (like lark).
-	if _, err := buildNIQSpec(empty, coreworker.WorkerConfig{
+	if _, err := buildNIQSpec(empty, coreworker.WorkerManifest{
 		ID: "peer",
 		Params: map[string]any{
 			"remote_url":        "http://127.0.0.1:19763",
@@ -103,7 +102,7 @@ func TestBuildNIWSpecRequiresRemoteParams(t *testing.T) {
 // a zero BuildContext is fine — specConnect is not reached past this check).
 func TestBuildNIQSpecReadsParams(t *testing.T) {
 	var empty builtin.BuildContext
-	spec, err := buildNIQSpec(empty, coreworker.WorkerConfig{
+	spec, err := buildNIQSpec(empty, coreworker.WorkerManifest{
 		ID: "peer",
 		Params: map[string]any{
 			"remote_url":       "http://127.0.0.1:19763",
@@ -169,7 +168,7 @@ func TestSpawnParamsCoverEveryBuilder(t *testing.T) {
 func TestSpawnRejectsUnknownParams(t *testing.T) {
 	te := newTestEngine(t)
 
-	err := te.types.Validate(coreworker.WorkerConfig{
+	err := te.types.Validate(coreworker.WorkerManifest{
 		ID: "analyst", Type: "reason",
 		Params: map[string]any{"type": "reason", "id": "analyst", "prompt": "Triage issues."},
 	})
@@ -191,7 +190,7 @@ func TestSpawnRejectsUnknownParams(t *testing.T) {
 type testEngine struct {
 	types *builtin.Registry
 	bc    builtin.BuildContext
-	mgr   *workerctl.Manager
+	mgr   *lifecycle.Controller
 }
 
 // newTestEngine wires up a registry, engine and in-process listener exactly as
@@ -205,7 +204,7 @@ func newTestEngine(t *testing.T) *testEngine {
 
 // newTestEngineWith is newTestEngine over a caller-supplied registry, so a test
 // can pre-seed persisted identities (an upgrade from an older contract).
-func newTestEngineWith(t *testing.T, dir string, registry corebus.IdentityRegistry) *testEngine {
+func newTestEngineWith(t *testing.T, dir string, registry eventbus.IdentityTable) *testEngine {
 	t.Helper()
 
 	engine := eventbus.NewEngine(registry, eventbus.NewMemoryEventStore())
@@ -223,9 +222,13 @@ func newTestEngineWith(t *testing.T, dir string, registry corebus.IdentityRegist
 		}
 	}()
 
-	bus := busctl.New(newMemIdentityStore(), registry)
+	idst, err := identity.New(filepath.Join(dir, "identities.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bus := busidentity.New(idst, registry)
 	types := builtin.NewRegistry()
-	mgr := workerctl.New(workerctl.Config{Build: types.Build})
+	mgr := lifecycle.New(lifecycle.Config{Build: types.Build})
 	bc := builtin.BuildContext{
 		Bus:                bus,
 		Listener:           listener,
@@ -245,14 +248,24 @@ func TestWorkspaceSuspendResume(t *testing.T) {
 	te := newTestEngine(t)
 	ctx := context.Background()
 
-	if err := te.types.Validate(coreworker.WorkerConfig{
+	if err := te.types.Validate(coreworker.WorkerManifest{
 		Type: "workspace", Params: map[string]any{"mounts": []string{t.TempDir()}},
 	}); err != nil {
 		t.Fatalf("validate: %v", err)
 	}
-	if _, err := te.mgr.Create(ctx, coreworker.WorkerConfig{
+	manifest := coreworker.WorkerManifest{
 		Type: "workspace", Params: map[string]any{"mounts": []string{t.TempDir()}},
-	}); err != nil {
+	}
+	built, err := te.types.Build(manifest)
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	resolved := built.Manifest
+	defaults, _ := te.types.DefaultIdentity(resolved.Type)
+	if _, err := te.bc.Bus.SeedIdentity(corebus.Identity{WorkerID: resolved.ID, Type: resolved.Type}, defaults, corebus.IdentitySeed{}); err != nil {
+		t.Fatalf("seed identity: %v", err)
+	}
+	if _, err := te.mgr.Create(ctx, resolved); err != nil {
 		t.Fatalf("create: %v", err)
 	}
 	wsID := firstWorkerOfType(te.mgr, "workspace")
@@ -279,7 +292,7 @@ func TestWorkspaceSuspendResume(t *testing.T) {
 	}
 }
 
-func firstWorkerOfType(mgr *workerctl.Manager, typ string) string {
+func firstWorkerOfType(mgr *lifecycle.Controller, typ string) string {
 	for _, wi := range mgr.List("") {
 		if wi.Type == typ {
 			return wi.ID
@@ -288,7 +301,7 @@ func firstWorkerOfType(mgr *workerctl.Manager, typ string) string {
 	return ""
 }
 
-func workerStatus(mgr *workerctl.Manager, id string) coreworker.WorkerInfo {
+func workerStatus(mgr *lifecycle.Controller, id string) coreworker.WorkerInfo {
 	for _, wi := range mgr.List("") {
 		if wi.ID == id {
 			return wi
@@ -306,7 +319,7 @@ func TestReasonFamilyRejectsUnknownProvider(t *testing.T) {
 		{Name: "known", Type: "deepseek", APIKey: "k", Model: "m1"},
 	}}
 	bc := builtin.BuildContext{NewProviderBinding: testProviderManager(providers.Providers...).NewBinding}
-	_, err := resolveReasonFamily(bc, coreworker.WorkerConfig{
+	_, err := resolveReasonFamily(bc, coreworker.WorkerManifest{
 		ID:     "r1",
 		Params: map[string]any{"provider": "typo-name", "model": "m1"},
 	}, "reason")
@@ -314,7 +327,7 @@ func TestReasonFamilyRejectsUnknownProvider(t *testing.T) {
 		t.Fatalf("unknown provider: err = %v, want an 'unknown provider' error", err)
 	}
 
-	in, err := resolveReasonFamily(bc, coreworker.WorkerConfig{
+	in, err := resolveReasonFamily(bc, coreworker.WorkerManifest{
 		ID:     "r2",
 		Params: map[string]any{"provider": "known", "model": "m1"},
 	}, "reason")
@@ -329,7 +342,8 @@ func TestReasonFamilyRejectsUnknownProvider(t *testing.T) {
 // captureBackend overrides only Update; the remaining Backend methods are
 // supplied by the embedded nil interface and are never called in this test.
 type captureBackend struct {
-	coreworker.Backend
+	coreworker.ManifestController
+	coreworker.LifecycleController
 	last coreworker.WorkerPatch
 }
 
@@ -348,10 +362,11 @@ func TestResolveReasonFamilyContextWindow(t *testing.T) {
 	backend := &captureBackend{}
 	bc := builtin.BuildContext{
 		NewProviderBinding: testProviderManager(providers.Providers...).NewBinding,
-		WorkerBackend:      backend,
+		Manifest:           backend,
+		Lifecycle:          backend,
 	}
 
-	in, err := resolveReasonFamily(bc, coreworker.WorkerConfig{
+	in, err := resolveReasonFamily(bc, coreworker.WorkerManifest{
 		ID: "r1",
 		Params: map[string]any{
 			"provider": "known", "model": "m1", "context_window": 65536,
@@ -364,7 +379,7 @@ func TestResolveReasonFamilyContextWindow(t *testing.T) {
 		t.Fatalf("contextWindow = %d, want 65536", in.contextWindow)
 	}
 	if in.patchConfig == nil {
-		t.Fatal("patchConfig not wired despite WorkerBackend")
+		t.Fatal("patchConfig not wired despite ManifestController")
 	}
 	if err := in.patchConfig(map[string]any{
 		"provider": "known", "model": "m1", "context_window": 65536, "instruction": "drop",
@@ -387,7 +402,7 @@ func TestResolveReasonFamilyContextWindow(t *testing.T) {
 	}
 
 	for _, bad := range []any{1000, 0.5, "65536", -1} {
-		_, err := resolveReasonFamily(bc, coreworker.WorkerConfig{
+		_, err := resolveReasonFamily(bc, coreworker.WorkerManifest{
 			ID:     "r2",
 			Params: map[string]any{"provider": "known", "model": "m1", "context_window": bad},
 		}, "reason")
@@ -400,66 +415,13 @@ func TestResolveReasonFamilyContextWindow(t *testing.T) {
 		{"provider": "known", "model": "m1"},
 		{"provider": "known", "model": "m1", "context_window": 0},
 	} {
-		in, err := resolveReasonFamily(bc, coreworker.WorkerConfig{ID: "r3", Params: p}, "reason")
+		in, err := resolveReasonFamily(bc, coreworker.WorkerManifest{ID: "r3", Params: p}, "reason")
 		if err != nil || in.contextWindow != 0 {
 			t.Fatalf("params %#v: contextWindow=%d err=%v, want 0/nil", p, in.contextWindow, err)
 		}
 	}
 }
 
-// memIdentityStore is a test-only bus.Store: identity persistence is exercised
-// by the project's file store, so these tests only need a map.
-type memIdentityStore struct {
-	mu  sync.RWMutex
-	ids map[string]corebus.Identity
-}
-
-func newMemIdentityStore() *memIdentityStore {
-	return &memIdentityStore{ids: map[string]corebus.Identity{}}
-}
-
-func (s *memIdentityStore) Load(id string) (corebus.Identity, bool, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	identity, ok := s.ids[id]
-	return identity, ok, nil
-}
-
-func (s *memIdentityStore) Save(id string, identity corebus.Identity) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.ids[id] = identity
-	return nil
-}
-
-func (s *memIdentityStore) Delete(id string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	delete(s.ids, id)
-	return nil
-}
-
-func (s *memIdentityStore) All() ([]corebus.Identity, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	out := make([]corebus.Identity, 0, len(s.ids))
-	for _, identity := range s.ids {
-		out = append(out, identity)
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].WorkerID < out[j].WorkerID })
-	return out, nil
-}
-
-// testProviderManager builds a manager over the given entries, for builders
-// that need a provider catalog.
-func testProviderManager(entries ...providerpkg.Entry) *providerpkg.Manager {
-	cfg := &providerpkg.Config{Providers: entries}
-	return providerpkg.NewManager(func() (*providerpkg.Config, error) { return cfg, nil }, nil)
-}
-
-// TestApproverParam: the approval role is configuration. Absent means the
-// human's user worker; present-and-empty is the explicit "flow off" decision
-// approver.set writes, and a restart must preserve it.
 func TestApproverParam(t *testing.T) {
 	if got := approverParam(map[string]any{}); got != builtin.DefaultUserWorkerID {
 		t.Fatalf("absent approver = %q, want the user worker", got)
@@ -476,22 +438,22 @@ func TestApproverParam(t *testing.T) {
 // rule: absent params.approver resolves to the user worker and is materialized
 // into the declaration; explicit empty stays disabled.
 func TestBuildMCPSpecDefaultsApprover(t *testing.T) {
-	spec, err := buildMCPSpec(builtin.BuildContext{}, coreworker.WorkerConfig{
+	spec, err := buildMCPSpec(builtin.BuildContext{}, coreworker.WorkerManifest{
 		ID: "mcp", Params: map[string]any{},
 	})
 	if err != nil {
 		t.Fatalf("buildMCPSpec: %v", err)
 	}
-	if got := spec.Config.Params["approver"]; got != builtin.DefaultUserWorkerID {
+	if got := spec.Manifest.Params["approver"]; got != builtin.DefaultUserWorkerID {
 		t.Fatalf("default mcp approver = %v, want %q", got, builtin.DefaultUserWorkerID)
 	}
-	disabled, err := buildMCPSpec(builtin.BuildContext{}, coreworker.WorkerConfig{
+	disabled, err := buildMCPSpec(builtin.BuildContext{}, coreworker.WorkerManifest{
 		ID: "mcp", Params: map[string]any{"approver": ""},
 	})
 	if err != nil {
 		t.Fatalf("buildMCPSpec disabled: %v", err)
 	}
-	if got := disabled.Config.Params["approver"]; got != "" {
+	if got := disabled.Manifest.Params["approver"]; got != "" {
 		t.Fatalf("disabled mcp approver = %v, want explicit empty", got)
 	}
 }
@@ -512,4 +474,11 @@ func TestReasonWorkspaceParams(t *testing.T) {
 			t.Fatalf("ids = %v, want %v", ids, want)
 		}
 	}
+}
+
+// testProviderManager builds a manager over the given entries, for builders
+// that need a provider catalog.
+func testProviderManager(entries ...providerpkg.Entry) *providerpkg.Manager {
+	cfg := &providerpkg.Config{Providers: entries}
+	return providerpkg.NewManager(func() (*providerpkg.Config, error) { return cfg, nil }, nil)
 }

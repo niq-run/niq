@@ -11,6 +11,7 @@ import (
 
 	"github.com/niq-run/niq/core/itfs/event"
 	"github.com/niq-run/niq/core/itfs/llm"
+	"github.com/niq-run/niq/core/workers/reason/requesttracker"
 	"github.com/niq-run/niq/core/workers/reason/transcript"
 )
 
@@ -121,6 +122,52 @@ func TestSnapshotRestoreParksPendingRequests(t *testing.T) {
 	}
 	if !strings.Contains(last.Content[1].Text, "late-out") {
 		t.Fatalf("late message should carry the outcome, got %+v", last.Content)
+	}
+}
+
+// TestSnapshotRestoreRetagsAsyncAsRestart verifies an already-parked async
+// call cannot keep advertising itself as a running background task after a
+// worker restart: restore keeps it matchable for a late result, but changes
+// its cause to restart and rewrites the parked transcript placeholder.
+func TestSnapshotRestoreRetagsAsyncAsRestart(t *testing.T) {
+	w := newTestWorker(&staticProvider{}, nil)
+	call := llm.ContentBlock{Type: llm.ContentToolCall, ToolCallID: "bg1", ToolName: "request"}
+	w.requestTracker.AddEvent("workspace", "bash", []llm.ContentBlock{call})
+	w.requestTracker.Park("bg1", requesttracker.PreemptCauseAsync)
+	w.transcript.Apply(transcript.AssistantOutputPatch{Message: llm.Message{
+		Role: llm.RoleAssistant, Content: []llm.ContentBlock{call},
+	}})
+	w.transcript.Apply(transcript.ToolPlaceholdersPatch{Calls: []llm.ContentBlock{call}})
+	w.transcript.Apply(transcript.ToolParkedPatch{CallID: "bg1", Name: "request", Cause: string(requesttracker.PreemptCauseAsync)})
+	blob, err := w.Snapshot()
+	if err != nil {
+		t.Fatalf("snapshot: %v", err)
+	}
+
+	fresh := newTestWorker(&staticProvider{}, nil)
+	if err := fresh.Restore(blob); err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	tracked := fresh.requestTracker.TrackedRequests()
+	if len(tracked) != 1 || tracked[0].CallID != "bg1" || tracked[0].Status != requesttracker.RequestParked ||
+		tracked[0].ParkCause != requesttracker.PreemptCauseRestart {
+		t.Fatalf("restored async request = %+v, want parked/restart", tracked)
+	}
+	msgs := fresh.transcript.Render()
+	if len(msgs) != 2 || msgs[1].Role != llm.RoleToolResult {
+		t.Fatalf("restored transcript = %+v", msgs)
+	}
+	if !strings.Contains(msgs[1].Content[0].Text, "did not survive the restart") {
+		t.Fatalf("async placeholder should be rewritten as restart, got %q", msgs[1].Content[0].Text)
+	}
+
+	// A late result still matches and is framed as a restart-interrupted result.
+	late := event.New(event.TypeRequestCompleted, "workspace", map[string]any{"result": "late-out"})
+	late.RequestId = "bg1"
+	fresh.handleToolResult(late)
+	msgs = fresh.transcript.Render()
+	if len(msgs) != 3 || !strings.Contains(msgs[2].Content[0].Text, "restart") {
+		t.Fatalf("late result after restart = %+v, want late restart message", msgs)
 	}
 }
 

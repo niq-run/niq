@@ -40,6 +40,9 @@ export default function EventDetail({ evt, deliveries, onClose, canGoBack, onBac
     evt.type === "reason.thinking" ||
     evt.type === "reason.response" ||
     evt.type === "worker.input"
+  // An invalid tool call is a local validation failure: it never reached a
+  // capability and has no request.* answer sharing its request_id.
+  const isInvalidToolCall = evt.type === "reason.invalid_tool_call"
   const contentText = isContentEvent
     ? evt.type === "worker.input"
       ? // Media blocks (image base64 / file paths) are not text — the detail
@@ -145,7 +148,7 @@ export default function EventDetail({ evt, deliveries, onClose, canGoBack, onBac
           {/* Request-pair navigation: jump between a tool-call and its
               request.* answer, and back out. Standalone query — not a stream
               filter. */}
-          {evt.request_id && (
+          {evt.request_id && (canGoBack || !isInvalidToolCall) && (
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 8 }}>
               {canGoBack && (
                 <span
@@ -157,14 +160,16 @@ export default function EventDetail({ evt, deliveries, onClose, canGoBack, onBac
                   {"\u2190 "}{t('detail.back')}
                 </span>
               )}
-              <span
-                onClick={onFindPair}
-                title={t('detail.findPair.tooltip')}
-                className="btn-hover"
-                style={{ cursor: 'pointer', border: '1px solid ' + colors.accent, borderRadius: 4, padding: '2px 10px', color: colors.accent, fontSize: fontSizes.sm, userSelect: 'none' }}
-              >
-                {t('detail.findPair')}
-              </span>
+              {!isInvalidToolCall && (
+                <span
+                  onClick={onFindPair}
+                  title={t('detail.findPair.tooltip')}
+                  className="btn-hover"
+                  style={{ cursor: 'pointer', border: '1px solid ' + colors.accent, borderRadius: 4, padding: '2px 10px', color: colors.accent, fontSize: fontSizes.sm, userSelect: 'none' }}
+                >
+                  {t('detail.findPair')}
+                </span>
+              )}
             </div>
           )}
           <div style={{ marginTop: 8, borderTop: "1px solid " + colors.detailBorder, paddingTop: 8 }}>

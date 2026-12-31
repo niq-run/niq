@@ -40,16 +40,18 @@ release, the marker file and the compatibility gate are removed with it.
 |---|---|
 | `project.json` with `workers`, `archived` and typed worker fields | `project.json` with metadata only |
 | worker entries inside the metadata | `workers.json` and `workers.archived.json`, one `WorkerSet` each |
-| inline `publish` / `subscriptions` / `credential`, and `id/identities.json` | `<project>/identities.json`, written through `identity.Merge` |
-| `id/root_secret` | `root_secret` at the project root, bytes unchanged so issued tokens still verify |
+| inline `publish` / `subscriptions` / `credential`, and `id/identities.json` | `<project>/identities.json` (public identity + ACL); the legacy credential field is dropped (not migrated) |
+| `id/root_secret` | `root_secret` at the project root (unused by the new bus auth) |
 | — | `migration-report.json` with the active and archived counts and the orphan ids |
 
 A worker's typed fields, `env` and unknown top-level keys all fold into
 `params` (identity and metadata keys are dropped with a log instead), and a
 conflicting duplicate is an error rather than a silent override. `managed` /
 `remote` resolve to a placement when none is declared, `unmanaged-process`
-keeps no `params`, and only `unmanaged-process` keeps a credential. Identities
-that belong to no worker are dropped and reported, not carried along.
+keeps no `params`, and legacy credentials are dropped rather than migrated
+(old worker credentials are not carried into the gateway credential store;
+they must be re-issued). Identities that belong to no worker are dropped and
+reported, not carried along.
 
 ## Assembly-injected builtins
 
@@ -92,7 +94,7 @@ already present keep their kind/data; no content sniffing is done.
 
 | File | Responsibility |
 |---|---|
-| `migrate.go` | `CompatibilityVersion` / `.compatibility` marker, `EnsureProject`, `EnsureProjects`, `EnsureTemplates`, `convertWorker`, placement and identity conversion, `migrateInlineIdentities`, retired type/id renaming, and direct-builtin declaration/identity cleanup. |
+| `migrate.go` | `CompatibilityVersion` / `.compatibility` marker, `EnsureProject`, `EnsureProjects`, `EnsureTemplates`, `EnsureSecrets`, `convertWorker`, placement and identity conversion, `migrateInlineIdentities`, retired type/id renaming, and direct-builtin declaration/identity cleanup. |
 | `migrate_test.go` | The full legacy-project conversion, template conversion, marker fast path, startup directory scan, unreadable-state retry, and the idempotence of name normalization. |
 
 ## Invariants

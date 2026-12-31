@@ -7,6 +7,14 @@
 // and the page plays this chime at the normal output volume instead. The same
 // code runs in a browser and in the desktop shell, so every platform gets the
 // same selectable tones.
+//
+// In the desktop shell the tone is rendered offline and played natively
+// instead: WKWebView's Web Audio session can stop audibly outputting while
+// its graphs still report "running" (after sleep or an audio-route change),
+// and a fresh AudioContext does not reset that session. The native path does
+// not depend on it; browsers keep using the realtime Web Audio path below.
+
+import { isDesktopShell, playDesktopNotificationSound } from './desktop'
 
 export type NotificationTone =
   | 'chime'
@@ -224,17 +232,34 @@ const TONES: Record<NotificationTone, ToneNote[]> = {
 
 let context: AudioContext | null = null
 
-function audioContext(): AudioContext | null {
-  if (typeof window === 'undefined') return null
-  if (!context) {
-    if (typeof window.AudioContext === 'undefined') return null
-    try {
-      context = new AudioContext()
-    } catch {
-      return null
-    }
+function createAudioContext(): AudioContext | null {
+  if (typeof window === 'undefined' || typeof window.AudioContext === 'undefined') return null
+  try {
+    return new AudioContext()
+  } catch {
+    return null
   }
+}
+
+function audioContext(): AudioContext | null {
+  if (context && context.state === 'closed') context = null
+  if (!context) context = createAudioContext()
   return context
+}
+
+// WebKit can leave an AudioContext stuck in a non-running state after an audio
+// route change or an interrupted media session, and in the desktop WebView a
+// plain reload can keep that stuck audio session for the same origin. Rebuild
+// the context from a fresh one (closing the old one) when it will not run.
+function freshAudioContext(): AudioContext | null {
+  const old = context
+  context = null
+  if (old) {
+    try {
+      void old.close().catch(() => {})
+    } catch { /* already closed */ }
+  }
+  return audioContext()
 }
 
 /**
@@ -244,10 +269,172 @@ function audioContext(): AudioContext | null {
  * a later chime is not blocked by the autoplay policy.
  */
 export function unlockNotificationSound(): void {
-  const ctx = audioContext()
-  if (ctx && ctx.state === 'suspended') {
+  let ctx = audioContext()
+  if (!ctx) return
+  // WebKit's non-standard "interrupted" state can stick across resumes; a
+  // fresh context created inside the gesture is the reliable reset.
+  if ((ctx.state as string) === 'interrupted') ctx = freshAudioContext() ?? ctx
+  if (ctx.state !== 'running') {
     void ctx.resume().catch(() => {})
   }
+}
+
+function scheduleChime(ctx: BaseAudioContext, tone: NotificationTone): void {
+  const t0 = ctx.currentTime + 0.01
+  for (const note of TONES[tone]) {
+    const start = t0 + note.at
+    const end = start + note.dur
+    const osc = ctx.createOscillator()
+    const gain = ctx.createGain()
+    osc.type = note.wave
+    osc.frequency.setValueAtTime(note.freq, start)
+    if (note.toFreq) osc.frequency.exponentialRampToValueAtTime(note.toFreq, end)
+    const attack = note.attack ?? 0.015
+    gain.gain.setValueAtTime(0.0001, start)
+    gain.gain.exponentialRampToValueAtTime(note.gain, start + attack)
+    gain.gain.exponentialRampToValueAtTime(0.0001, end)
+    osc.connect(gain)
+
+    // Optional modulation / filter stages, all scheduled to live exactly as
+    // long as the note so nothing keeps running after it finishes.
+    if (note.vibrato) {
+      const lfo = ctx.createOscillator()
+      const depth = ctx.createGain()
+      lfo.frequency.setValueAtTime(note.vibrato.rate, start)
+      depth.gain.setValueAtTime(note.vibrato.depth, start)
+      lfo.connect(depth)
+      depth.connect(osc.detune)
+      lfo.start(start)
+      lfo.stop(end + 0.02)
+    }
+    let output: AudioNode = gain
+    if (note.tremolo) {
+      const trem = ctx.createGain()
+      const lfo = ctx.createOscillator()
+      const depth = ctx.createGain()
+      const amount = Math.max(0, Math.min(1, note.tremolo.depth))
+      trem.gain.setValueAtTime(1 - amount / 2, start)
+      lfo.frequency.setValueAtTime(note.tremolo.rate, start)
+      depth.gain.setValueAtTime(amount / 2, start)
+      lfo.connect(depth)
+      depth.connect(trem.gain)
+      lfo.start(start)
+      lfo.stop(end + 0.02)
+      output.connect(trem)
+      output = trem
+    }
+    if (note.filter) {
+      const filter = ctx.createBiquadFilter()
+      filter.type = note.filter.type
+      filter.Q.setValueAtTime(note.filter.q ?? 1, start)
+      filter.frequency.setValueAtTime(note.filter.freq, start)
+      if (note.filter.toFreq) filter.frequency.exponentialRampToValueAtTime(note.filter.toFreq, end)
+      output.connect(filter)
+      output = filter
+    }
+    output.connect(ctx.destination)
+    osc.start(start)
+    osc.stop(end + 0.02)
+  }
+}
+
+// ── Desktop native path ──
+// Render the same tone schedule into an OfflineAudioContext (pure DSP, no
+// audio device), encode it as a 16-bit mono WAV and let the shell play it.
+
+function encodeWavMono(buffer: AudioBuffer): Uint8Array {
+  const samples = buffer.getChannelData(0)
+  const rate = Math.round(buffer.sampleRate)
+  const dataLen = samples.length * 2
+  const out = new Uint8Array(44 + dataLen)
+  const view = new DataView(out.buffer)
+  const writeStr = (off: number, text: string) => {
+    for (let i = 0; i < text.length; i++) out[off + i] = text.charCodeAt(i)
+  }
+  writeStr(0, 'RIFF')
+  view.setUint32(4, 36 + dataLen, true)
+  writeStr(8, 'WAVE')
+  writeStr(12, 'fmt ')
+  view.setUint32(16, 16, true)
+  view.setUint16(20, 1, true) // PCM
+  view.setUint16(22, 1, true) // mono
+  view.setUint32(24, rate, true)
+  view.setUint32(28, rate * 2, true)
+  view.setUint16(32, 2, true)
+  view.setUint16(34, 16, true)
+  writeStr(36, 'data')
+  view.setUint32(40, dataLen, true)
+  for (let i = 0; i < samples.length; i++) {
+    const s = Math.max(-1, Math.min(1, samples[i]))
+    view.setInt16(44 + i * 2, s < 0 ? Math.round(s * 0x8000) : Math.round(s * 0x7fff), true)
+  }
+  return out
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = ''
+  const chunk = 0x8000
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk))
+  }
+  return btoa(binary)
+}
+
+const desktopToneWav = new Map<NotificationTone, Promise<string | null>>()
+
+function renderToneWav(tone: NotificationTone): Promise<string | null> {
+  const cached = desktopToneWav.get(tone)
+  if (cached) return cached
+  const pending = (async () => {
+    if (typeof OfflineAudioContext === 'undefined') return null
+    const notes = TONES[tone]
+    const duration = notes.reduce((max, n) => Math.max(max, n.at + n.dur), 0) + 0.05
+    const rate = 48000
+    const offline = new OfflineAudioContext(1, Math.ceil(duration * rate), rate)
+    scheduleChime(offline, tone)
+    const buffer = await offline.startRendering()
+    return bytesToBase64(encodeWavMono(buffer))
+  })().catch(() => {
+    desktopToneWav.delete(tone)
+    return null
+  })
+  desktopToneWav.set(tone, pending)
+  return pending
+}
+
+async function playDesktopChime(tone: NotificationTone): Promise<boolean> {
+  const data = await renderToneWav(tone)
+  if (!data) return false
+  return playDesktopNotificationSound(data)
+}
+
+function playWebAudioChime(tone: NotificationTone, force: boolean): void {
+  let ctx = audioContext()
+  if (!ctx) return
+
+  // An explicit click (picking a tone / turning sound on) creates a new context
+  // inside the gesture when the existing one is not running: WebKit can leave a
+  // context suspended/interrupted so resuming it stays silent, while a fresh
+  // one created in the click works immediately.
+  if (ctx.state !== 'running' && force) {
+    ctx = freshAudioContext()
+    if (!ctx) return
+  }
+  if (ctx.state === 'running') {
+    scheduleChime(ctx, tone)
+    return
+  }
+
+  const active = ctx
+  // Resume, then schedule on the settled context (notes queue until it starts
+  // running, matching the behaviour that worked before the state check was
+  // added). If resume itself fails, rebuild the context and try once more.
+  void active.resume().then(() => {
+    scheduleChime(active, tone)
+  }).catch(() => {
+    const fresh = freshAudioContext()
+    if (fresh) void fresh.resume().then(() => scheduleChime(fresh, tone)).catch(() => {})
+  })
 }
 
 let lastChime = 0
@@ -257,72 +444,17 @@ let lastChime = 0
  * chime; `force` skips the throttle for an explicit preview (picking a tone).
  */
 export function playNotificationChime(tone: NotificationTone = 'chime', force = false): void {
-  const ctx = audioContext()
-  if (!ctx) return
   const now = Date.now()
   if (!force && now - lastChime < 400) return
   lastChime = now
-  const play = () => {
-    const t0 = ctx.currentTime + 0.01
-    for (const note of TONES[tone]) {
-      const start = t0 + note.at
-      const end = start + note.dur
-      const osc = ctx.createOscillator()
-      const gain = ctx.createGain()
-      osc.type = note.wave
-      osc.frequency.setValueAtTime(note.freq, start)
-      if (note.toFreq) osc.frequency.exponentialRampToValueAtTime(note.toFreq, end)
-      const attack = note.attack ?? 0.015
-      gain.gain.setValueAtTime(0.0001, start)
-      gain.gain.exponentialRampToValueAtTime(note.gain, start + attack)
-      gain.gain.exponentialRampToValueAtTime(0.0001, end)
-      osc.connect(gain)
 
-      // Optional modulation / filter stages, all scheduled to live exactly as
-      // long as the note so nothing keeps running after it finishes.
-      if (note.vibrato) {
-        const lfo = ctx.createOscillator()
-        const depth = ctx.createGain()
-        lfo.frequency.setValueAtTime(note.vibrato.rate, start)
-        depth.gain.setValueAtTime(note.vibrato.depth, start)
-        lfo.connect(depth)
-        depth.connect(osc.detune)
-        lfo.start(start)
-        lfo.stop(end + 0.02)
-      }
-      let output: AudioNode = gain
-      if (note.tremolo) {
-        const trem = ctx.createGain()
-        const lfo = ctx.createOscillator()
-        const depth = ctx.createGain()
-        const amount = Math.max(0, Math.min(1, note.tremolo.depth))
-        trem.gain.setValueAtTime(1 - amount / 2, start)
-        lfo.frequency.setValueAtTime(note.tremolo.rate, start)
-        depth.gain.setValueAtTime(amount / 2, start)
-        lfo.connect(depth)
-        depth.connect(trem.gain)
-        lfo.start(start)
-        lfo.stop(end + 0.02)
-        output.connect(trem)
-        output = trem
-      }
-      if (note.filter) {
-        const filter = ctx.createBiquadFilter()
-        filter.type = note.filter.type
-        filter.Q.setValueAtTime(note.filter.q ?? 1, start)
-        filter.frequency.setValueAtTime(note.filter.freq, start)
-        if (note.filter.toFreq) filter.frequency.exponentialRampToValueAtTime(note.filter.toFreq, end)
-        output.connect(filter)
-        output = filter
-      }
-      output.connect(ctx.destination)
-      osc.start(start)
-      osc.stop(end + 0.02)
-    }
+  // Desktop: prefer the shell's native player. If the command is missing
+  // (older shell) or rendering fails, fall back to realtime Web Audio.
+  if (isDesktopShell()) {
+    void playDesktopChime(tone).then(ok => {
+      if (!ok) playWebAudioChime(tone, force)
+    })
+    return
   }
-  if (ctx.state === 'suspended') {
-    void ctx.resume().then(play).catch(() => {})
-  } else {
-    play()
-  }
+  playWebAudioChime(tone, force)
 }

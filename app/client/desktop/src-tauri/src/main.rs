@@ -264,9 +264,11 @@ fn allow_gateway_origin(app: &AppHandle, label: &str, url: &str) {
         .window(label)
         .remote(origin.clone())
         .permission("notification:default")
-        // Custom command granted by the app manifest (ARIA): clipboard paste
-        // for the gateway-hosted WebUI.
+        // Custom commands granted by the app manifest (ARIA): clipboard paste
+        // and native notification sound for the gateway-hosted WebUI.
         .permission("allow-read-clipboard-paste")
+        .permission("allow-read-local-file")
+        .permission("allow-play-notification-sound")
         // The WebUI header is the window's drag region; in the macOS desktop
         // shell it also sits under the native traffic lights.
         .permission("core:window:allow-start-dragging")
@@ -514,6 +516,69 @@ fn boot(app: AppHandle, label: String) {
 }
 
 // MARK: - Commands used by the splash page
+
+/// Play a notification tone rendered by the WebUI. The page synthesizes the
+/// selected chime offline and sends it as a base64 WAV; the shell plays it
+/// with the system audio player so the sound bypasses WKWebView's Web Audio
+/// session, which can stay wedged (context "running", nodes rendered, no
+/// audible output) after a sleep or audio-route change until the app restarts.
+/// Read a UTF-8 text file on the local machine for the WebUI's file preview
+/// (`file://` protocol). The WebUI is served from HTTP on loopback, so the
+/// webview cannot fetch file:// itself; the shell resolves the local path.
+#[tauri::command]
+fn read_local_file(path: String) -> Result<String, String> {
+    let expanded = if let Some(rest) = path.strip_prefix("~/") {
+        match std::env::var("HOME") {
+            Ok(home) => format!("{home}/{rest}"),
+            Err(_) => path.clone(),
+        }
+    } else if path == "~" {
+        std::env::var("HOME").unwrap_or(path.clone())
+    } else {
+        path.clone()
+    };
+    std::fs::read_to_string(&expanded).map_err(|error| format!("{expanded}: {error}"))
+}
+
+#[tauri::command]
+fn play_notification_sound(data: String) -> Result<(), String> {
+    use base64::Engine as _;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data.as_bytes())
+        .map_err(|error| error.to_string())?;
+    #[cfg(target_os = "macos")]
+    {
+        use std::process::{Command, Stdio};
+        let dir = std::env::temp_dir().join("niq-desktop-sounds");
+        std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+        // FNV-1a: a stable file name per rendered tone, so afplay can replay
+        // the cached WAV without rewriting it on every chime.
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for byte in &bytes {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        let path = dir.join(format!("tone-{hash:016x}.wav"));
+        if !path.exists() {
+            let tmp = dir.join(format!("tone-{hash:016x}-{}.tmp", std::process::id()));
+            std::fs::write(&tmp, &bytes).map_err(|error| error.to_string())?;
+            std::fs::rename(&tmp, &path).map_err(|error| error.to_string())?;
+        }
+        Command::new("/usr/bin/afplay")
+            .arg(&path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = bytes;
+        Err("native notification sound is only supported on macOS".into())
+    }
+}
 
 #[tauri::command]
 fn ui_ready(app: AppHandle, window: WebviewWindow) {
@@ -1347,6 +1412,13 @@ fn build_shell_window_with_saved(
             if url.scheme() == "tauri" || url.host_str() == Some("tauri.localhost") {
                 return true;
             }
+            // Inline HTML previews render in a sandboxed `srcdoc` iframe. WebKit
+            // asks the navigation handler about its local document URL before
+            // committing it; cancelling about:srcdoc/about:blank leaves the
+            // preview blank. Neither can replace the app page.
+            if url.as_str() == "about:blank" || url.as_str().starts_with("about:srcdoc") {
+                return true;
+            }
             let origin = url.origin().ascii_serialization();
             if origin_state.lock().unwrap().iter().any(|(l, o)| l == &own_label && *o == origin) {
                 return true;
@@ -2033,7 +2105,9 @@ fn main() {
             remove_gateway,
             use_gateway,
             close_gateway_manager,
-            read_clipboard_paste
+            read_clipboard_paste,
+            read_local_file,
+            play_notification_sound
         ])
         .setup(|app| {
             *app.state::<Shell>().language.lock().unwrap() = Lang::system();

@@ -14,10 +14,11 @@ import {
 } from '../../services/references'
 import {
   createChipElement, chipNameStyle, chipNameLiftStyle, showChipHover, hideChipHover,
-  referenceHoverContent, imageHoverContent, workerHoverContent,
+  referenceHoverContent, imageHoverContent, fileHoverContent, workerHoverContent,
   type ChipParts, type HoverCardContent, type Translate,
 } from './placeholderChipStyle'
 import type { MentionSpelling } from './talk-utils'
+import type { ComposerEdit } from './composerTriggers'
 import type { StagedAttachment } from '../../types'
 
 // MarkdownComposer is the talk view's input: a CodeMirror 6 editor configured
@@ -36,6 +37,9 @@ export interface MarkdownComposerHandle {
   getCaret: () => number
   setCaret: (pos: number) => void
   getHeight: () => number
+  // Live height update used by the composer's resize drag: writes the host
+  // style directly so dragging does not need a React render per pointermove.
+  setHeight: (height: number) => void
   // Viewport-space rect of the caret (or of an explicit document position),
   // used to anchor popups such as the slash command menu beside the text.
   getCaretRect: (pos?: number) => { left: number; right: number; top: number; bottom: number } | null
@@ -46,7 +50,7 @@ export interface MarkdownComposerHandle {
 
 interface MarkdownComposerProps {
   value: string
-  onChange: (value: string, caret: number) => void
+  onChange: (value: string, caret: number, edit: ComposerEdit) => void
   // Returns true when the key was consumed. Called before CodeMirror's own
   // handlers, so Enter can send without the editor inserting a newline.
   onKeyDown: (e: KeyboardEvent) => boolean
@@ -73,10 +77,11 @@ interface MarkdownComposerProps {
 }
 
 // Every compact placeholder in the draft (a skill/program reference sentence,
-// an @-mention, a pasted "[图片 #N]" token) lives in the document as its real
-// text but is displayed through one shared chip widget. The scan uses the same
-// grammar as the transcript parser, so composer and echoed message render the
-// same chip; atomic ranges make each chip a single cursor/Backspace unit.
+// an @-mention, an image/file "[图片 #N]" / "[文件 #N]" token) lives in the
+// document as its real text but is displayed through one shared chip widget.
+// The scan uses the same grammar as the transcript parser, so composer and
+// echoed message render the same chip; atomic ranges make each chip a single
+// cursor/Backspace unit.
 interface ComposerRuntime {
   colors: Palette
   t: Translate
@@ -85,9 +90,9 @@ interface ComposerRuntime {
 }
 type RuntimeRef = { current: ComposerRuntime }
 
-type WidgetKind = 'ref' | 'mention' | 'image'
+type WidgetKind = 'ref' | 'mention' | 'image' | 'file'
 
-interface ImageWidgetData {
+interface AttachmentWidgetData {
   noun: string
   n: number
   raw: string
@@ -99,7 +104,7 @@ class PlaceholderWidget extends WidgetType {
     readonly parts: ChipParts,
     readonly sentence: string,
     readonly refInfo: ReferenceInfo | null,
-    readonly image: ImageWidgetData | null,
+    readonly attachment: AttachmentWidgetData | null,
     readonly worker: WorkerChipInfo | null,
     readonly runtimeRef: RuntimeRef,
   ) { super() }
@@ -118,8 +123,8 @@ class PlaceholderWidget extends WidgetType {
     const rt = this.runtimeRef.current
     const cls = this.kind === 'ref'
       ? 'cm-reference-token cm-placeholder-token'
-      : this.kind === 'image'
-        ? 'cm-image-token cm-placeholder-token'
+      : this.kind === 'image' || this.kind === 'file'
+        ? `cm-${this.kind}-token cm-placeholder-token`
         : 'cm-mention-token cm-placeholder-token'
     const chip = createChipElement(
       rt.colors, this.parts, cls,
@@ -159,16 +164,34 @@ class PlaceholderWidget extends WidgetType {
     } else if (this.kind === 'image') {
       const show = () => {
         const cur = this.runtimeRef.current
-        const n = this.image!.n
+        const n = this.attachment!.n
         const att = cur.attachments.find(a => a.kind === 'image' && a.n === n)
         const img = att && att.kind === 'image' ? att : undefined
         const content: HoverCardContent = imageHoverContent({
           noun: cur.t('talk.image.kind'),
           n,
-          raw: this.image!.raw,
+          raw: this.attachment!.raw,
           src: img?.data ? `data:${img.mime};base64,${img.data}` : undefined,
           name: img?.name,
           size: img?.size,
+        }, cur.t)
+        showChipHover(chip, content, cur.colors)
+      }
+      const hide = () => hideChipHover(chip)
+      chip.addEventListener('mouseenter', show)
+      chip.addEventListener('mouseleave', hide)
+    } else if (this.kind === 'file') {
+      const show = () => {
+        const cur = this.runtimeRef.current
+        const n = this.attachment!.n
+        const att = cur.attachments.find(a => a.kind === 'file' && a.n === n)
+        const file = att && att.kind === 'file' ? att : undefined
+        const content: HoverCardContent = fileHoverContent({
+          n,
+          raw: this.attachment!.raw,
+          name: file?.name,
+          path: file?.path,
+          size: file?.size,
         }, cur.t)
         showChipHover(chip, content, cur.colors)
       }
@@ -208,9 +231,9 @@ function scanPlaceholders(view: EditorView, runtimeRef: RuntimeRef): DecorationS
         const kindLabel = '@' + rt.t('talk.worker')
         widget = new PlaceholderWidget('mention', { kindLabel, name: seg.name }, seg.raw, null, null, seg.worker ?? null, runtimeRef)
       } else {
-        const kindLabel = rt.t('talk.image.kind')
+        const kindLabel = seg.type === 'image' ? rt.t('talk.image.kind') : rt.t('talk.file.kind')
         widget = new PlaceholderWidget(
-          'image',
+          seg.type,
           { kindLabel, name: `#${seg.n}` },
           seg.raw,
           null,
@@ -314,6 +337,10 @@ const MarkdownComposer = forwardRef<MarkdownComposerHandle, MarkdownComposerProp
         view.focus()
       },
       getHeight: () => hostRef.current?.offsetHeight ?? 0,
+      setHeight: (height) => {
+        const host = hostRef.current
+        if (host) host.style.height = `${height}px`
+      },
       getCaretRect: (pos?: number) => {
         const view = viewRef.current
         if (!view) return null
@@ -361,9 +388,14 @@ const MarkdownComposer = forwardRef<MarkdownComposerHandle, MarkdownComposerProp
             themeSlot.of(composerTheme(colors, rightInset, fontSize)),
             EditorView.updateListener.of((update) => {
               if (update.docChanged && !syncingRef.current) {
+                let insertedText = ''
+                update.changes.iterChanges((_fromA, _toA, _fromB, _toB, inserted) => {
+                  insertedText += inserted.toString()
+                })
                 onChangeRef.current(
                   update.state.doc.toString(),
                   update.state.selection.main.head,
+                  { insertedText },
                 )
               }
               if (update.focusChanged && update.view.hasFocus) onFocusRef.current?.()

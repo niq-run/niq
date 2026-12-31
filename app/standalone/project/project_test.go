@@ -54,11 +54,11 @@ func TestProjectsRootHonorsNIQHome(t *testing.T) {
 }
 
 func fakeTemplate() *TemplateConfig {
-	return &TemplateConfig{SchemaVersion: SchemaVersion, Workers: []WorkerConfig{
-		{Definition: projworker.Definition{Type: "user", ID: "default-ui"}},
-		{Definition: projworker.Definition{Type: "reason", ID: "niq", Params: map[string]any{
+	return &TemplateConfig{SchemaVersion: SchemaVersion, Workers: []Manifest{
+		{Type: "user", ID: "default-ui"},
+		{Type: "reason", ID: "niq", Params: map[string]any{
 			"provider": "volcan-ark", "model": "deepseek-flash",
-		}}, Placement: projworker.PlacementInProcess},
+		}, Placement: projworker.PlacementInProcess},
 	}}
 }
 
@@ -106,10 +106,10 @@ func TestCreateLoadListProject(t *testing.T) {
 
 func TestCreateProjectExpandsPlaceholder(t *testing.T) {
 	setupProjectsRoot(t)
-	tpl := &TemplateConfig{Workers: []WorkerConfig{
-		{Definition: projworker.Definition{Type: "workspace", ID: "ws", Params: map[string]any{
+	tpl := &TemplateConfig{Workers: []Manifest{
+		{Type: "workspace", ID: "ws", Params: map[string]any{
 			"mounts": []any{"~/.niq/projects/{project}/workspace"},
-		}}, Placement: projworker.PlacementInProcess},
+		}, Placement: projworker.PlacementInProcess},
 	}}
 	if _, err := CreateProject("alpha", "", tpl); err != nil {
 		t.Fatalf("CreateProject: %v", err)
@@ -164,12 +164,12 @@ func TestArchiveMovesDeclaration(t *testing.T) {
 
 func TestCreateProjectProcessWorkers(t *testing.T) {
 	setupProjectsRoot(t)
-	tmpl := &TemplateConfig{Workers: []WorkerConfig{
-		{Definition: projworker.Definition{Type: "reason", ID: "niq"}},
-		{Definition: projworker.Definition{Type: "mcp", ID: "mcp-fs", Params: map[string]any{"K": "V"}},
+	tmpl := &TemplateConfig{Workers: []Manifest{
+		{Type: "reason", ID: "niq"},
+		{Type: "mcp", ID: "mcp-fs", Params: map[string]any{"K": "V"},
 			Placement: projworker.PlacementManagedProcess,
 			Command:   []string{"npx", "mcp-fs"}, Cwd: "/tmp"},
-		{Definition: projworker.Definition{Type: "mcp", ID: "remote"},
+		{Type: "mcp", ID: "remote",
 			Placement: projworker.PlacementUnmanagedProcess},
 	}}
 	if _, err := CreateProject("gamma", "", tmpl); err != nil {
@@ -348,7 +348,7 @@ func TestDefaultPresetShipsUsingNiqPlaybook(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadPreset(default): %v", err)
 	}
-	var niq *WorkerConfig
+	var niq *Manifest
 	for i := range def.Workers {
 		if def.Workers[i].ID == "niq" && def.Workers[i].Type == "reason" {
 			niq = &def.Workers[i]

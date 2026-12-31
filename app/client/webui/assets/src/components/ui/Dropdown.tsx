@@ -10,6 +10,7 @@ import { reactMenuMoveDelta, menuPageDelta, asMenuKeyEvent, scrollMenuRow } from
 import { useMenuNavigation } from '../../keyboard/useMenuNavigation'
 import MenuSearchInput from './MenuSearchInput'
 import MenuListScroller from './MenuListScroller'
+import { lastInputModality } from '../../services/inputModality'
 
 // One option. `label` is what the row (and the trigger) shows; a plain string
 // option is normalized to { value, label: value }.
@@ -154,8 +155,9 @@ export default function Dropdown<T extends string = string>({
   const [open, setOpen] = useState(false)
   const [pos, setPos] = useState<PanelPos | null>(null)
   const [hover, setHover] = useState(false)
-  // The row the keyboard cursor is on while the panel is open.
-  const [activeRow, setActiveRow] = useState(0)
+  // The row the keyboard cursor is on while the panel is open. -1 means no
+  // row highlighted yet (pointer-opened panels until hover/keyboard move).
+  const [activeRow, setActiveRow] = useState(-1)
   // The search box's text. Reset on every open so a closed panel never
   // remembers a filter the user cannot see.
   const [query, setQuery] = useState('')
@@ -347,27 +349,27 @@ export default function Dropdown<T extends string = string>({
       })
     : opts
 
-  // Opening lands on the chosen option (or the first enabled one); typing a
-  // query starts back at the top of the matches.
+  // A keyboard-initiated open (or typing in the search box) starts at the
+  // first enabled row; a pointer-opened panel starts with nothing highlighted
+  // until the pointer hovers a row or arrow keys move the cursor.
   useEffect(() => {
     if (!open) {
-      setActiveRow(0)
+      setActiveRow(-1)
       return
     }
-    const current = !q && chosen.length ? shown.findIndex((o) => o.value === chosen[0]) : -1
-    if (current >= 0 && !shown[current]?.disabled) {
-      setActiveRow(current)
+    if (lastInputModality() !== 'keyboard' && !q) {
+      setActiveRow(-1)
       return
     }
     const first = shown.findIndex((o) => !o.disabled)
-    setActiveRow(first >= 0 ? first : 0)
+    setActiveRow(first >= 0 ? first : -1)
     // shown is derived from open/query/options; this effect is for the open
     // and query transitions.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, query])
   useEffect(() => {
     if (!open) return
-    setActiveRow((i) => Math.min(Math.max(i, 0), Math.max(0, shown.length - 1)))
+    setActiveRow((i) => (i < 0 || shown.length === 0 ? -1 : Math.min(i, shown.length - 1)))
   }, [open, shown.length])
   // The shared menu navigation contract: arrows/Ctrl+N/P/page keys move and
   // centre the active row; Ctrl+E/Y line-scroll the viewport. The nearest
@@ -400,7 +402,8 @@ export default function Dropdown<T extends string = string>({
     scrollMenuRow(scrollRows(), panelRef.current?.querySelector<HTMLElement>(`[data-dd-row="${activeRow}"]`), 'nearest')
   }, [open, activeRow, shown.length, pos])
   const pickActive = () => {
-    const o = shown[Math.min(Math.max(activeRow, 0), shown.length - 1)]
+    if (activeRow < 0) return
+    const o = shown[Math.min(activeRow, shown.length - 1)]
     if (o && !o.disabled) pick(o.value)
   }
 

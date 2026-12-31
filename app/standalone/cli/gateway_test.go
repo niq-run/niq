@@ -174,11 +174,12 @@ func TestWriteRemoteGatewayConfig(t *testing.T) {
 	t.Setenv("NIQ_HOME", home)
 	t.Setenv("NIQ_GATEWAYS_CONFIG", "")
 	t.Setenv("NIQ_AUTH_CONFIG", "")
-	common := filepath.Join(home, "gateway", "host")
+	common := filepath.Join(home, "gateway", "auth")
 	if err := os.MkdirAll(common, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("NIQ_TOKENS_CONFIG", filepath.Join(common, "tokens.json"))
+	clientPath := filepath.Join(common, "client.json")
+	t.Setenv("NIQ_CLIENT_CREDENTIALS_CONFIG", clientPath)
 	out := filepath.Join(t.TempDir(), "niq-gateway.json")
 	out2 := filepath.Join(t.TempDir(), "niq-gateway-2.json")
 	path, err := writeRemoteGatewayConfig(out, "remote", "127.0.0.1:9527")
@@ -194,7 +195,7 @@ func TestWriteRemoteGatewayConfig(t *testing.T) {
 		t.Fatalf("generated config = %s", text)
 	}
 	// The export's token is a real, verifiable credential in the token store.
-	tokens, err := gateway.LoadTokenStore(filepath.Join(common, "tokens.json"))
+	tokens, err := gateway.LoadTokenStore(clientPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,8 +264,9 @@ func TestGatewayIDForHost(t *testing.T) {
 func TestClientCredentialHelpers(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("NIQ_HOME", home)
-	t.Setenv("NIQ_TOKENS_CONFIG", filepath.Join(home, "gateway", "host", "tokens.json"))
-	tokens, err := gateway.LoadTokenStore(filepath.Join(home, "gateway", "host", "tokens.json"))
+	clientPath := filepath.Join(home, "gateway", "auth", "client.json")
+	t.Setenv("NIQ_CLIENT_CREDENTIALS_CONFIG", clientPath)
+	tokens, err := gateway.LoadTokenStore(clientPath)
 	if err != nil {
 		t.Fatal(err)
 	}

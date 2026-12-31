@@ -2,17 +2,16 @@
 
 `store/identity` owns one file per project, `<project>/identities.json`, and the
 shape of the `bus.Identity` records inside it: worker id, type, remote flag,
-publish and subscribe grants, credential. It implements `bus.Store`
-(`Load` / `Save` / `Delete` / `All`) for the bus control plane, and adds
-`Merge` so `store/migrate` can seed identities out of legacy inline ACLs
-without knowing the file format.
+publish and subscribe grants. It implements the store used by the bus control
+plane and adds `Merge` so `store/migrate` can seed identities out of legacy
+inline ACLs without knowing the file format. Credentials are never stored here;
+they live in the gateway auth module (`gateway/inbound/auth/worker.json`).
 
 The file is the durable source and there is no second copy. `New` reads it once
 into memory; every mutation rewrites the whole file through a temp file and a
 rename, and reads are map lookups behind a read lock. What the package does
-not decide: who may register, when a grant changes, what a credential
-authorizes. That is the bus control plane's job (`bus.Control`, implemented by
-`core/runtime/busctl`), which calls `Save` with the record it decided on.
+not decide: who may register, when a grant changes, what a credential authorizes. That is the bus control plane's job (`bus.Control`, implemented by
+`core/itfs/bus.IdentityController`, implemented by `app/standalone/busidentity`), which saves the record it decided on.
 
 ## File shape
 

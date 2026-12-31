@@ -32,7 +32,7 @@ func directDirectory(ctx builtin.BuildContext) builtin.Direct {
 		PublishAllow:   pub,
 		SubscribeAllow: sub,
 		Spec: coreworker.SpawnSpec{
-			Config: coreworker.WorkerConfig{
+			Manifest: coreworker.WorkerManifest{
 				ID:          id,
 				Type:        "directory",
 				Description: "Read-only fleet roster: search workers by id, type, description and announced contract.",

@@ -5,6 +5,7 @@ import (
 
 	"github.com/niq-run/niq/app/standalone/worker/builtin"
 	corebus "github.com/niq-run/niq/core/itfs/bus"
+	"github.com/niq-run/niq/core/itfs/event"
 	coreworker "github.com/niq-run/niq/core/itfs/worker"
 	"github.com/niq-run/niq/core/workers/reason"
 )
@@ -28,7 +29,7 @@ func reasonWorkspaceIDs(p map[string]any) []string {
 
 // ── reason worker ──
 
-func buildReasonSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (coreworker.SpawnSpec, error) {
+func buildReasonSpec(ctx builtin.BuildContext, cfg coreworker.WorkerManifest) (coreworker.SpawnSpec, error) {
 	in, err := resolveReasonFamily(ctx, cfg, "reason")
 	if err != nil {
 		return coreworker.SpawnSpec{}, err
@@ -50,7 +51,7 @@ func buildReasonSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (cor
 		guides = append(guides, reason.WorkspaceGuideSeed{WorkerID: id})
 	}
 
-	connect := specConnect(ctx, in.id, "reason", cfg, in.pubAllow, in.subAllow)
+	connect := specConnect(ctx, in.id, "reason")
 	lazy := ctx.LoadStateSnapshot != nil
 	build := func(ch corebus.WorkerSideChannel) coreworker.ManagedWorker {
 		w := reason.NewWorker(reason.Config{
@@ -86,7 +87,7 @@ func buildReasonSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (cor
 		return w
 	}
 	cfg.Type = "reason"
-	return coreworker.SpawnSpec{Config: cfg, LazyRestore: lazy, Connect: connect, Build: build}, nil
+	return coreworker.SpawnSpec{Manifest: cfg, LazyRestore: lazy, Connect: connect, Build: build}, nil
 }
 
 // ── spawn contract ──
@@ -111,6 +112,29 @@ var spawnParamsReason = []builtin.ParamSpec{
 	{Name: "workspaces", Type: "array", Group: "workspace"},
 }
 
+func reasonIdentitySeed() corebus.IdentitySeed {
+	// SubscribeAllow: only broadcast delivery needs listing. Directed events
+	// (tool calls, their request.* replies, timer.timeout, management
+	// requests) reach the worker regardless; broadcast traffic to a reason
+	// worker is just the worker presence lifecycle and worker.input (hiw
+	// broadcasts when untargeted).
+	//
+	// PublishAllow stays "*": a reason-family worker forwards tool invocations
+	// to whichever peers it discovers, under the peers' own event types — an
+	// inherently dynamic set that cannot be enumerated statically.
+	return corebus.IdentitySeed{
+		PublishAllow: []event.PublishPattern{event.NewPublishPattern("*")},
+		SubscribeAllow: []event.EventPattern{
+			event.NewPattern("worker.ready"),
+			event.NewPattern("worker.gone"),
+			event.NewPattern("worker.health"),
+			event.NewPattern("worker.abort"),
+			event.NewPattern("worker.retry"),
+			event.NewPattern("worker.input"),
+		},
+	}
+}
+
 func registerReason(ctx builtin.BuildContext, reg *builtin.Registry) {
-	reg.RegisterType("reason", spawnParamsReason, ctx, buildReasonSpec)
+	reg.RegisterType("reason", spawnParamsReason, ctx, reasonIdentitySeed(), buildReasonSpec)
 }

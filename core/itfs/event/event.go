@@ -3,7 +3,6 @@ package event
 import (
 	"encoding/json"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -138,25 +137,6 @@ func (p *EventPattern) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-// UnrestrictedSource reports whether this subscription accepts events from any
-// source: an omitted source ("") and the canonical wildcard ("*") both do.
-func (p EventPattern) UnrestrictedSource() bool {
-	return p.SourceID == "" || p.SourceID == "*"
-}
-
-// Matches reports whether a fully-routed event satisfies this subscription.
-// Event.WorkerId is set by the bus to the sender, so source matching is
-// authoritative regardless of who forwarded the event.
-func (p EventPattern) Matches(evt Event) bool {
-	if !PatternMatches(string(p.Type), evt.Type) {
-		return false
-	}
-	if !p.UnrestrictedSource() && evt.WorkerId != p.SourceID {
-		return false
-	}
-	return true
-}
-
 // NewPattern is a convenience constructor for an any-source subscription (the
 // canonical spelling of "no source restriction" is SourceID "*").
 func NewPattern(typ EventType) EventPattern {
@@ -178,35 +158,6 @@ type PublishPattern struct {
 	// target grants directed sends to that worker only — it does NOT permit
 	// broadcasting the type.
 	Target string `json:"target,omitempty"`
-}
-
-// UnrestrictedTarget reports whether this grant's target rule is "any target";
-// only the canonical "*" value is unrestricted.
-func (p PublishPattern) UnrestrictedTarget() bool {
-	return p.Target == "*"
-}
-
-// MatchesType reports whether a published event type satisfies this grant's
-// type rule (target-agnostic).
-func (p PublishPattern) MatchesType(typ EventType) bool {
-	return PatternMatches(string(p.Type), typ)
-}
-
-// BroadcastAllowed reports whether this grant permits broadcasting typ. Only an
-// unrestricted grant authorizes a broadcast, since a broadcast addresses every
-// matching subscriber, not one target.
-func (p PublishPattern) BroadcastAllowed(typ EventType) bool {
-	return p.UnrestrictedTarget() && p.MatchesType(typ)
-}
-
-// SendAllowed reports whether this grant permits a directed send of typ to the
-// given target. An unrestricted grant allows any target; a targeted grant only
-// that worker.
-func (p PublishPattern) SendAllowed(typ EventType, target string) bool {
-	if !p.MatchesType(typ) {
-		return false
-	}
-	return p.UnrestrictedTarget() || p.Target == target
 }
 
 // NewPublishPattern builds an unrestricted publish grant (Target "*") for an
@@ -253,32 +204,6 @@ func (p *PublishPattern) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-// PatternMatches reports whether an event type matches a subscription pattern.
-// Supports:
-//   - "*"            — matches any event type
-//   - exact match     — e.g. "request.completed"
-//   - "Prefix.*"      — prefix wildcard, also matches the bare prefix
-//     (e.g. "github.*" matches "github" and "github.issue.new")
-//
-// An empty pattern matches nothing, so an accidental empty subscription fails
-// closed instead of silently matching everything. Use "*" for match-all.
-//
-// This is the single source of truth for subscription matching; both the bus
-// (broadcast routing) and workers (event converter dispatch) use it.
-func PatternMatches(pattern string, eventType EventType) bool {
-	if pattern == "*" {
-		return true
-	}
-	et := string(eventType)
-	if pattern == et {
-		return true
-	}
-	if prefix, ok := strings.CutSuffix(pattern, ".*"); ok {
-		return et == prefix || strings.HasPrefix(et, prefix+".")
-	}
-	return false
-}
-
 // Event is the core data unit of the niq event bus.
 type Event struct {
 	ID             string         `json:"id"`
@@ -321,7 +246,18 @@ type Event struct {
 	// be whole seconds, which is why [NormalizeTimestamp] exists: rows written
 	// before the switch still hold seconds, and a consumer that needs a duration
 	// (a tool call's span) cannot tell 90ms from 900ms out of one second.
-	Timestamp  int64    `json:"timestamp"`
+	Timestamp int64 `json:"timestamp"`
+	// ExpiresAt is the event's freshness deadline in Unix milliseconds; 0 means
+	// it never expires. Events past this time are useless (they describe a
+	// moment that has passed), so a mailbox filters them before dispatch and a
+	// worker may re-check before applying them. Late delivery is best-effort:
+	// expiry does not trigger retries or a failure event.
+	ExpiresAt int64 `json:"expires_at,omitempty"`
+	// Attempt is the delivery attempt of this event (1-based; 0/unset means the
+	// first attempt). RequestId identifies one logical request and stays stable
+	// across retries; Attempt distinguishes the retries. Event.ID remains the
+	// event's own identity (idempotency key).
+	Attempt    int      `json:"attempt,omitempty"`
 	Recipients []string `json:"recipients,omitempty"` // populated by engine during routing
 
 	// ExcludeWorkerID names a worker the sender does not want to receive this

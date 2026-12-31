@@ -173,8 +173,11 @@ func TestEnsureProjectLegacy(t *testing.T) {
 		t.Fatalf("credential still inline in workers.json: %+v", remote)
 	}
 	remoteIDT := identityOf(t, dir, "remote")
-	if remoteIDT["credential"] != "tok-secret" || remoteIDT["remote"] != true {
-		t.Fatalf("remote identity = %+v, want the durable credential", remoteIDT)
+	if remoteIDT["remote"] != true {
+		t.Fatalf("remote identity = %+v, want remote identity without a credential", remoteIDT)
+	}
+	if _, ok := remoteIDT["credential"]; ok {
+		t.Fatalf("identity file still stores a credential: %+v", remoteIDT)
 	}
 
 	// The legacy timer declarations are retired by direct injection rather than

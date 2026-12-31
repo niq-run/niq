@@ -55,19 +55,19 @@ If a worker seems to need another worker's Go package, prefer one of:
 
 | Package | What it is |
 |---|---|
-| `itfs/{worker,bus,event,program,llm}` | the five contracts |
+| `itfs/{worker,bus,event,program,llm}` | shared contracts: worker controllers/directory/mailbox, bus identity/channel, event, program, llm |
 | `kit/baseworker` | the shared worker base: identity, extensions, presence, the bus loop (request / onEvent), approvals |
 | `kit/wsbackend` | filesystem / bash backend (was `embedws`) |
 | `kit/provider/{anthropic,openai,openairesponses}` | LLM provider adapters |
 | `kit/helper` | small shared helpers (tool-call name/argument replay repair) |
 | `runtime/eventbus` (+ `api`, `registryapi`) | the routing engine and its HTTP faces |
 | `runtime/transport/{httptrans,inprocess}` | remote SSE and same-process channels |
-| `runtime/workerctl` | live instances: build/spawn/snapshot/suspend/resume/restart/destroy |
-| `runtime/busctl` | bus identity control plane (Store injected by the form) |
+| `runtime/lifecycle` | local in-process instances: build/spawn/snapshot/suspend/resume/restart/destroy |
+| `runtime/mailbox` | per-activation inbox mechanism (planned; see design doc) |
 | `workers/reason` (+ `transcript`, `requesttracker`) | the reasoning engine + the generic reason worker |
 | `workers/*` | `reason`, `workspace`, `program` (+ `quickjsexec`, `pgbackend`), `directory`, `history`, `host`, `user`, `mcp`, `niq`, `timer` |
 
-Each package carries its own README for the detail; `doc/directory-layout.md`
+Each package carries its own README for the detail; `doc/help/directory-layout.md`
 (and its Chinese counterpart) has the full tree and the `app/` side.
 
 ## The rule is executable
@@ -89,7 +89,7 @@ little of the tree it fails instead of reporting zero violations.
 ## Changing the rules
 
 - **A new layer**: teach `layer()` in `core/archtest/layering_test.go`, then
-  update this file and `doc/directory-layout.md`.
+  update this file and `doc/help/directory-layout.md`.
 - **A new worker→worker need**: add one line to `workerEdges` with the reason,
   or prefer injection / the bus if either will do.
 - **Renaming a package**: `go test ./core/archtest/` is the cheapest way to

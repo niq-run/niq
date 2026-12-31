@@ -59,7 +59,7 @@ export default function ChevronButton({ direction = 'right', onClick, title, wid
         justifyContent: 'center',
         background: hover ? colors.bgLighter : colors.bgLight,
         border: '1px solid ' + (hover ? colors.textDim : colors.border),
-        borderRadius: 4,
+        borderRadius: 'var(--niq-control-radius)',
         color: hover ? colors.textMuted : colors.textDim,
         cursor: 'pointer',
         userSelect: 'none',

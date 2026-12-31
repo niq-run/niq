@@ -77,9 +77,10 @@ type roundState struct {
 	isReasoning  bool
 	cancelReason context.CancelFunc
 
-	roundCursor int
-	roundGen    uint64
-	roundAnchor bool
+	roundCursor        int
+	roundGen           uint64
+	roundCompactionGen uint64
+	roundAnchor        bool
 
 	// interruptReason is the cause of the CURRENT round's interruption
 	// (abort or interrupt input): set by handleAbort / interruptInput, consumed
@@ -128,4 +129,8 @@ type compactionState struct {
 	compaction         *compaction
 	compactionFailures int
 	compactionCooldown time.Time
+	// compactionGen advances each time a compaction fold is applied. Usage
+	// snapshots carry the generation of the request that produced them; older
+	// generations are ignored by pre-flight budget checks.
+	compactionGen uint64
 }

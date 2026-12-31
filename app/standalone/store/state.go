@@ -8,7 +8,7 @@ import (
 
 	"github.com/niq-run/niq/app/standalone/helper"
 	coreworker "github.com/niq-run/niq/core/itfs/worker"
-	"github.com/niq-run/niq/core/runtime/workerctl"
+	"github.com/niq-run/niq/core/runtime/lifecycle"
 )
 
 // State persists in-process workers' runtime state under a root directory, one
@@ -30,7 +30,7 @@ type State struct {
 	activity *Activity
 }
 
-var _ workerctl.WorkerStore = (*State)(nil)
+var _ lifecycle.WorkerStore = (*State)(nil)
 
 // NewState creates a state store rooted at root (created if missing).
 func NewState(root string) (*State, error) {
@@ -48,7 +48,7 @@ func (s *State) dir(id string) string {
 	return filepath.Join(s.root, helper.DirName(id))
 }
 
-// SaveState implements workerctl.WorkerStore.
+// SaveState implements lifecycle.WorkerStore.
 func (s *State) SaveState(id string, state coreworker.WorkerState, snapshot []byte) error {
 	dir := s.dir(id)
 	if err := os.MkdirAll(dir, 0755); err != nil {
@@ -77,12 +77,12 @@ func (s *State) SaveState(id string, state coreworker.WorkerState, snapshot []by
 // other worker directories. It has the same tolerance as LoadAll: a missing or
 // unreadable state file is "no state", not an error, because state is
 // derivative and a broken file must not fail startup.
-func (s *State) LoadState(id string) (workerctl.StateRecord, bool, error) {
+func (s *State) LoadState(id string) (lifecycle.StateRecord, bool, error) {
 	state, snapshot, err := readStateFile(filepath.Join(s.dir(id), "state.json"))
 	if err != nil {
-		return workerctl.StateRecord{}, false, nil
+		return lifecycle.StateRecord{}, false, nil
 	}
-	return workerctl.StateRecord{
+	return lifecycle.StateRecord{
 		ID:       id,
 		State:    state,
 		Snapshot: snapshot,
@@ -128,13 +128,13 @@ func (s *State) LoadStateStatus(id string) (coreworker.WorkerState, bool, error)
 	return "", false, nil
 }
 
-// LoadAll implements workerctl.WorkerStore.
-func (s *State) LoadAll() ([]workerctl.StateRecord, error) {
+// LoadAll implements lifecycle.WorkerStore.
+func (s *State) LoadAll() ([]lifecycle.StateRecord, error) {
 	entries, err := os.ReadDir(s.root)
 	if err != nil {
 		return nil, fmt.Errorf("store: read state root: %w", err)
 	}
-	var recs []workerctl.StateRecord
+	var recs []lifecycle.StateRecord
 	for _, de := range entries {
 		if !de.IsDir() {
 			continue
@@ -146,7 +146,7 @@ func (s *State) LoadAll() ([]workerctl.StateRecord, error) {
 		if err != nil {
 			continue
 		}
-		recs = append(recs, workerctl.StateRecord{
+		recs = append(recs, lifecycle.StateRecord{
 			ID:       id,
 			State:    state,
 			Snapshot: snapshot,
@@ -155,7 +155,7 @@ func (s *State) LoadAll() ([]workerctl.StateRecord, error) {
 	return recs, nil
 }
 
-// Delete implements workerctl.WorkerStore. The worker's activity sidecar lives
+// Delete implements lifecycle.WorkerStore. The worker's activity sidecar lives
 // in the same directory, so it goes too: a re-created worker under the same id
 // starts clean.
 func (s *State) Delete(id string) error {

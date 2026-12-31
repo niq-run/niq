@@ -69,6 +69,7 @@ export default function BlockReveal({ animate = false, speed = 2, durationMs = 6
     let raf = 0
     let stopped = false
     let lastTs = 0
+    let targetHeight = 0
     const deadline = streamNow() + Math.max(0, durationRef.current)
     // Final display is `contents`: collapsing margins and trailing margins do
     // not always contribute exactly the same pixels as a clipped block. Measure
@@ -89,7 +90,15 @@ export default function BlockReveal({ animate = false, speed = 2, durationMs = 6
     // Clip before the browser paints; the child is fully laid out inside, so
     // its natural height is measured from the inner box every frame.
     outer.style.height = '0px'
+    // Measure the natural height once; only changes reported by the observer
+    // refresh it, so the per-frame tick never forces a layout read.
+    targetHeight = inner.getBoundingClientRect().height
     notifyStreamLayout(outer)
+    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => {
+      if (stopped) return
+      targetHeight = inner.getBoundingClientRect().height
+    })
+    ro?.observe(inner)
     const finish = () => {
       if (stopped) return
       stopped = true
@@ -104,7 +113,7 @@ export default function BlockReveal({ animate = false, speed = 2, durationMs = 6
     }
     const tick = () => {
       if (stopped) return
-      const target = Math.max(0, inner.getBoundingClientRect().height + targetAdjust)
+      const target = Math.max(0, targetHeight + targetAdjust)
       const cur = parseFloat(outer.style.height) || 0
       const remaining = target - cur
       if (remaining <= 0.5) {
@@ -116,7 +125,7 @@ export default function BlockReveal({ animate = false, speed = 2, durationMs = 6
       lastTs = now
       const next = nextRevealHeight(cur, target, dtMs, speedRef.current, deadline, now)
       outer.style.height = next + 'px'
-      notifyStreamLayout(outer)
+      notifyStreamLayout(outer, next - cur)
       if (next >= target - 0.5) {
         finish()
         return
@@ -127,6 +136,7 @@ export default function BlockReveal({ animate = false, speed = 2, durationMs = 6
     return () => {
       stopped = true
       if (raf) cancelAnimationFrame(raf)
+      ro?.disconnect()
     }
   }, [revealing])
 

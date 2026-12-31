@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/niq-run/niq/app/standalone/worker/builtin"
-	"github.com/niq-run/niq/core/itfs/event"
 	"github.com/niq-run/niq/core/itfs/llm"
 	programpkg "github.com/niq-run/niq/core/itfs/program"
 	coreworker "github.com/niq-run/niq/core/itfs/worker"
@@ -23,8 +22,6 @@ import (
 type reasonFamilyIn struct {
 	id               string
 	sessionID        string
-	pubAllow         []event.PublishPattern
-	subAllow         []event.EventPattern
 	programs         []programpkg.Program
 	events           []reason.EventConverter
 	providers        llm.Binding
@@ -49,7 +46,7 @@ type reasonFamilyIn struct {
 
 // resolveReasonFamily computes the shared inputs from a worker config. typ is
 // the worker type label used for validation messages and the bus identity.
-func resolveReasonFamily(ctx builtin.BuildContext, cfg coreworker.WorkerConfig, typ string) (*reasonFamilyIn, error) {
+func resolveReasonFamily(ctx builtin.BuildContext, cfg coreworker.WorkerManifest, typ string) (*reasonFamilyIn, error) {
 	id := cfg.ID
 	if id == "" {
 		return nil, fmt.Errorf("%s: id is required", typ)
@@ -64,26 +61,6 @@ func resolveReasonFamily(ctx builtin.BuildContext, cfg coreworker.WorkerConfig, 
 	provider, _ := p["provider"].(string)
 	model, _ := p["model"].(string)
 
-	// SubscribeAllow: only broadcast delivery needs listing. Directed events
-	// (tool calls, their request.* replies, timer.timeout, management
-	// requests) reach the worker regardless; broadcast traffic to a reason
-	// worker is just the worker presence lifecycle and worker.input (hiw
-	// broadcasts when untargeted). The declaration's explicit ACL wins; this
-	// is only the type default.
-	//
-	// PublishAllow default stays "*": a reason-family worker forwards tool
-	// invocations to whichever peers it discovers, under the peers' own event
-	// types — an inherently dynamic set that cannot be enumerated statically.
-	pubAllow, subAllow := aclFor(cfg,
-		[]event.PublishPattern{event.NewPublishPattern("*")},
-		[]event.EventPattern{
-			event.NewPattern("worker.ready"),
-			event.NewPattern("worker.gone"),
-			event.NewPattern("worker.health"),
-			event.NewPattern("worker.abort"),
-			event.NewPattern("worker.retry"),
-			event.NewPattern("worker.input"),
-		})
 	programs := ParsePrograms(p, id)
 	events := parseEvents(p)
 
@@ -116,26 +93,22 @@ func resolveReasonFamily(ctx builtin.BuildContext, cfg coreworker.WorkerConfig, 
 	// worker sends {"label": "..."}; validation, locking and persistence stay
 	// with the control plane.
 	var patchConfig func(map[string]any) error
-	if ctx.WorkerBackend != nil {
+	if patcher := ctx.ConfigPatcher(id); patcher != nil {
 		patchConfig = func(patch map[string]any) error {
-			var wp coreworker.WorkerPatch
-			// Display metadata and construction params are separate fields on a
-			// declaration, so the patch is split here: the worker hands over a
-			// flat map and the control plane stays the one that knows the shape.
-			if label, ok := patch["label"].(string); ok {
-				wp.Label = &label
+			// The reason family owns a restricted self-service surface: only its
+			// display label and the params it manages may change. The flat map is
+			// then handed to the shared ConfigPatcher, which owns the
+			// label/params/subscribe mapping and the SubscribeAllow ACL gate.
+			filtered := map[string]any{}
+			if label, ok := patch["label"]; ok {
+				filtered["label"] = label
 			}
-			params := map[string]any{}
 			for _, k := range []string{"provider", "model", "context_window", "programs", "workspaces"} {
 				if v, ok := patch[k]; ok {
-					params[k] = v
+					filtered[k] = v
 				}
 			}
-			if len(params) > 0 {
-				wp.Params = params
-			}
-			_, err := ctx.WorkerBackend.Update(context.Background(), id, wp)
-			return err
+			return patcher.PatchConfig(context.Background(), filtered)
 		}
 	}
 
@@ -151,8 +124,6 @@ func resolveReasonFamily(ctx builtin.BuildContext, cfg coreworker.WorkerConfig, 
 	return &reasonFamilyIn{
 		id:               id,
 		sessionID:        helper.SessionID(ctx.ProjectID, id),
-		pubAllow:         pubAllow,
-		subAllow:         subAllow,
 		programs:         programs,
 		events:           events,
 		providers:        binding,

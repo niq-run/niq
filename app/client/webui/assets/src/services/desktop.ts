@@ -92,3 +92,36 @@ export async function readDesktopClipboardText(): Promise<string | null> {
     return null
   }
 }
+
+/** Read one local UTF-8 file through the shell for the file:// preview
+ *  protocol. Returns null in a browser (no shell bridge). */
+export async function readDesktopLocalFile(path: string): Promise<{ content: string } | { error: string } | null> {
+  const bridge = tauri()
+  if (!bridge?.invoke) return null
+  try {
+    const res = await bridge.invoke('read_local_file', { path })
+    return { content: typeof res === 'string' ? res : String(res ?? '') }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error ?? '')
+    return { error: message || 'failed to read local file' }
+  }
+}
+
+/**
+ * Play a notification tone rendered by the page (base64 WAV) through the
+ * desktop shell's native audio player. Returns false in a browser or when the
+ * shell is too old to expose the command, so the caller can fall back to Web
+ * Audio. The shell's own audio path is used because WKWebView's Web Audio
+ * session can stay silent (context running, nodes scheduled, no output) after
+ * a sleep or output-route change until the app is restarted.
+ */
+export async function playDesktopNotificationSound(wavBase64: string): Promise<boolean> {
+  const bridge = tauri()
+  if (!bridge?.invoke) return false
+  try {
+    await bridge.invoke('play_notification_sound', { data: wavBase64 })
+    return true
+  } catch {
+    return false
+  }
+}

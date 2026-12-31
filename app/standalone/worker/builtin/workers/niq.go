@@ -17,7 +17,7 @@ import (
 // Its local identity is registered like any managed worker; the remote
 // connection (remote URL / remote worker id / remote credential) comes from
 // Params.
-func buildNIQSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (coreworker.SpawnSpec, error) {
+func buildNIQSpec(ctx builtin.BuildContext, cfg coreworker.WorkerManifest) (coreworker.SpawnSpec, error) {
 	p := cfg.Params
 	id := cfg.ID
 	if id == "" {
@@ -45,17 +45,7 @@ func buildNIQSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (corewo
 	// announce presence. No "*" — it must not be free to broadcast arbitrary
 	// types on its own bus. Targets stay runtime (the recipient binding), so
 	// grants are type-scoped, not target-scoped.
-	connect := specConnect(ctx, id, niq.Type, cfg,
-		[]event.PublishPattern{
-			event.NewPublishPattern("worker.input"),
-			event.NewPublishPattern("request.*"),
-			event.NewPublishPattern("worker.ready"),
-			event.NewPublishPattern("worker.health"),
-		},
-		[]event.EventPattern{
-			event.NewPattern("worker.input"),
-			event.NewPattern("worker.health"),
-		})
+	connect := specConnect(ctx, id, niq.Type)
 	build := func(ch corebus.WorkerSideChannel) coreworker.ManagedWorker {
 		w := niq.New(niq.Config{
 			ID:                id,
@@ -70,15 +60,15 @@ func buildNIQSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (corewo
 		// The declaration writer the worker uses for a dial repoint. It is the
 		// control plane's own Update: merge semantics, validation, locking and the
 		// "applies on the next start" contract stay with its owner.
-		w.SetConfigPatcher(ctx.ParamsPatch(id))
+		w.SetConfigPatcher(ctx.ConfigPatch(id))
 		return w
 	}
 	cfg.ID = id
 	cfg.Type = niq.Type
 	return coreworker.SpawnSpec{
-		Config:  cfg,
-		Connect: connect,
-		Build:   build,
+		Manifest: cfg,
+		Connect:  connect,
+		Build:    build,
 	}, nil
 }
 
@@ -93,6 +83,26 @@ var spawnParamsNiq = []builtin.ParamSpec{
 	{Name: "remote_recipient"},
 }
 
+func niqIdentitySeed() corebus.IdentitySeed {
+	// This worker is a bridge, so its grant is exactly what a bridge needs:
+	// forward collaborative worker.input, answer request.* control replies, and
+	// announce presence. No "*" — it must not be free to broadcast arbitrary
+	// types on its own bus. Targets stay runtime (the recipient binding), so
+	// grants are type-scoped, not target-scoped.
+	return corebus.IdentitySeed{
+		PublishAllow: []event.PublishPattern{
+			event.NewPublishPattern("worker.input"),
+			event.NewPublishPattern("request.*"),
+			event.NewPublishPattern("worker.ready"),
+			event.NewPublishPattern("worker.health"),
+		},
+		SubscribeAllow: []event.EventPattern{
+			event.NewPattern("worker.input"),
+			event.NewPattern("worker.health"),
+		},
+	}
+}
+
 func registerNiq(ctx builtin.BuildContext, reg *builtin.Registry) {
-	reg.RegisterType("niq", spawnParamsNiq, ctx, buildNIQSpec)
+	reg.RegisterType("niq", spawnParamsNiq, ctx, niqIdentitySeed(), buildNIQSpec)
 }

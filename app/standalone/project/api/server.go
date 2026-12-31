@@ -29,6 +29,7 @@ import (
 	"sync"
 	"time"
 
+	projworker "github.com/niq-run/niq/app/standalone/worker"
 	projbuiltin "github.com/niq-run/niq/app/standalone/worker/builtin"
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/elicitation"
@@ -107,6 +108,12 @@ type WorkerCreated struct {
 	Credential string `json:"credential,omitempty"`
 }
 
+// workerCatalog is the read-only declaration view the API renders.
+type workerCatalog interface {
+	Get(id string) (worker.WorkerInfo, bool, error)
+	List(archived bool) []worker.WorkerInfo
+}
+
 // Server is the WebUI HTTP server.
 type Server struct {
 	// bus is the user worker's handle, installed through SetWorker before that
@@ -120,12 +127,12 @@ type Server struct {
 	devMode  bool   // when true, static assets are proxied to Vite dev server
 	eventLog *eventbusapi.EventLog
 	engine   *eventbus.Engine
-	registry corebus.IdentityRegistry
-	catalog  worker.Manifest
+	registry eventbus.IdentityTable
+	catalog  workerCatalog
 	// busControl is the durable identity control plane. ACL edits are a direct
 	// control-plane write (identity is not lifecycle, and it does not belong in
 	// the bus event world), so the WebUI calls it instead of the host worker.
-	busControl corebus.Control
+	busControl corebus.IdentityController
 	// activity reads when each worker last received an event, so the list can
 	// put recently used workers first. Optional (see SetActivity).
 	activity WorkerActivity
@@ -155,11 +162,15 @@ type Server struct {
 	// validate chosen references; secret values never cross the bus here.
 	secretsMu sync.RWMutex
 	secrets   secret.Store
+
+	// workerCreds is the gateway credential module client used to issue a
+	// one-time worker credential after a dial-in worker is declared.
+	workerCreds projworker.WorkerCredentialManager
 }
 
 // New creates a WebUI Server.
 // devMode enables Vite-proxy mode (frontend runs on :5173, APIs stay on addr).
-func New(el *eventbusapi.EventLog, engine *eventbus.Engine, catalog worker.Manifest, registry corebus.IdentityRegistry, addr string, devMode bool) *Server {
+func New(el *eventbusapi.EventLog, engine *eventbus.Engine, catalog workerCatalog, registry eventbus.IdentityTable, addr string, devMode bool) *Server {
 	s := &Server{eventLog: el, engine: engine, catalog: catalog, registry: registry, devMode: devMode,
 		workerActivity: map[string]reason.ActivityFacts{}}
 	if engine != nil {
@@ -178,6 +189,12 @@ func New(el *eventbusapi.EventLog, engine *eventbus.Engine, catalog worker.Manif
 	// Upload: write one file into the project's upload directory and return
 	// its absolute path, for the input to reference as a file attachment.
 	mux.HandleFunc("POST /api/upload", s.handleUpload)
+
+	// Local file preview: the browser cannot fetch file:// itself, so the local
+	// gateway/project server reads an absolute text path for the file preview
+	// view. The desktop shell also has a native command; this is its browser and
+	// older-shell fallback.
+	mux.HandleFunc("GET /api/local-file", s.handleLocalFile)
 
 	// Workers: list all registered workers with identity, connection and
 	// host-managed lifecycle state.
@@ -334,9 +351,20 @@ func (s *Server) Start(ctx context.Context) error {
 
 // SetBusControl attaches the durable identity control plane, which ACL edits go
 // through. Nil disables PUT /api/workers/{id}/allow.
-func (s *Server) SetBusControl(c corebus.Control) {
+func (s *Server) SetBusControl(c corebus.IdentityController) {
 	s.busControl = c
 }
+
+// SetWorkerCredentials installs the gateway credential client used to issue a
+// one-time credential when a dial-in worker is created. The gateway owns the
+// secret; the project never stores or retrieves it later.
+func (s *Server) SetWorkerCredentials(m projworker.WorkerCredentialManager) {
+	s.workerCreds = m
+}
+
+// credentialOf is kept for the legacy WorkerView field: credentials are only
+// returned once at creation time, so a later list never exposes a secret.
+func (s *Server) credentialOf(string) string { return "" }
 
 // SetContext records the mode context the single SPA should render in. Safe to
 // call from the project assembly after construction and before Start.
@@ -889,6 +917,58 @@ func (s *Server) handleInput(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusAccepted)
 }
 
+// maxLocalPreviewBytes caps GET /api/local-file so a huge file cannot be
+// slurped into a browser tab. Text/markdown/html previews are small in practice.
+const maxLocalPreviewBytes = 8 << 20
+
+// handleLocalFile serves GET /api/local-file?path=/abs/file: read one text file
+// on the machine serving the local gateway for the file:// preview protocol.
+func (s *Server) handleLocalFile(w http.ResponseWriter, r *http.Request) {
+	raw := strings.TrimSpace(r.URL.Query().Get("path"))
+	if raw == "" {
+		http.Error(w, "path is required", http.StatusBadRequest)
+		return
+	}
+	if raw == "~" || strings.HasPrefix(raw, "~/") {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			http.Error(w, "resolve home: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if raw == "~" {
+			raw = home
+		} else {
+			raw = filepath.Join(home, raw[2:])
+		}
+	}
+	path := filepath.Clean(raw)
+	if !filepath.IsAbs(path) {
+		http.Error(w, "path must be absolute", http.StatusBadRequest)
+		return
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	if info.IsDir() {
+		http.Error(w, "path is a directory", http.StatusBadRequest)
+		return
+	}
+	if info.Size() > maxLocalPreviewBytes {
+		http.Error(w, "file is too large to preview", http.StatusRequestEntityTooLarge)
+		return
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write(data)
+}
+
 // handleUpload serves POST /api/upload: one multipart file ("file" field) is
 // written into the project's upload directory under a sanitized, collision-
 // free name, and its absolute path is returned for the input to reference.
@@ -1166,7 +1246,7 @@ func (s *Server) handleWorkers(w http.ResponseWriter, r *http.Request) {
 	var views []WorkerView
 	seen := map[string]bool{}
 	for _, id := range s.registry.List() {
-		v := WorkerView{ID: id.WorkerID, Type: id.Type, Credential: id.Credential,
+		v := WorkerView{ID: id.WorkerID, Type: id.Type, Credential: s.credentialOf(id.WorkerID),
 			PublishAllow: id.PublishAllow, SubscribeAllow: id.SubscribeAllow,
 			Online: online[id.WorkerID]}
 		applyCatalog(&v)
@@ -1228,7 +1308,7 @@ func (s *Server) handleWorkers(w http.ResponseWriter, r *http.Request) {
 // declaredIn reports whether the catalog knows the worker, so an offline but
 // declared worker can still have its grants edited (the next start registers the
 // identity and picks the persisted grant up).
-func declaredIn(c worker.Manifest, id string) bool {
+func declaredIn(c workerCatalog, id string) bool {
 	_, ok, err := c.Get(id)
 	return err == nil && ok
 }
@@ -1889,13 +1969,26 @@ func (s *Server) handleWorkerCreate(w http.ResponseWriter, r *http.Request) {
 	case worker.PlacementUnmanagedProcess:
 		created.Remote = true
 	}
-	// A dial-in worker's credential is minted by the spawn; read it from the bus
-	// identity (never from the host's reply, which deliberately carries no
-	// secrets) so the UI can hand out the connect configuration.
-	if created.Remote && s.registry != nil {
-		if idt, ok := s.registry.Lookup(created.ID); ok {
-			created.Credential = idt.Credential
+	// A dial-in worker gets its one-time credential from the gateway auth module
+	// after the declaration/identity exists. The project returns it once so the
+	// UI can hand out the connect configuration; the gateway stores only its
+	// digest.
+	if created.Remote {
+		if s.workerCreds == nil {
+			http.Error(w, "worker credential service is not configured", http.StatusServiceUnavailable)
+			return
 		}
+		ephemeral, _ := args["ephemeral"].(bool)
+		issued, ierr := s.workerCreds.IssueWorkerCredential(r.Context(), s.context.Project, created.ID, projworker.WorkerCredentialOptions{
+			Ephemeral: ephemeral,
+			IssuedBy:  "project:" + s.context.Project,
+		})
+		if ierr != nil {
+			_, _ = s.callHost(r.Context(), "destroy", map[string]any{"worker_id": created.ID})
+			http.Error(w, "issue worker credential: "+ierr.Error(), http.StatusBadGateway)
+			return
+		}
+		created.Credential = issued.Secret
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(created)

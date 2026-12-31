@@ -186,6 +186,7 @@ export default function UsageLabel({ usage, compact = false, availableWidth, wor
     <span
       data-usage-label=""
       data-usage-more=""
+      data-context-menu-trigger=""
       onMouseEnter={(e) => openDots(e.currentTarget)}
       onMouseLeave={scheduleCloseDots}
       style={{ display: 'inline-flex', alignItems: 'center', alignSelf: 'center', lineHeight: 1, minWidth: 0, flexShrink: 0 }}

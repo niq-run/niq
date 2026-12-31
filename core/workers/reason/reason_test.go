@@ -92,7 +92,7 @@ func TestRequestToolForwards(t *testing.T) {
 	w.Register(baseworker.Extension{Event: TypeRequest, Internal: true, Description: "forward a call"}, func(event.Event) {})
 
 	args, _ := json.Marshal(map[string]any{
-		"target": "workspace", "event": "bash", "arguments": map[string]any{"cmd": "ls"},
+		"target": "workspace", "event": "bash", "payload": map[string]any{"cmd": "ls"},
 	})
 	calls := []llm.ContentBlock{
 		{Type: llm.ContentToolCall, ToolCallID: "req-1", ToolName: "request", ToolArguments: string(args)},
@@ -134,7 +134,7 @@ func TestRequestRouteDoesNotForceFollowupRound(t *testing.T) {
 	w := newTestWorker(prov, ch)
 	w.Register(baseworker.Extension{Event: TypeRequest, Internal: true, Description: "forward a call"}, func(event.Event) {})
 	args, _ := json.Marshal(map[string]any{
-		"target": "workspace", "event": "bash", "arguments": map[string]any{"cmd": "ls"},
+		"target": "workspace", "event": "bash", "payload": map[string]any{"cmd": "ls"},
 	})
 	calls := []llm.ContentBlock{
 		{Type: llm.ContentToolCall, ToolCallID: "req-1", ToolName: "request", ToolArguments: string(args)},
@@ -167,7 +167,7 @@ func TestRequestAsyncParksImmediately(t *testing.T) {
 	w.Register(baseworker.Extension{Event: TypeRequest, Internal: true, Description: "forward a call"}, func(event.Event) {})
 
 	args, _ := json.Marshal(map[string]any{
-		"target": "workspace", "event": "bash", "arguments": map[string]any{"cmd": "sleep 10"}, "async": true,
+		"target": "workspace", "event": "bash", "payload": map[string]any{"cmd": "sleep 10"}, "async": true,
 	})
 	call := llm.ContentBlock{Type: llm.ContentToolCall, ToolCallID: "req-1", ToolName: "request", ToolArguments: string(args)}
 
@@ -256,6 +256,134 @@ func TestPrepareReasoningNeutralParkCause(t *testing.T) {
 	}
 }
 
+// TestRequestTimeoutMSArmsRoundTimer verifies an optional request.timeout_ms
+// arms a transient round timer for that many milliseconds and is consumed by
+// the reason worker rather than forwarded in the target payload.
+func TestRequestTimeoutMSArmsRoundTimer(t *testing.T) {
+	ch := newTestChannel()
+	w := newTestWorker(nil, ch)
+	w.timerWorkerID = "timer"
+	w.Register(baseworker.Extension{Event: TypeRequest, Internal: true, Description: "forward a call"}, func(event.Event) {})
+
+	raw, _ := json.Marshal(map[string]any{
+		"target": "workspace", "event": "bash", "payload": map[string]any{"cmd": "ls"}, "timeout_ms": 2500,
+	})
+	call := llm.ContentBlock{Type: llm.ContentToolCall, ToolCallID: "req-t1", ToolName: "request", ToolArguments: string(raw)}
+	w.mu.Lock()
+	w.handleToolCalls(context.Background(), []llm.ContentBlock{call}, "trace1")
+
+	if w.activeTimeout.provider != "timer" {
+		t.Fatalf("activeTimeout provider = %q, want timer", w.activeTimeout.provider)
+	}
+	if !strings.HasPrefix(w.activeTimeout.id, watchdogCallIDPrefix) {
+		t.Fatalf("request timeout id = %q, want prefix %q", w.activeTimeout.id, watchdogCallIDPrefix)
+	}
+	timeouts := ch.eventsOf(event.EventType(timeoutTool))
+	if len(timeouts) != 1 {
+		t.Fatalf("timeout events = %d, want 1", len(timeouts))
+	}
+	if timeouts[0].RequestId != w.activeTimeout.id || !timeouts[0].Transient {
+		t.Fatalf("timeout event = %+v, want transient with active id %q", timeouts[0], w.activeTimeout.id)
+	}
+	if got := baseworker.ArgInt(timeouts[0].Payload, "duration_ms", 0); got != 2500 {
+		t.Fatalf("timeout duration_ms = %d, want 2500", got)
+	}
+	bash := ch.eventsOf("bash")
+	if len(bash) != 1 {
+		t.Fatalf("forwarded bash events = %d, want 1", len(bash))
+	}
+	if _, leaked := bash[0].Payload["timeout_ms"]; leaked {
+		t.Fatalf("timeout_ms leaked into forwarded payload: %#v", bash[0].Payload)
+	}
+}
+
+// TestRequestTimeoutMSUsesLongestSyncTimeout verifies one round with multiple
+// tool calls arms a single timer with the longest synchronous timeout_ms;
+// async calls are not awaited and do not participate.
+func TestRequestTimeoutMSUsesLongestSyncTimeout(t *testing.T) {
+	ch := newTestChannel()
+	w := newTestWorker(nil, ch)
+	w.timerWorkerID = "timer"
+	w.Register(baseworker.Extension{Event: TypeRequest, Internal: true, Description: "forward a call"}, func(event.Event) {})
+
+	makeCall := func(id string, timeoutMS int, async bool) llm.ContentBlock {
+		args := map[string]any{"target": "workspace", "event": "bash", "payload": map[string]any{"cmd": id}, "timeout_ms": timeoutMS}
+		if async {
+			args["async"] = true
+		}
+		raw, _ := json.Marshal(args)
+		return llm.ContentBlock{Type: llm.ContentToolCall, ToolCallID: id, ToolName: "request", ToolArguments: string(raw)}
+	}
+	calls := []llm.ContentBlock{
+		makeCall("t1", 1000, false),
+		makeCall("t2", 5000, false),
+		makeCall("t3", 9000, true),
+	}
+	w.transcript.Apply(transcript.ToolPlaceholdersPatch{Calls: calls})
+	w.mu.Lock()
+	w.handleToolCalls(context.Background(), calls, "trace1")
+
+	timeouts := ch.eventsOf(event.EventType(timeoutTool))
+	if len(timeouts) != 1 {
+		t.Fatalf("timeout events = %d, want 1", len(timeouts))
+	}
+	if got := baseworker.ArgInt(timeouts[0].Payload, "duration_ms", 0); got != 5000 {
+		t.Fatalf("timeout duration_ms = %d, want longest sync 5000", got)
+	}
+}
+
+// TestRequestTimeoutMSValidationFails verifies malformed timeout_ms values are
+// rejected locally with an explanatory error and no dispatch or timer.
+func TestRequestTimeoutMSValidationFails(t *testing.T) {
+	cases := map[string]any{"zero": 0, "negative": -1, "fractional": 1.5, "string": "1000"}
+	for name, bad := range cases {
+		t.Run(name, func(t *testing.T) {
+			ch := newTestChannel()
+			prov := &staticProvider{msg: llm.Message{Role: llm.RoleAssistant, StopReason: "stop"}}
+			w := newTestWorker(prov, ch)
+			w.timerWorkerID = "timer"
+			w.Register(baseworker.Extension{Event: TypeRequest, Internal: true, Description: "forward a call"}, func(event.Event) {})
+
+			raw, _ := json.Marshal(map[string]any{"target": "workspace", "event": "bash", "payload": map[string]any{}, "timeout_ms": bad})
+			call := llm.ContentBlock{Type: llm.ContentToolCall, ToolCallID: "bad-t", ToolName: "request", ToolArguments: string(raw)}
+			w.transcript.Apply(transcript.ToolPlaceholdersPatch{Calls: []llm.ContentBlock{call}})
+			w.mu.Lock()
+			w.handleToolCalls(context.Background(), []llm.ContentBlock{call}, "trace1")
+
+			if len(ch.eventsOf("bash")) != 0 || len(ch.eventsOf(event.EventType(timeoutTool))) != 0 {
+				t.Fatalf("malformed timeout_ms dispatched or armed a timer")
+			}
+			found := false
+			for _, m := range w.transcript.Render() {
+				if m.ToolCallID == "bad-t" && m.IsError && strings.Contains(m.Content[0].Text, "timeout_ms") {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatal("expected an error tool_result mentioning timeout_ms")
+			}
+		})
+	}
+}
+
+// TestRequestTimeoutMSWithMissingPayloadAllowed verifies timeout_ms is accepted
+// even when payload is omitted for a zero-argument capability.
+func TestRequestTimeoutMSWithMissingPayloadAllowed(t *testing.T) {
+	ch := newTestChannel()
+	w := newTestWorker(nil, ch)
+	w.timerWorkerID = "timer"
+	w.Register(baseworker.Extension{Event: TypeRequest, Internal: true, Description: "forward a call"}, func(event.Event) {})
+
+	raw, _ := json.Marshal(map[string]any{"target": "workspace", "event": "bash", "timeout_ms": 1500})
+	call := llm.ContentBlock{Type: llm.ContentToolCall, ToolCallID: "mt", ToolName: "request", ToolArguments: string(raw)}
+	w.mu.Lock()
+	w.handleToolCalls(context.Background(), []llm.ContentBlock{call}, "trace1")
+
+	if len(ch.eventsOf("bash")) != 1 || len(ch.eventsOf(event.EventType(timeoutTool))) != 1 {
+		t.Fatalf("missing-payload request with timeout_ms did not dispatch and arm timer")
+	}
+}
+
 // TestRequestToolMissingTargetFails verifies a malformed generalized call — one
 // without a target or without an event — resolves as an error in place and is
 // not dispatched. (An undiscovered but well-formed target is dispatched: see
@@ -295,6 +423,89 @@ func TestRequestToolMissingTargetFails(t *testing.T) {
 				t.Fatal("transcript should carry an error result for the malformed request")
 			}
 		})
+	}
+}
+
+// TestRequestToolInvalidArgumentsStructureFails verifies the generalized
+// request tool rejects malformed argument shapes before dispatching: a
+// non-object arguments value, or a wrong wrapper key with no arguments field,
+// fails locally with an explanatory error containing the raw model output.
+func TestRequestToolInvalidArgumentsStructureFails(t *testing.T) {
+	cases := []struct {
+		name string
+		args map[string]any
+		want string
+	}{
+		{"payload string", map[string]any{"target": "workspace", "event": "bash", "payload": `{"command":"ls"}`}, "payload must be a JSON object, got string"},
+		{"payload array", map[string]any{"target": "workspace", "event": "bash", "payload": []any{"ls"}}, "payload must be a JSON object, got array"},
+		{"payload null", map[string]any{"target": "workspace", "event": "bash", "payload": nil}, "payload must be a JSON object, got null"},
+		{"wrong wrapper request", map[string]any{"target": "workspace", "event": "bash", "request": map[string]any{"command": "ls"}}, `missing "payload" (unexpected key(s): request)`},
+		{"wrong wrapper params async", map[string]any{"target": "workspace", "event": "bash", "params": map[string]any{"command": "ls"}, "async": true}, `missing "payload" (unexpected key(s): params)`},
+		{"legacy arguments key", map[string]any{"target": "workspace", "event": "bash", "arguments": map[string]any{"command": "ls"}}, `missing "payload" (unexpected key(s): arguments)`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ch := newTestChannel()
+			prov := &staticProvider{msg: llm.Message{Role: llm.RoleAssistant, StopReason: "stop",
+				Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "ok"}}}}
+			w := newTestWorker(prov, ch)
+			w.Register(baseworker.Extension{Event: TypeRequest, Internal: true, Description: "forward a call"}, func(event.Event) {})
+
+			raw, _ := json.Marshal(tc.args)
+			call := llm.ContentBlock{Type: llm.ContentToolCall, ToolCallID: "c1", ToolName: "request", ToolArguments: string(raw)}
+			w.transcript.Apply(transcript.ToolPlaceholdersPatch{Calls: []llm.ContentBlock{call}})
+			w.mu.Lock()
+			w.handleToolCalls(context.Background(), []llm.ContentBlock{call}, "trace1")
+
+			if n := len(ch.eventsOf("bash")); n != 0 {
+				t.Fatalf("malformed request was dispatched: %d bash event(s)", n)
+			}
+			var result llm.Message
+			for _, m := range w.transcript.Render() {
+				if m.Role == llm.RoleToolResult && m.ToolCallID == "c1" {
+					result = m
+				}
+			}
+			if !result.IsError {
+				t.Fatalf("malformed request did not produce an error tool_result: %+v", result)
+			}
+			text := result.Content[0].Text
+			if !strings.Contains(text, tc.want) || !strings.Contains(text, "Raw arguments:") {
+				t.Fatalf("error tool_result = %q, want substring %q + raw arguments", text, tc.want)
+			}
+			invalid := ch.eventsOf(TypeReasonInvalidToolCall)
+			if len(invalid) != 1 || invalid[0].RequestId != "c1" || invalid[0].Payload["name"] != "request" {
+				t.Fatalf("invalid tool-call events = %+v, want one for c1/request", invalid)
+			}
+			if rawEvent, _ := invalid[0].Payload["raw_arguments"].(string); rawEvent != string(raw) {
+				t.Fatalf("invalid event raw_arguments = %q, want %q", rawEvent, raw)
+			}
+			waitCond(t, 2*time.Second, func() bool { return len(ch.eventsOf(TypeReasonEnd)) > 0 }, "follow-up round")
+		})
+	}
+}
+
+// TestRequestToolMissingPayloadObjectAllowed verifies a request with no
+// payload key and only the normal target/event keys still dispatches an
+// empty argument object (needed for zero-argument capabilities).
+func TestRequestToolMissingPayloadObjectAllowed(t *testing.T) {
+	ch := newTestChannel()
+	prov := &staticProvider{msg: llm.Message{Role: llm.RoleAssistant, StopReason: "stop"}}
+	w := newTestWorker(prov, ch)
+	w.Register(baseworker.Extension{Event: TypeRequest, Internal: true, Description: "forward a call"}, func(event.Event) {})
+
+	raw, _ := json.Marshal(map[string]any{"target": "workspace", "event": "bash"})
+	call := llm.ContentBlock{Type: llm.ContentToolCall, ToolCallID: "c1", ToolName: "request", ToolArguments: string(raw)}
+	w.transcript.Apply(transcript.ToolPlaceholdersPatch{Calls: []llm.ContentBlock{call}})
+	w.mu.Lock()
+	w.handleToolCalls(context.Background(), []llm.ContentBlock{call}, "trace1")
+
+	events := ch.eventsOf("bash")
+	if len(events) != 1 || events[0].RequestId != "c1" {
+		t.Fatalf("zero-argument request dispatch = %+v, want one bash event", events)
+	}
+	if len(events[0].Payload) != 0 {
+		t.Fatalf("zero-argument request payload = %v, want empty", events[0].Payload)
 	}
 }
 
@@ -679,11 +890,94 @@ func TestSoftBudgetInjectsReminder(t *testing.T) {
 	if len(msgs) != 1 || !strings.Contains(msgs[0].Content[0].Text, "91%") {
 		t.Fatalf("expected one budget reminder, got %+v", msgs)
 	}
+	reminder := msgs[0].Content[0].Text
+	for _, want := range []string{
+		"soft compaction threshold",
+		"Recommended: compact older history before continuing by calling the context_compress tool",
+		"call context_compress with {}",
+		"A plain-text acknowledgement does not reduce context",
+	} {
+		if !strings.Contains(reminder, want) {
+			t.Fatalf("soft-budget reminder missing %q: %q", want, reminder)
+		}
+	}
+	if strings.Contains(reminder, "MUST") {
+		t.Fatalf("soft-budget reminder must remain advisory: %q", reminder)
+	}
 
 	// Same side of the threshold: no duplicate reminder.
 	w.handleContextBudget(context.Background(), llm.Message{Usage: &llm.Usage{InputTokens: 950, OutputTokens: 5}})
 	if got := len(w.transcript.Render()); got != 1 {
 		t.Fatalf("reminder should fire once per crossing, got %d messages", got)
+	}
+}
+
+// TestStaleRoundUsageIgnoredAfterTranscriptRewrite verifies a round whose
+// request predates a compaction fold does not act on its now-stale usage: the
+// usage is recorded with its old compaction generation, but it must not queue
+// another context.compress event (which would start a redundant compaction).
+func TestStaleRoundUsageIgnoredAfterTranscriptRewrite(t *testing.T) {
+	prov := &summarizeProvider{summarized: "unused",
+		chatMessage: llm.Message{Role: llm.RoleAssistant, StopReason: "stop",
+			Usage:   &llm.Usage{InputTokens: 900, OutputTokens: 10},
+			Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "ok"}}}}
+	ch := newTestChannel()
+	w := NewBaseReasonWorker(Config{ID: "r1", Provider: prov, Bus: ch,
+		Providers: windowSources(prov, 1000), ProviderName: "p", ProviderModel: "m",
+		BudgetSoft: 0.85, BudgetHard: 0.97})
+	w.tailTokens = 1
+	seedHistory(w, 2)
+
+	w.prepareReasoning()
+	_, before := w.transcript.Mark()
+	res := w.foldTranscript(w.transcript.Fork(-1), digestForTest("digest"))
+	if !res.Applied {
+		t.Fatal("expected the fold to rewrite the transcript")
+	}
+	if _, after := w.transcript.Mark(); after == before {
+		t.Fatal("the fold must advance the transcript generation")
+	}
+
+	w.mu.Lock()
+	w.compactionGen++ // simulate the applied compaction that rewrote the transcript
+	w.handleContextBudget(context.Background(), llm.Message{
+		Usage: &llm.Usage{InputTokens: 990, OutputTokens: 10}})
+	ledger, usageCompGen, currentCompGen := w.lastUsageTokens, w.lastUsageCompactionGen, w.compactionGen
+	w.mu.Unlock()
+
+	if ledger != 1000 {
+		t.Fatalf("lastUsageTokens = %d, want the recorded 1000", ledger)
+	}
+	if usageCompGen != 0 || currentCompGen != 1 {
+		t.Fatalf("usage compaction gen = %d, current = %d; want 0 and 1", usageCompGen, currentCompGen)
+	}
+	if got := len(ch.eventsOf(TypeContextCompress)); got != 0 {
+		t.Fatalf("stale round usage queued %d context.compress event(s), want 0", got)
+	}
+	if noteIn(w, "Context usage is at") {
+		t.Fatal("stale round usage must not inject a soft-budget reminder")
+	}
+}
+
+// TestHardBudgetSkipsDuplicateRequestWhileCompactionRunning verifies repeated
+// hard-budget rounds do not emit duplicate context.compress requests while a
+// compaction flight is already active; its completion note wakes the worker.
+func TestHardBudgetSkipsDuplicateRequestWhileCompactionRunning(t *testing.T) {
+	prov := &summarizeProvider{summarized: "unused"}
+	ch := newTestChannel()
+	w := NewBaseReasonWorker(Config{ID: "r1", Provider: prov, Bus: ch,
+		Providers: windowSources(prov, 1000), ProviderName: "p", ProviderModel: "m",
+		BudgetSoft: 0.85, BudgetHard: 0.97})
+
+	w.mu.Lock()
+	w.compaction = &compaction{}
+	w.handleContextBudget(context.Background(), llm.Message{
+		Usage: &llm.Usage{InputTokens: 990, OutputTokens: 10}})
+	w.compaction = nil
+	w.mu.Unlock()
+
+	if got := len(ch.eventsOf(TypeContextCompress)); got != 0 {
+		t.Fatalf("hard-budget round emitted %d context.compress event(s) during a flight, want 0", got)
 	}
 }
 
@@ -866,6 +1160,20 @@ func TestHandleToolCallsFailsInvalidArguments(t *testing.T) {
 	}
 	if !strings.Contains(result.Content[0].Text, "Raw arguments:") || !strings.Contains(result.Content[0].Text, "cmd") {
 		t.Fatalf("error tool_result does not include raw model arguments: %q", result.Content[0].Text)
+	}
+	invalid := ch.eventsOf(TypeReasonInvalidToolCall)
+	if len(invalid) != 1 {
+		t.Fatalf("invalid tool-call events = %d, want 1", len(invalid))
+	}
+	if invalid[0].RequestId != "c1" || invalid[0].Payload["call_id"] != "c1" || invalid[0].Payload["name"] != "bash" ||
+		invalid[0].Payload["status"] != "invalid" {
+		t.Fatalf("invalid tool-call event = %+v", invalid[0])
+	}
+	if raw, _ := invalid[0].Payload["raw_arguments"].(string); !strings.Contains(raw, `{"cmd":`) {
+		t.Fatalf("invalid event raw_arguments = %q, want raw model args", raw)
+	}
+	if errText, _ := invalid[0].Payload["error"].(string); !strings.Contains(errText, "Invalid arguments for tool 'bash'") {
+		t.Fatalf("invalid event error = %q", errText)
 	}
 
 	// Let the follow-up round (queued by failToolCall) finish before the test

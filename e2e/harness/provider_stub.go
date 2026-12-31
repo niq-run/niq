@@ -118,7 +118,7 @@ func WriteProviderWithModels(t *testing.T, s *Sandbox, baseURL string, models ..
 	t.Helper()
 	list := make([]string, 0, len(models))
 	for _, m := range models {
-		list = append(list, fmt.Sprintf(`{"name": %q, "context_window": 8192}`, m))
+		list = append(list, fmt.Sprintf(`{"name": %q, "context_window": 200000}`, m))
 	}
 	s.WriteFile("common/providers/provider.json", fmt.Sprintf(`{
   "active": "stub",
@@ -158,7 +158,7 @@ func WriteProviderSpecs(t *testing.T, s *Sandbox, baseURL string, specs []StubMo
 	for _, sp := range specs {
 		cw := sp.ContextWindow
 		if cw == 0 {
-			cw = 8192
+			cw = 200000
 		}
 		parts := []string{fmt.Sprintf(`"name": %q`, sp.Name), fmt.Sprintf(`"context_window": %d`, cw)}
 		if sp.Reasoning != nil {

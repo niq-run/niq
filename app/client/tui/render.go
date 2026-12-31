@@ -149,6 +149,12 @@ const userWorkerID = "user"
 // describe turns one event into a block. Its second result is false for the
 // events noisyEvent drops, so the caller can skip them entirely.
 func describe(ev contract.Event, width int) (rendered, bool) {
+	return describeState(ev, width, nil)
+}
+
+// describeState is describe with the transcript's expansion state for
+// collapsible event blocks (thinking traces).
+func describeState(ev contract.Event, width int, expanded map[string]bool) (rendered, bool) {
 	if noisyEvent(ev) {
 		return rendered{}, false
 	}
@@ -183,9 +189,9 @@ func describe(ev contract.Event, width int) (rendered, bool) {
 		return rendered{body: body, chat: true, band: bandUser}, true
 	case "reason.response":
 		// The answer: a speaker rule opens the section at the left edge, a blank row
-		// sets the body off from it, and the body follows as rendered markdown, inset
-		// to match the banded cards so prose and their text share a left edge. The
-		// round's context occupancy trails it as a dim footer, like the WebUI's.
+		// sets the body off from it, and the body follows as rendered markdown flush
+		// left, aligned with the rule. The round's context occupancy trails it as a
+		// dim footer, like the WebUI's.
 		label := workerLabel(ev.WorkerID)
 		r := rendered{
 			header:    sectionRule(label, width, ev.Timestamp),
@@ -207,7 +213,8 @@ func describe(ev contract.Event, width int) (rendered, bool) {
 		}
 		return r, true
 	case "reason.thinking":
-		r := thinkingBlock(text.ContentText(ev.Payload["content"], nil), width)
+		r := thinkingBlockState(text.ContentText(ev.Payload["content"], nil), width,
+			expanded[expandKey(eventKey(ev), "t")])
 		// The thinking block's own span (time to the last thinking delta) trails it
 		// dim, mirroring the response's wall-clock footer.
 		if dms, _, ok := parseRoundTiming(ev.Payload); ok {
@@ -845,70 +852,77 @@ func runResult(ev contract.Event) string {
 	return strings.Join(parts, "\n")
 }
 
-// replyInset is the worker's-answer indent: one cell of left margin, matching the
-// inset the banded cards use, so prose lines up with the text inside them.
-const replyInset = 1
+// replyInset is the worker's-answer left margin: zero, so prose starts flush
+// left under its speaker rule rather than indented like the banded cards.
+const replyInset = 0
 
-// thinkingBlock renders a reasoning trace: grey, no surface, at most
-// maxThinkingRows content lines. A longer trace keeps its first three lines and
-// its newest seven and says how many it hid in between, so a stream that grows
-// without bound stays scannable while the latest reasoning is always visible.
-//
-// The head and tail are cut on the trace's own line breaks, not on the wrapped
-// rows, so the omission never lands in the middle of a sentence; a trace with no
-// line breaks at all falls back to cutting its wrapped rows.
+// thinkingBlock renders a reasoning trace in its default collapsed state.
 func thinkingBlock(text string, width int) rendered {
-	const label = "thinking: "
-	budget := bandInner(width) - displayWidth(label)
-	src := splitLines(text)
-	if len(src) == 0 {
-		return rendered{body: []string{grayBold("thinking")}, band: bandNone}
-	}
-
-	omitted := 0
-	var rows []string
-	if len(src) > maxThinkingRows {
-		omitted = len(src) - maxThinkingRows
-		rows = wrapAll(strings.Join(src[:thinkingHead], "\n"), budget)
-		rows = append(rows, thinkingMarker)
-		rows = append(rows, wrapAll(strings.Join(src[len(src)-thinkingTail:], "\n"), budget)...)
-	} else {
-		rows = wrapAll(text, budget)
-		if len(rows) > maxThinkingRows {
-			omitted = len(rows) - maxThinkingRows
-			kept := append([]string{}, rows[:thinkingHead]...)
-			kept = append(kept, thinkingMarker)
-			kept = append(kept, rows[len(rows)-thinkingTail:]...)
-			rows = kept
-		}
-	}
-
-	lines := make([]string, 0, len(rows))
-	for i, row := range rows {
-		switch {
-		case row == thinkingMarker:
-			lines = append(lines, gray(fmt.Sprintf("··· %d lines omitted ···", omitted)))
-		case i == 0:
-			lines = append(lines, grayBold(label)+gray(row))
-		case row == "":
-			lines = append(lines, "")
-		default:
-			lines = append(lines, gray(row))
-		}
-	}
-	return rendered{body: lines, band: bandNone}
+	return thinkingBlockState(text, width, false)
 }
 
-// thinkingMarker stands in for the omission row while the block is being laid out.
-const thinkingMarker = "\x00thinking-marker"
+// thinkingBlockState renders a reasoning trace: grey, no surface, at most
+// thinkingMaxRows content rows when collapsed. A longer trace keeps its first
+// thinkingHead rows and its newest thinkingTail rows, with the hidden middle
+// folded behind a click-to-expand hint in between; expanding shows every row
+// with a collapse hint at the end, so a trace that grows without bound stays
+// scannable while the latest reasoning stays visible.
+func thinkingBlockState(text string, width int, expanded bool) rendered {
+	const label = "thinking: "
+	budget := bandInner(width) - displayWidth(label)
+	if len(splitLines(text)) == 0 {
+		return rendered{body: []string{grayBold("thinking")}, band: bandNone}
+	}
+	rows := wrapAll(text, budget)
+	if len(rows) == 0 {
+		return rendered{body: []string{grayBold("thinking")}, band: bandNone}
+	}
+	styled := make([]string, len(rows))
+	for i, row := range rows {
+		switch {
+		case i == 0:
+			styled[i] = grayBold(label) + gray(row)
+		case row == "":
+			styled[i] = ""
+		default:
+			styled[i] = gray(row)
+		}
+	}
 
-// thinking display limits: ten content rows, keeping the head and the newest tail
-// with an omission marker between them.
+	var toggles map[int]string
+	body := make([]string, 0, len(styled)+1)
+	switch {
+	case len(styled) <= thinkingMaxRows:
+		body = append(body, styled...)
+	case expanded:
+		body = append(body, styled...)
+		toggles = setToggle(toggles, len(body), "t")
+		body = append(body, gray("... click to collapse"))
+	default:
+		hidden := len(styled) - thinkingMaxRows
+		body = append(body, styled[:thinkingHead]...)
+		toggles = setToggle(toggles, len(body), "t")
+		unit := "lines"
+		if hidden == 1 {
+			unit = "line"
+		}
+		body = append(body, gray(fmt.Sprintf("... %d %s hidden · click to expand", hidden, unit)))
+		body = append(body, styled[len(styled)-thinkingTail:]...)
+	}
+	return rendered{body: body, band: bandNone, toggles: toggles}
+}
+
+// thinking display limits: five content rows when collapsed, keeping the head and
+// the newest tail with a fold hint between them.
 const (
-	maxThinkingRows = 10
-	thinkingHead    = 3
-	thinkingTail    = 7
+	thinkingMaxRows = 5
+	thinkingHead    = 2
+	thinkingTail    = 3
 )
+
+// liveThinkingKey is the stable expansion key for the in-flight thinking block
+// (which has no event id yet).
+const liveThinkingKey = "\x00live-thinking"
 
 // ── Transcript assembly ──
 
@@ -987,7 +1001,7 @@ func renderTranscriptState(events []contract.Event, filter string, width int, li
 				continue
 			}
 		}
-		r, ok := describe(ev, width)
+		r, ok := describeState(ev, width, expanded)
 		if !ok {
 			continue
 		}
@@ -996,13 +1010,19 @@ func renderTranscriptState(events []contract.Event, filter string, width int, li
 			blocks = append(blocks, block{lines: body, band: r.band, chat: true, user: r.band == bandUser})
 			continue
 		}
-		blk := block{lines: body, band: r.band, labels: []string{briefEventLabel(ev)}}
+		blk := block{lines: body, band: r.band, labels: []string{briefEventLabel(ev)}, toggles: r.toggles}
+		if len(r.toggles) > 0 {
+			blk.key = eventKey(ev)
+		}
 		if t := briefTarget(ev); t != "" {
 			blk.targets = []string{t}
 		}
 		// Consecutive plain event rows on the same surface form one panel, so a
-		// thinking trace is one block rather than a stripe per line.
-		if n := len(blocks); n > 0 && !blocks[n-1].chat && !blocks[n-1].solo && blocks[n-1].band == r.band {
+		// thinking trace is one block rather than a stripe per line. Collapsible
+		// blocks (a folded thinking trace) stay on their own so their toggle rows
+		// keep a single key and row offset.
+		if n := len(blocks); n > 0 && !blocks[n-1].chat && !blocks[n-1].solo &&
+			len(blocks[n-1].toggles) == 0 && len(blk.toggles) == 0 && blocks[n-1].band == r.band {
 			blocks[n-1].lines = append(blocks[n-1].lines, body...)
 			blocks[n-1].labels = append(blocks[n-1].labels, blk.labels...)
 			blocks[n-1].targets = append(blocks[n-1].targets, blk.targets...)
@@ -1012,8 +1032,12 @@ func renderTranscriptState(events []contract.Event, filter string, width int, li
 	}
 
 	if liveThinking != "" && (filter == "" || filter == liveWorker) {
-		r := thinkingBlock(liveThinking, width)
-		blocks = append(blocks, block{lines: r.body, band: r.band, labels: []string{"thinking"}})
+		r := thinkingBlockState(liveThinking, width, expanded[expandKey(liveThinkingKey, "t")])
+		blk := block{lines: r.body, band: r.band, labels: []string{"thinking"}, toggles: r.toggles}
+		if len(r.toggles) > 0 {
+			blk.key = liveThinkingKey
+		}
+		blocks = append(blocks, blk)
 	}
 
 	// Brief mode folds every run of process blocks (everything that is not the

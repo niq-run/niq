@@ -358,7 +358,7 @@ func ensureProjectLocked(dir string) (bool, error) {
 
 	active := make([]*projworker.Manifest, 0, len(legacyWorkers))
 	archived := make([]*projworker.Manifest, 0)
-	var identitiesOut []corebus.Identity
+	var identitiesOut []identity.Record
 	var orphans []string
 	var removedBuiltins []string
 	known := map[string]bool{}
@@ -426,7 +426,7 @@ func ensureProjectLocked(dir string) (bool, error) {
 	if err := writeJSON(filepath.Join(dir, "workers.archived.json"), map[string]any{"schema_version": schemaVersion, "workers": archived}); err != nil {
 		return false, err
 	}
-	if err := identity.Merge(filepath.Join(dir, "identities.json"), identitiesOut); err != nil {
+	if err := identity.MergeRecords(filepath.Join(dir, "identities.json"), identitiesOut); err != nil {
 		return false, fmt.Errorf("migrate: write identities: %w", err)
 	}
 	if err := removeRemovedBuiltinIdentities(dir, removedBuiltins); err != nil {
@@ -705,7 +705,7 @@ func stripDirectBuiltinTemplate(tmpl map[string]any) bool {
 // convertWorker turns one legacy worker map into a schema-2 manifest, plus the
 // bus identity the worker carried inline (nil when it carried none: its
 // identity is then seeded from the type default at first connect).
-func convertWorker(wm map[string]any, legacy *legacyIdentity) (projworker.Manifest, *corebus.Identity, error) {
+func convertWorker(wm map[string]any, legacy *legacyIdentity) (projworker.Manifest, *identity.Record, error) {
 	d := projworker.Manifest{}
 	d.ID = stringValue(wm["id"])
 	d.Type = stringValue(wm["type"])
@@ -821,7 +821,7 @@ func placementFromMap(wm map[string]any) projworker.Placement {
 // bus identity record. It returns nil when the worker carried no explicit grant
 // and no credential — such an identity is seeded from the type default when the
 // worker first connects, which is what happened before this split too.
-func identityFromLegacy(id, typ string, placement projworker.Placement, wm map[string]any, legacy *legacyIdentity) *corebus.Identity {
+func identityFromLegacy(id, typ string, placement projworker.Placement, wm map[string]any, legacy *legacyIdentity) *identity.Record {
 	idt := corebus.Identity{
 		WorkerID: id,
 		Type:     typ,
@@ -842,18 +842,10 @@ func identityFromLegacy(id, typ string, placement projworker.Placement, wm map[s
 		idt.SubscribeAllow = legacy.SubscribeAllow
 		seeded = true
 	}
-	// Only a self-started worker keeps a durable credential; a host-launched
-	// child's credential lives and dies with the child.
-	if placement == projworker.PlacementUnmanagedProcess {
-		idt.Credential = stringValue(wm["credential"])
-		if idt.Credential == "" && legacy != nil {
-			idt.Credential = legacy.Credential
-		}
-	}
-	if !seeded && idt.Credential == "" {
+	if !seeded {
 		return nil
 	}
-	return &idt
+	return &identity.Record{Identity: idt}
 }
 
 // migrateInlineIdentities moves inline publish/subscriptions/credential fields
@@ -865,7 +857,7 @@ func migrateInlineIdentities(dir string) error {
 	if fileExists(identityPath) {
 		return nil
 	}
-	var ids []corebus.Identity
+	var ids []identity.Record
 	for _, name := range []string{"workers.json", "workers.archived.json"} {
 		path := filepath.Join(dir, name)
 		raw, err := os.ReadFile(path)
@@ -904,7 +896,7 @@ func migrateInlineIdentities(dir string) error {
 			}
 		}
 	}
-	if err := identity.Merge(identityPath, ids); err != nil {
+	if err := identity.MergeRecords(identityPath, ids); err != nil {
 		return fmt.Errorf("migrate: write identities: %w", err)
 	}
 	return nil

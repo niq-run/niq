@@ -384,6 +384,55 @@ func TestCompactionAutoPathNoToolMarker(t *testing.T) {
 	}, "auto compress to apply a digest with no compress tool pair")
 }
 
+// TestCompactionManualRequestIDUsesManualReason verifies a human/UI-triggered
+// context.compress carries a request id from the HTTP event API but is not
+// mistaken for a model tool call: it takes the plain trigger path, folds the
+// transcript, and broadcasts an observation with reason=manual.
+func TestCompactionManualRequestIDUsesManualReason(t *testing.T) {
+	prov := &compactionSummarizer{summarized: "manual",
+		chatMessage: llm.Message{Role: llm.RoleAssistant, StopReason: "stop"}}
+	seed := []llm.Message{
+		{Role: llm.RoleUser, Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "step1"}}},
+		{Role: llm.RoleUser, Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "step2"}}},
+	}
+	ch := newTestChannel()
+	w := NewWorker(Config{ID: "r1", Provider: prov, Bus: ch, TailTokens: 1, SeedMessages: seed}).BaseReasonWorker
+
+	evt := event.New(TypeContextCompress, "user", map[string]any{"reason": string(ReasonManual)})
+	evt.RequestId = "ui-command-1"
+	evt.TraceID = "trace-manual"
+	handleContextOp(w, evt, "")
+
+	waitCond(t, 2*time.Second, func() bool {
+		msgs := w.Messages()
+		return len(msgs) > 0 && strings.HasPrefix(firstText(msgs[0]), "[context digest]")
+	}, "manual compress to apply a digest head")
+	waitCond(t, 2*time.Second, func() bool {
+		for _, e := range ch.eventsOf(event.TypeRequestCompleted) {
+			if r, _ := e.Payload["reason"].(string); r == string(ReasonManual) {
+				return true
+			}
+		}
+		return false
+	}, "manual compaction outcome event")
+
+	for _, e := range ch.eventsOf(event.TypeRequestCompleted) {
+		if e.RequestId == "ui-command-1" {
+			t.Fatal("manual compress was acknowledged as a model tool call")
+		}
+	}
+	for _, m := range w.Messages() {
+		if m.Role != llm.RoleAssistant {
+			continue
+		}
+		for _, b := range m.Content {
+			if b.Type == llm.ContentToolCall && b.ToolName == "context_compress" {
+				t.Fatal("manual compress recorded a model context_compress tool pair")
+			}
+		}
+	}
+}
+
 // TestMetaCompressViaUpdateRequested verifies the compress meta operation,
 // run via handleContextOp, compacts the transcript asynchronously and
 // schedules the next round.

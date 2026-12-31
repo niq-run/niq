@@ -1,4 +1,5 @@
-import { memo, useState, useRef, useEffect, useLayoutEffect, type CSSProperties, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
+import { Fragment, memo, useState, useRef, useEffect, useLayoutEffect, type CSSProperties, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import {useTheme, fontSizes, VIEW_HEADER_HEIGHT, sidebarHeaderHeight, SIDEBAR_SLIDE_MS, SIDEBAR_SLIDE_EASE, type Palette, type ColorScheme, POPUP_RADIUS, withAlphaColor } from '../theme'
 import { useI18n } from '../i18n'
 import { isTalkPartnerType, isTalkVisibleType, isReasonFamilyType, isWorkerAsleep, isWorkerWorking, asyncTrackedTools, canToggleWorkerSleep, type EventPayload, type WorkerInfo, type WorkerDetailTab, type ViewMode } from '../types'
@@ -13,10 +14,14 @@ import ChoicePills from '../components/ui/ChoicePills'
 import PopupMenu from '../components/ui/PopupMenu'
 import ThemeSchemeDrawer from '../components/theme/ThemeSchemeDrawer'
 import ThemeBackgroundDrawer from '../components/theme/ThemeBackgroundDrawer'
+import ThemeVarsControls from '../components/theme/ThemeVarsControls'
 import ThemeManagerDrawer from '../components/theme/ThemeManagerDrawer'
 import { contextMenuElementStyle } from '../hooks/useContextMenu'
-import { isEditableTarget, isMacOS, isMacPlatform } from '../shortcuts'
+import { isEditableTarget, isMacOS } from '../shortcuts'
+import { useMetaKey } from '../hooks/useMetaKey'
 import { isMacDesktopApp } from '../services/desktop'
+import { copyText } from '../services/clipboard'
+import type { WorkspaceBranchRepo } from '../services/workspaceBranch'
 import { menuMoveDelta, menuScrollDelta, scrollMenuViewport } from '../keyboard/menuKeys'
 import { useFocusOwner } from '../keyboard/focus'
 import { pushEscape } from '../components/ui/escapeStack'
@@ -24,11 +29,32 @@ import { updateWorkerMeta, suspendWorker, resumeWorker } from '../services/api'
 import type { NotifyPermission } from '../hooks/useApprovalNotifications'
 import { NOTIFICATION_TONE_GROUPS, type NotificationTone } from '../services/notificationSound'
 import { orderBySaved, moveWorkerOrder } from '../pinnedWorkers'
-import { loadWorkerFilter, saveWorkerFilter, loadSavedWorkerViews, saveSavedWorkerViews, resolveSavedWorkerViews, encodeSavedWorkerViews, defaultSavedWorkerViews, cloneWorkerFilter, workerViewsStoragePath, loadCollapsedWorkspaceGroups, saveCollapsedWorkspaceGroups, loadGroupOrder, saveGroupOrder, groupingTags, workerWorkspaceIds, WEBUI_TAG_PREFIX, workerFilterActive, type WorkerFilter, type WorkerSelectMode, type WorkerGrouping, type SavedWorkerView } from '../workerSelectorPrefs'
+import { WEBUI_TAG_PREFIX, cloneWorkerFilter, defaultSavedWorkerViews, encodeSavedWorkerViews, groupingTags, loadCollapsedWorkspaceGroups, loadGroupOrder, loadSavedWorkerViews, loadWorkerFilter, resolveSavedWorkerViews, saveCollapsedWorkspaceGroups, saveGroupOrder, saveSavedWorkerViews, saveWorkerFilter, workerFilterActive, workerViewsStoragePath, workerWorkspaceIds, type SavedWorkerView, type WorkerFilter, type WorkerGrouping, type WorkerRowAux, type WorkerSelectMode } from '../workerSelectorPrefs'
 import { getProjectStorage, setProjectStorage, useProjectScope } from '../services/projectStorage'
 import { readWebUIStorage, writeWebUIStorage } from '../services/webuiStorage'
 import CreateUnitDialog from './CreateUnitDialog'
 import CreateWorkspaceDialog from './CreateWorkspaceDialog'
+
+// Shorten a long path to maxWidth px by keeping both ends and hiding the
+// middle behind an ellipsis, so the repository name stays readable.
+let middleEllipsisCtx: CanvasRenderingContext2D | null | undefined
+function middleEllipsis(text: string, maxWidth: number): string {
+  if (typeof document === 'undefined' || !text) return text
+  if (middleEllipsisCtx === undefined) middleEllipsisCtx = document.createElement('canvas').getContext('2d')
+  const ctx = middleEllipsisCtx
+  if (!ctx) return text
+  ctx.font = `12px system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif`
+  const measure = (value: string) => ctx.measureText(value).width
+  if (measure(text) <= maxWidth) return text
+  let head = Math.ceil(text.length / 2)
+  let tail = text.length - head
+  const build = () => text.slice(0, head) + '\u2026' + (tail > 0 ? text.slice(text.length - tail) : '')
+  while (measure(build()) > maxWidth && (head > 1 || tail > 1)) {
+    if (head >= tail) head -= 1
+    else tail -= 1
+  }
+  return build()
+}
 
 // The catch-all groups. Sentinels, not worker ids: they are persisted as fold
 // and order keys like the real groups. One per mode, so dragging the tag
@@ -71,6 +97,9 @@ interface SidebarProps {
   filterWorkers: Set<string>
   onToggleFilterWorker: (id: string) => void
   workers: WorkerInfo[]
+  // Workspace worker id -> git branches, queried by the WebUI from the
+  // workspace worker's bash tool over the existing bus event endpoint.
+  workspaceBranches?: Record<string, WorkspaceBranchRepo[]>
   talkWorkers: Set<string>
   onToggleWorker: (id: string) => void
   // Single-select mode replaces the selection with this worker instead of
@@ -144,6 +173,16 @@ interface SidebarProps {
   // single view; already split, the hint offers the left and right panes.
   onOpenInSplit?: (id: string) => void
   onOpenInPane?: (id: string, pane: 0 | 1) => void
+  // Open a workspace's detail directly in a split pane (used by the
+  // Cmd/Ctrl-held group-header hint, alongside the talk split actions).
+  onOpenDetailInSplit?: (id: string) => void
+  onOpenDetailInPane?: (id: string, pane: 0 | 1) => void
+  // Open the file-preview view in a split pane (from the workspace header menu).
+  onOpenFilePreview?: () => void
+  // Worker shown by the active split pane while that pane is in detail mode.
+  // Row clicks then swap the detail target instead of the hidden talk scope.
+  activeDetailId?: string
+  onSelectDetailWorker?: (id: string) => void
   // Already split: the hint offers both panes instead of one split action.
   splitShown?: boolean
   // Reload the worker list after a display-metadata edit (the row menu's
@@ -244,7 +283,82 @@ function SwapDivider({ onSwap, colors, label, x }: { onSwap: () => void; colors:
   )
 }
 
-export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, filterWorkers, onToggleFilterWorker, workers, talkWorkers, onToggleWorker, onSelectOnlyWorker, onSelectOnlyFilterWorker, unreadWorkers, onClearWorkerUnread, onClearTalkWorkers, onClearFilterWorkers, mode, project, onOpenResources, fromProject, onReturnToProject, panel, onSelectPanel, archived, isMobile, open, onNavigate, onHideSidebar, onWidthChange, onResizingChange, collapsed = false, pendingApprovals = 0, notifyPermission = 'unsupported', notifyOn = false, onToggleNotify, notifySound = true, onSetNotifySound, notifyTone = 'chime', onSetNotifyTone, onMention, onOpenDetail, onOpenEvent, onOpenInSplit, onOpenInPane, splitShown = false, onRefreshWorkers, onKeyboardFocusWorker }: SidebarProps) {
+// The first mount in a workspace's declared params is its primary mount: the
+// directory relative paths resolve against. The declaration is the durable
+// mount list (mount.add/remove patch it), so the sidebar needs no extra fetch.
+function primaryMountDir(w?: WorkerInfo): string | undefined {
+  const raw = w?.params?.mounts
+  if (!Array.isArray(raw)) return undefined
+  for (const m of raw) {
+    if (typeof m === 'string' && m.trim() !== '') return m.trim()
+  }
+  return undefined
+}
+
+// The primary mount shown at the right of a workspace group's branch line.
+// When the path is wider than its slot, the line is packed against the right
+// edge so the meaningful tail stays visible; the hidden beginning fades out
+// through a mask instead of cutting hard mid-glyph.
+const WorkspaceMountDir = memo(function WorkspaceMountDir({
+  dir, copied, color, onMouseEnter, onMouseLeave, onMouseDown, onClick,
+}: {
+  dir: string
+  copied: boolean
+  color: string
+  onMouseEnter: (e: ReactMouseEvent<HTMLElement>) => void
+  onMouseLeave: () => void
+  onMouseDown: (e: ReactMouseEvent<HTMLElement>) => void
+  onClick: (e: ReactMouseEvent<HTMLElement>) => void
+}) {
+  const boxRef = useRef<HTMLSpanElement>(null)
+  const textRef = useRef<HTMLSpanElement>(null)
+  const [clipped, setClipped] = useState(false)
+  useLayoutEffect(() => {
+    const box = boxRef.current
+    const text = textRef.current
+    if (!box || !text) return
+    const measure = () => {
+      const next = text.scrollWidth > box.clientWidth + 0.5
+      setClipped((prev) => (prev === next ? prev : next))
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', measure)
+      return () => window.removeEventListener('resize', measure)
+    }
+    const ro = new ResizeObserver(measure)
+    ro.observe(box)
+    ro.observe(text)
+    return () => ro.disconnect()
+  }, [dir])
+  const fade = 'linear-gradient(to right, transparent 0, #000 12px, #000 100%)'
+  return (
+    <span
+      ref={boxRef}
+      role="button"
+      aria-label={dir}
+      data-workspace-mount-dir=""
+      data-workspace-mount-clipped={clipped ? 'true' : undefined}
+      data-workspace-mount-copied={copied ? 'true' : undefined}
+      onMouseEnter={onMouseEnter}
+      onMouseLeave={onMouseLeave}
+      onMouseDown={onMouseDown}
+      onClick={onClick}
+      style={{
+        flex: '0 0 auto', minWidth: 0, maxWidth: '48%', marginLeft: 'auto',
+        display: 'flex', justifyContent: 'flex-end', overflow: 'hidden',
+        color, fontSize: fontSizes.xs, lineHeight: '16px',
+        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+        whiteSpace: 'nowrap', cursor: 'pointer',
+        ...(clipped ? { maskImage: fade, WebkitMaskImage: fade } : null),
+      }}
+    >
+      <span ref={textRef} style={{ flexShrink: 0, whiteSpace: 'nowrap' }}>{dir}</span>
+    </span>
+  )
+})
+
+function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, filterWorkers, onToggleFilterWorker, workers, workspaceBranches = {}, talkWorkers, onToggleWorker, onSelectOnlyWorker, onSelectOnlyFilterWorker, unreadWorkers, onClearWorkerUnread, onClearTalkWorkers, onClearFilterWorkers, mode, project, onOpenResources, fromProject, onReturnToProject, panel, onSelectPanel, archived, isMobile, open, onNavigate, onHideSidebar, onWidthChange, onResizingChange, collapsed = false, pendingApprovals = 0, notifyPermission = 'unsupported', notifyOn = false, onToggleNotify, notifySound = true, onSetNotifySound, notifyTone = 'chime', onSetNotifyTone, onMention, onOpenDetail, onOpenEvent, onOpenInSplit, onOpenInPane, onOpenDetailInSplit, onOpenDetailInPane, onOpenFilePreview, activeDetailId, onSelectDetailWorker, splitShown = false, onRefreshWorkers, onKeyboardFocusWorker }: SidebarProps) {
   const {
     dark, mode: themeMode, setMode: setThemeMode, colors,
     schemes, hiddenSchemes, selectedByGroup, activeScheme, previewScheme, setPreviewScheme, confirmScheme, background,
@@ -276,27 +390,11 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // The platform's "alternate" modifier held down (cmd on macOS, Ctrl
   // elsewhere — the same pair the badges' click handler accepts). On a hovered
   // selector row it swaps the trailing controls for a 查看详情 hint, and the
-  // click then opens the detail dialog instead of selecting / folding.
-  const [modDown, setModDown] = useState(false)
-  useEffect(() => {
-    // One modifier per platform: cmd on macOS, Ctrl elsewhere. Ctrl on a Mac
-    // is the right-click gesture, so it must not arm the hint there.
-    const modKey = isMacPlatform() ? 'Meta' : 'Control'
-    const set = (down: boolean) => (e: KeyboardEvent) => {
-      if (e.key === modKey) setModDown(down)
-    }
-    const onDown = set(true)
-    const onUp = set(false)
-    const onBlur = () => setModDown(false)
-    window.addEventListener('keydown', onDown)
-    window.addEventListener('keyup', onUp)
-    window.addEventListener('blur', onBlur)
-    return () => {
-      window.removeEventListener('keydown', onDown)
-      window.removeEventListener('keyup', onUp)
-      window.removeEventListener('blur', onBlur)
-    }
-  }, [])
+  // click then opens the detail dialog instead of selecting / folding. The
+  // shared hook listens in the capture phase and clears on pointer/focus/blur,
+  // so a keyup swallowed while the composer is focused cannot leave the hint
+  // stuck until the app loses and regains focus.
+  const modDown = useMetaKey()
   // Driver for the localStorage-backed picker preferences (order), whose
   // writes live outside React. The tick forces a re-render after one changes.
   // Sleeping is not a preference: it suspends the worker over the bus, so the
@@ -659,14 +757,38 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     if (hr < 24) return t('time.hoursAgo', { n: hr })
     return t('time.daysAgo', { n: Math.floor(hr / 24) })
   }
-  const workerAuxText = (w: WorkerInfo): string | undefined => {
-    if (workerActivityHidesId(w)) return undefined
-    const aux = workerFilter.rowAux ?? 'none'
-    if (aux === 'id') return (w.label || '').trim() ? w.id : undefined
-    // While a worker is actively working, the activity pill already says so;
-    // the last-active age beside it is redundant and makes a busy row crowd.
-    if (aux === 'active') return isWorkerWorking(w) ? undefined : formatLastActive(w.last_active_at)
+  const workerAuxValue = (w: WorkerInfo, aux: WorkerRowAux, doubleLine = false): string | undefined => {
+    if (aux === 'none') return undefined
+    // In the single-line row the id steps aside when a longer activity pill
+    // takes the trailing slot; the double-line row has the whole second line
+    // for its auxiliaries, so it keeps them while the pill sits on line one.
+    if (!doubleLine && workerActivityHidesId(w)) return undefined
+    // On the second line the ID is useful even when the worker has no label
+    // (the first line already shows the id as the name, so the second line
+    // makes the identifier explicit for reason workers and unnamed units).
+    if (aux === 'id') return doubleLine || (w.label || '').trim() ? w.id : undefined
+    // Whenever an activity pill (工作中 / 压缩中 / 限流重试中 …) is shown it
+    // owns the status slot: the last-active age is redundant and gives way on
+    // both single- and double-line rows.
+    if (aux === 'active') return workerActivityLabel(w) ? undefined : formatLastActive(w.last_active_at)
     return undefined
+  }
+  const workerAuxText = (w: WorkerInfo): string | undefined =>
+    workerAuxValue(w, workerFilter.rowAux ?? 'none')
+  // Double-line rows put up to two auxiliary items on the second line, one
+  // flush left and one flush right. Missing values collapse to empty strings so
+  // a row with neither configured simply omits the second line.
+  const workerDoubleAux = (w: WorkerInfo): [string, string] => [
+    workerAuxValue(w, workerFilter.rowAuxLeft ?? 'id', true) ?? '',
+    workerAuxValue(w, workerFilter.rowAuxRight ?? 'active', true) ?? '',
+  ]
+  const workerHasMeta = (w: WorkerInfo): boolean => {
+    if (workerActivityLabel(w)) return true
+    if (workerFilter.rowLayout !== 'single') {
+      const [left, right] = workerDoubleAux(w)
+      return !!(left || right)
+    }
+    return !!workerAuxText(w)
   }
   const workerActivityTooltip = (w: WorkerInfo) => {
     const a = w.activity
@@ -683,7 +805,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   }
   // One row's name slot: the display name, or the inline rename input while
   // this worker is being renamed (Enter saves, Escape/blur cancels).
-  const nameNode = (w: WorkerInfo, isActive: boolean, detailOnly = false, rowKey = '') => {
+  const nameNode = (w: WorkerInfo, isActive: boolean, detailOnly = false, rowKey = '', doubleLine = false) => {
     if (renaming?.rowKey === rowKey) {
       return (
         <input
@@ -725,7 +847,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
         name={label || w.id}
         rowHovered={hoverId === 'row:' + rowKey}
         hideMeta={detailOnly}
-        aux={workerAuxText(w)}
+        aux={doubleLine ? undefined : workerAuxText(w)}
         status={status}
         statusTitle={workerActivityTooltip(w)}
         statusNode={statusNode}
@@ -751,6 +873,9 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // Hover-open submenu for the footer's 配色 row, and the right-side drawer
   // (palette editor or background image settings) it can launch.
   const [schemeMenuOpen, setSchemeMenuOpen] = useState(false)
+  // Theme options (texture + custom variables) opens as a sub-view of the same
+  // panel; it is only offered when the selected theme has extra options.
+  const [themeOptionsOpen, setThemeOptionsOpen] = useState(false)
   // Second-level flyout for the notification tone row, same shape as the
   // color-scheme submenu next to it.
   const [toneMenuOpen, setToneMenuOpen] = useState(false)
@@ -786,9 +911,111 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   const [createUnit, setCreateUnit] = useState<{ workspace?: string } | null>(null)
   // The general creator, opened on the workspace kind from the "+" menu.
   const [showCreateWorkspace, setShowCreateWorkspace] = useState(false)
+  // The desktop sidebar stays mounted while folded so revealing it needs no
+  // remount. Drop transient popovers/drawers when it folds, matching what the
+  // old unmount did: otherwise portaled menus would stay over the main view or
+  // reappear when the rail returns.
+  useEffect(() => {
+    if (isMobile || !collapsed) return
+    setFooterMenuOpen(false)
+    setSchemeMenuOpen(false)
+    setThemeOptionsOpen(false)
+    setToneMenuOpen(false)
+    setSchemeQuery('')
+    setThemeDrawer(null)
+    setViewMenuAnchor(null)
+    setUnitMenu(null)
+    setCreateUnit(null)
+    setShowCreateWorkspace(false)
+    setRowMenu(null)
+    setRenaming(null)
+  }, [collapsed, isMobile])
   // Folded groups in the selector's grouped view (workspace, tag, catch-all).
   // Persisted with the other selector preferences, so the fold survives a reload.
   const [collapsedWorkspaceGroups, setCollapsedWorkspaceGroups] = useState<Set<string>>(loadCollapsedWorkspaceGroups)
+  // Workspace whose branch pill was just clicked: the icon briefly turns into
+  // a check so the copy is visible without a separate toast.
+  const [copiedBranchId, setCopiedBranchId] = useState<string | null>(null)
+  const copiedBranchTimerRef = useRef<number | undefined>(undefined)
+  useEffect(() => () => window.clearTimeout(copiedBranchTimerRef.current), [])
+  const copyWorkspaceBranch = (workspaceId: string, branch: string) => {
+    void copyText(branch).then(() => {
+      setCopiedBranchId(workspaceId)
+      window.clearTimeout(copiedBranchTimerRef.current)
+      copiedBranchTimerRef.current = window.setTimeout(() => setCopiedBranchId((cur) => (cur === workspaceId ? null : cur)), 1200)
+    }).catch(() => {})
+  }
+  // Workspace whose primary mount directory was just clicked: mirrors the
+  // branch copy feedback, tinting the path and showing a copied label in its
+  // floating hint without changing the path's layout.
+  const [copiedMountId, setCopiedMountId] = useState<string | null>(null)
+  const copiedMountTimerRef = useRef<number | undefined>(undefined)
+  useEffect(() => () => window.clearTimeout(copiedMountTimerRef.current), [])
+  const copyWorkspaceMount = (workspaceId: string, dir: string) => {
+    void copyText(dir).then(() => {
+      setCopiedMountId(workspaceId)
+      window.clearTimeout(copiedMountTimerRef.current)
+      copiedMountTimerRef.current = window.setTimeout(() => setCopiedMountId((cur) => (cur === workspaceId ? null : cur)), 1200)
+    }).catch(() => {})
+  }
+  // Hover hint for the branch copy pill and the primary mount directory: same
+  // floating tip surface as the avatar badge, portalled so the sidebar's
+  // scroll clip cannot cut it off.
+  const [headerTip, setHeaderTip] = useState<{
+    kind: 'branch' | 'mount'
+    id: string; branch?: string; repos?: WorkspaceBranchRepo[]; dir?: string
+    left?: number; right?: number; top?: number; bottom?: number
+  } | null>(null)
+  const [headerTipMounted, setHeaderTipMounted] = useState(false)
+  const [headerTipVisible, setHeaderTipVisible] = useState(false)
+  useEffect(() => {
+    if (headerTip) {
+      setHeaderTipMounted(true)
+      const raf = requestAnimationFrame(() => setHeaderTipVisible(true))
+      return () => cancelAnimationFrame(raf)
+    }
+    setHeaderTipVisible(false)
+    const timer = window.setTimeout(() => setHeaderTipMounted(false), 160)
+    return () => window.clearTimeout(timer)
+  }, [headerTip])
+  useEffect(() => {
+    if (!headerTip) return
+    const close = () => setHeaderTip(null)
+    // Only the sidebar's own scrolling (or the page moving) can detach the
+    // tip; a talk-pane scroll leaves the header where it is.
+    const onScroll = (e: Event) => {
+      const target = e.target
+      if (target === document || target === window || (target instanceof Element && target.closest('[data-sidebar-root]'))) close()
+    }
+    window.addEventListener('scroll', onScroll, true)
+    window.addEventListener('resize', close)
+    return () => {
+      window.removeEventListener('scroll', onScroll, true)
+      window.removeEventListener('resize', close)
+    }
+  }, [headerTip])
+  const showHeaderTip = (
+    e: ReactMouseEvent<HTMLElement>,
+    tip: { kind: 'branch'; id: string; branch?: string; repos?: WorkspaceBranchRepo[] } | { kind: 'mount'; id: string; dir: string },
+  ) => {
+    const r = e.currentTarget.getBoundingClientRect()
+    const rightHalf = r.left + r.width / 2 > window.innerWidth / 2
+    const tipHeight = tip.kind === 'branch' && tip.repos?.length ? tip.repos.length * 19 + 12 : 26
+    const below = r.bottom + 6 + tipHeight <= window.innerHeight
+    setHeaderTip({
+      ...tip,
+      ...(rightHalf ? { right: window.innerWidth - r.right } : { left: r.left }),
+      ...(below ? { top: r.bottom + 6 } : { bottom: window.innerHeight - r.top + 6 }),
+    })
+  }
+  const showBranchTip = (
+    e: ReactMouseEvent<HTMLElement>,
+    id: string,
+    branch: string | undefined,
+    repos: WorkspaceBranchRepo[] | undefined,
+  ) => showHeaderTip(e, { kind: 'branch', id, branch, repos })
+  const showMountTip = (e: ReactMouseEvent<HTMLElement>, id: string, dir: string) =>
+    showHeaderTip(e, { kind: 'mount', id, dir })
   useEffect(() => { saveCollapsedWorkspaceGroups(collapsedWorkspaceGroups) }, [collapsedWorkspaceGroups])
   // The user's drag order for those groups; empty until the first drag, which
   // keeps the derived order as the baseline.
@@ -1072,6 +1299,12 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     setSchemeQuery('')
     setPreviewScheme(null)
   }, [footerMenuOpen, themeDrawer, setPreviewScheme])
+  // Closing the scheme picker collapses the theme-options sub-view, so
+  // reopening starts from the scheme list again.
+  useEffect(() => {
+    if (schemeMenuOpen) return
+    setThemeOptionsOpen(false)
+  }, [schemeMenuOpen])
   // Opening the scheme picker focuses its search box so typing immediately
   // filters the list instead of going nowhere.
   useEffect(() => {
@@ -1406,6 +1639,11 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     onClearWorkerUnread?.(id)
     const single = workerSelectMode === 'single'
     const active = (view === 'talk' ? talkWorkers : filterWorkers).has(id)
+    if (view === 'talk' && activeDetailId) {
+      if (activeDetailId !== id) onSelectDetailWorker?.(id)
+      if (navigate) { onNavigate(); focusPane(targetPane) }
+      return
+    }
     if (view === 'talk') {
       // Single mode: pick another → replace; click the one already selected
       // again → clear it, which empties the set and shows "all". A multi toggle
@@ -1428,6 +1666,12 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // already selected must not toggle it off -- it just focuses its talk view.
   const openWorker = (id: string) => {
     onClearWorkerUnread?.(id)
+    if (view === 'talk' && activeDetailId) {
+      if (activeDetailId !== id) onSelectDetailWorker?.(id)
+      onNavigate()
+      focusPane(targetPane)
+      return
+    }
     const single = workerSelectMode === 'single'
     const active = (view === 'talk' ? talkWorkers : filterWorkers).has(id)
     if (view === 'talk') {
@@ -1522,6 +1766,13 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
       // Whether the header can open the workspace worker's detail dialog (only
       // a real workspace has one).
       detail: boolean
+      // The primary mount's git branch, shown beside the git icon.
+      branch?: string
+      // Child directories that are git repos when the primary mount is not;
+      // listed in the single icon's hover layer.
+      subBranches?: WorkspaceBranchRepo[]
+      // The workspace's primary mount directory, shown on the branch line.
+      mountDir?: string
     }[] = []
 
     if (kind === 'workspace') {
@@ -1547,7 +1798,15 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
         // The header reads the workspace worker even in the talk view, where the
         // workspace itself is not a selectable row; label wins over the id.
         const head = workers.find(r => r.type === 'workspace' && r.id === id) ?? rows.find(r => r.type === 'workspace')
-        out.push({ id, label: head?.label || id, rows, detail: !!head && !!onOpenDetail })
+        const repos = head && workerFilter.showWorkspaceBranch !== false ? (workspaceBranches[head.id] ?? []) : []
+        const primary = repos.find(r => r.dir === '')
+        const subBranches = primary ? [] : repos.filter(r => r.dir !== '')
+        out.push({
+          id, label: head?.label || id, rows, detail: !!head && !!onOpenDetail,
+          branch: primary?.branch,
+          subBranches: subBranches.length ? subBranches : undefined,
+          mountDir: primaryMountDir(head),
+        })
       }
       if (unbound.length > 0) {
         out.push({ id: UNBOUND_GROUP_ID, label: t('sidebar.workerSelector.groupBy.unbound'), rows: unbound, detail: false })
@@ -1727,9 +1986,13 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     // (negative margin) instead of shrinking it: the content keeps its width,
     // so nothing rewraps, no child reflows and the column vacates the flex row
     // exactly. Width itself is never animated — a width drag stays 1:1 with the
-    // pointer.
+    // pointer. The opacity rides the same timing so the panel fades as it
+    // moves instead of staying fully solid until it clears the edge. The panel
+    // stays mounted while folded so there is no remount hitch on reveal;
+    // inert/pointer-events keep the off-screen rail out of focus and input.
     marginLeft: collapsed ? -sidebarWidth : 0,
-    transition: `margin-left ${SIDEBAR_SLIDE_MS}ms ${SIDEBAR_SLIDE_EASE}, ` + glowTransition,
+    opacity: collapsed ? 0 : 1,
+    transition: `margin-left ${SIDEBAR_SLIDE_MS}ms ${SIDEBAR_SLIDE_EASE}, opacity ${SIDEBAR_SLIDE_MS}ms ${SIDEBAR_SLIDE_EASE}, ` + glowTransition,
     pointerEvents: collapsed ? 'none' : undefined,
     padding: '0 16px 16px',
     display: 'flex',
@@ -1988,7 +2251,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     return () => window.removeEventListener('keydown', onKey)
     // keyboardKeys covers reordering of the visible rows.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [keyboardFocused, keyboardRowKey, keyboardKeys, rowMenu, renaming, focusPane, focusSidebar, targetPane, searchOpen, view, splitShown, onOpenInPane, onOpenInSplit, onClearWorkerUnread, talkWorkers, filterWorkers, workerSelectMode, onSelectOnlyWorker, onToggleWorker, onToggleFilterWorker, onSelectOnlyFilterWorker, onNavigate])
+  }, [keyboardFocused, keyboardRowKey, keyboardKeys, rowMenu, renaming, focusPane, focusSidebar, targetPane, searchOpen, view, splitShown, onOpenInPane, onOpenInSplit, onClearWorkerUnread, talkWorkers, filterWorkers, workerSelectMode, onSelectOnlyWorker, onToggleWorker, onToggleFilterWorker, onSelectOnlyFilterWorker, onNavigate, activeDetailId, onSelectDetailWorker])
 
   // The footer band that closes the sidebar: the resource link and the theme /
   // language / notification toggles. It keeps its natural height.
@@ -2040,6 +2303,9 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     cursor: 'pointer', userSelect: 'none', display: 'flex', alignItems: 'center', gap: 8,
     padding: '6px 12px', fontSize: fontSizes.sm, color: colors.text, lineHeight: 1.4,
   }
+  // Only themes that declare a texture or adjustable variables get a Theme
+  // options entry; the rest keep the original three-row actions block.
+  const activeHasThemeOptions = !!(activeScheme.textureCss || (activeScheme.varsSchema && activeScheme.varsSchema.length > 0))
 
   // The swapped project nav is bottom-anchored above the footer. Its collapsed
   // geometry is intentionally fixed: swap divider 17 + 8/8 margins, section
@@ -2050,6 +2316,32 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // so the collapsed sidebar line and the composer's top border align without
   // measuring the sidebar at runtime. Keep these metrics in sync if either
   // the band/footer spacing or the composer chrome changes.
+
+  // A project-nav body stays mounted and animates its height between 0 and
+  // its natural size (grid 0fr ↔ 1fr), so both an individual section toggle
+  // and the block-wide collapse-all glide instead of snapping. The outer
+  // wrapper bleeds to the sidebar edges and the inner one pads back in, so the
+  // rows' full-width hover bands are not clipped by the overflow guard.
+  const projectNavSectionBody = (id: string, content: ReactNode) => {
+    const open = sectionOpen(id)
+    return (
+      <div
+        className="sidebar-section-collapse"
+        data-section-body={id}
+        data-open={open ? 'true' : 'false'}
+        aria-hidden={!open ? true : undefined}
+        inert={!open ? true : undefined}
+        style={{ margin: `0 -${contentPadX}px` }}
+      >
+        <div
+          className="sidebar-section-collapse-inner"
+          style={{ boxSizing: 'border-box', minHeight: 0, overflow: 'hidden', padding: `0 ${contentPadX}px` }}
+        >
+          {content}
+        </div>
+      </div>
+    )
+  }
 
   // The project nav (views + resources) as one block: it is rendered either
   // above or below the worker selector, and it carries the collapse-all control
@@ -2089,9 +2381,9 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
         8,
         isMobile ? { onLongPress: toggleAllProjectSections } : undefined,
       )}
-      {sectionOpen('projectViews') && PROJECT_VIEW_MODES.map((v, i, all) => navRow(v, i === all.length - 1))}
+      {projectNavSectionBody('projectViews', PROJECT_VIEW_MODES.map((v, i, all) => navRow(v, i === all.length - 1)))}
       {sectionHeader('projectResources', t('sidebar.projectResources'), 16, undefined, 8, isMobile ? { onLongPress: toggleAllProjectSections } : undefined)}
-      {sectionOpen('projectResources') && PROJECT_RESOURCE_MODES.map((v, i, all) => navRow(v, i === all.length - 1))}
+      {projectNavSectionBody('projectResources', PROJECT_RESOURCE_MODES.map((v, i, all) => navRow(v, i === all.length - 1)))}
     </div>
   )
 
@@ -2148,30 +2440,15 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // workspace group header and the footer menu all draw the same three dots in
   // the same 24×24 hover band — the footprint of the worker header's "+".
   const DOTS_BTN = 24
+  // Worker-row dots sit on a 20px line box like the row label, so their hover
+  // square matches the text height (kept square) instead of standing taller.
+  const ROW_DOTS_BTN = 20
   const dotsGlyph = (
     <>
       {[0, 1, 2].map((i) => (
         <span key={i} style={{ width: 2.5, height: 2.5, borderRadius: '50%', background: 'currentColor' }} />
       ))}
     </>
-  )
-
-  // The modifier hint that replaces a row's trailing controls while cmd/Ctrl
-  // is held: the row then opens its detail dialog (or, for a worker row in the
-  // single view, the split) on click.
-  // height matches the slot it replaces, so swapping controls for the hint
-  // never changes the row's height: 24 for the group header's buttons, 18 for
-  // a worker row's trailing dots wrapper.
-  const detailHint = (height = DOTS_BTN, label = t('badge.menu.detail')) => (
-    <span
-      style={{
-        flexShrink: 0, marginLeft: 'auto', display: 'inline-flex', alignItems: 'center',
-        height, padding: '0 4px', whiteSpace: 'nowrap',
-        color: colors.textDim, fontSize: fontSizes.sm, userSelect: 'none',
-      }}
-    >
-      {label}
-    </span>
   )
 
   // The row's trailing dots. Hover-revealed, and clicking them opens the same
@@ -2183,6 +2460,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
       role="button"
       aria-label={t('sidebar.rowMenu.open')}
       title={t('sidebar.rowMenu.open')}
+      data-context-menu-trigger=""
       draggable={false}
       onMouseDown={(e) => e.stopPropagation()}
       onClick={(e) => {
@@ -2194,7 +2472,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
       className={rowMenu?.rowKey === rowKey ? 'btn-hover is-active' : 'btn-hover'}
       style={{
         flexShrink: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-        gap: 1.5, width: DOTS_BTN, height: DOTS_BTN, borderRadius: 4, cursor: 'pointer',
+        gap: 1.5, width: ROW_DOTS_BTN, height: ROW_DOTS_BTN, borderRadius: 4, cursor: 'pointer',
         color: colors.textDimmed,
       }}
     >
@@ -2224,6 +2502,57 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
       : isActive && workerSelectMode === 'single'
         ? colors.bg
         : colors.bgLight
+    const doubleLine = workerFilter.rowLayout !== 'single'
+    const [auxLeft, auxRight] = doubleLine ? workerDoubleAux(w) : ['', '']
+    const splitAux = (workerFilter.rowAuxAlign ?? 'ends') !== 'left'
+    // The trailing dots slot is width 0 when the row has meta content (or a
+    // status pill) and is not hovered. In a two-line row that empty flex item
+    // still gets the line's 6px gap, which pulled the right-hand auxiliary /
+    // status pill 6px shy of the second line's right edge. Collapse that gap
+    // when the slot has no width so both lines end on the same edge.
+    const hasStatus = !!workerActivityLabel(w)
+    // Hovering any part of the row (not just the status pill) opens its
+    // activity overview to the right of the sidebar, so the row menu dots
+    // keep their normal hover reveal even while a status pill is shown.
+    const dotsShown = isMobile || rowLive(rowKey)
+    // The live activity pill already says work is in flight; an unread
+    // completion dot beside it would contradict it (and is hidden in
+    // rowTrailing). Keep this width calculation in step with that rule.
+    const unreadShown = !!unreadWorkers?.has(w.id) && !hasStatus
+    const trailingWidth = dotsShown
+      ? ROW_DOTS_BTN
+      : (workerHasMeta(w) || unreadShown ? 0 : 18)
+    const rowEndCollapsed = doubleLine && trailingWidth === 0
+    const checkbox = workerSelectMode !== 'single' ? (
+      <CheckBox active={isActive} accent={colors.sidebarAccent} border={colors.border} size={checkSize} style={{ marginTop: doubleLine ? 0 : 2 }} />
+    ) : null
+    const rowMain = view === 'talk' ? (
+      <>
+        {nameNode(w, isActive, hintKind !== null, rowKey, doubleLine)}
+        {renaming?.rowKey !== rowKey && rowEnd(w, hintKind, rowKey, hintBg, rowEndCollapsed, !doubleLine)}
+      </>
+    ) : (
+      <>
+        <span style={{ display: 'flex', alignItems: 'baseline', gap: 12, flex: 1, minWidth: 0 }}>
+          <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: 4, flex: '1 1 auto', minWidth: 0 }}>
+            {nameNode(w, isActive, hintKind !== null, rowKey, doubleLine)}
+          </span>
+          {renaming?.rowKey !== rowKey && w.type ? (
+            <span
+              style={{
+                color: colors.textDimmed, fontSize: fontSizes.sm, flexShrink: 0, whiteSpace: 'nowrap',
+                opacity: showDetailHint ? 0 : 1,
+                transform: showDetailHint ? 'translateX(4px)' : 'none',
+                transition: 'opacity 0.16s ease, transform 0.18s ease',
+              }}
+            >
+              [{w.type}]
+            </span>
+          ) : null}
+        </span>
+        {renaming?.rowKey !== rowKey && rowEnd(w, hintKind, rowKey, hintBg, rowEndCollapsed, !doubleLine)}
+      </>
+    )
     return (
       <ContextMenuSurface
         key={rowKey}
@@ -2239,36 +2568,62 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
         {...(allowDrag ? dragPropsFor(w.id, rowKey) : {})}
         rowId={w.id}
         rowKey={rowKey}
-        style={workerRowStyle(rowKey, last, isActive)}
+        style={{
+          ...workerRowStyle(rowKey, last, isActive),
+          ...(doubleLine ? { flexDirection: 'column', alignItems: 'stretch', gap: 4, position: 'relative' } : null),
+        }}
       >
-        {workerSelectMode !== 'single' && (
-          <CheckBox active={isActive} accent={colors.sidebarAccent} border={colors.border} size={checkSize} style={{ marginTop: 2 }} />
-        )}
-        {view === 'talk' ? (
+        {doubleLine ? (
           <>
-            {nameNode(w, isActive, hintKind !== null, rowKey)}
-            {renaming?.rowKey !== rowKey && rowEnd(w, hintKind, rowKey, hintBg)}
+            <span style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+              {checkbox}
+              {rowMain}
+            </span>
+            {(auxLeft || auxRight) && (
+              <span
+                data-worker-aux-row=""
+                style={{
+                  display: 'flex', alignItems: 'center', gap: 8, minWidth: 0,
+                  paddingLeft: checkbox ? checkSize + 6 : 0,
+                  color: colors.textDimmed, fontSize: fontSizes.xs, lineHeight: '16px',
+                }}
+              >
+                <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{auxLeft}</span>
+                {/* While the Cmd/Ctrl actions are shown they take over the
+                    right side vertically; the bottom-right auxiliary text is
+                    hidden outright instead of sitting under a fade mask. */}
+                {hintKind === null && (
+                  <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', marginLeft: splitAux ? 'auto' : undefined, textAlign: splitAux ? 'right' : 'left' }}>{auxRight}</span>
+                )}
+              </span>
+            )}
+            {hintKind !== null && (
+              <span
+                data-worker-hint-overlay=""
+                style={{
+                  position: 'absolute', right: contentPadX, top: 0, bottom: 0, zIndex: 2,
+                  display: 'inline-flex', alignItems: 'center', whiteSpace: 'nowrap',
+                  color: colors.textDim, fontSize: fontSizes.sm, userSelect: 'none',
+                }}
+              >
+                <span
+                  aria-hidden="true"
+                  style={{
+                    position: 'absolute', right: 0, top: 0, bottom: 0, left: -28,
+                    background: `linear-gradient(to right, transparent 0, ${hintBg} 28px, ${hintBg} 100%)`,
+                    pointerEvents: 'none', zIndex: 0,
+                  }}
+                />
+                <span style={{ position: 'relative', zIndex: 1, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                  {rowHintButtons(w, hintKind)}
+                </span>
+              </span>
+            )}
           </>
         ) : (
           <>
-            <span style={{ display: 'flex', alignItems: 'baseline', gap: 12, flex: 1, minWidth: 0 }}>
-              <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: 4, flex: '1 1 auto', minWidth: 0 }}>
-                {nameNode(w, isActive, hintKind !== null, rowKey)}
-              </span>
-              {renaming?.rowKey !== rowKey && w.type ? (
-                <span
-                  style={{
-                    color: colors.textDimmed, fontSize: fontSizes.sm, flexShrink: 0, whiteSpace: 'nowrap',
-                    opacity: showDetailHint ? 0 : 1,
-                    transform: showDetailHint ? 'translateX(4px)' : 'none',
-                    transition: 'opacity 0.16s ease, transform 0.18s ease',
-                  }}
-                >
-                  [{w.type}]
-                </span>
-              ) : null}
-            </span>
-            {renaming?.rowKey !== rowKey && rowEnd(w, hintKind, rowKey, hintBg)}
+            {checkbox}
+            {rowMain}
           </>
         )}
       </ContextMenuSurface>
@@ -2279,34 +2634,55 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // activity wording), the hidden slot collapses to zero and cancels the row
   // gap with a negative margin; on hover it expands to DOTS_BTN, pushing the
   // meta block left by 30px with a horizontal transition instead of jumping.
-  // Full DOTS_BTN height keeps the 24px button's rounded hover background
+  // Full ROW_DOTS_BTN height keeps the 20px button's rounded hover background
   // unclipped while the slot animates.
   const rowTrailing = (w: WorkerInfo, rowKey: string) => {
     const id = w.id
-    // Phones have no hover, so keep the row's menu dots visible/tappable there.
-    const live = rowLive(rowKey) || isMobile
-    const hasMeta = !!(workerActivityLabel(w) || workerAuxText(w))
-    const unread = !!unreadWorkers?.has(id)
+    // Hovering the row reveals the dots alongside any live activity pill:
+    // the pill's overview now triggers from anywhere on the row and opens to
+    // the right of the sidebar, so the pill no longer owns the trailing slot.
+    // Phones have no hover, so the dots stay visible/tappable there.
+    const hasStatus = !!workerActivityLabel(w)
+    const live = isMobile || rowLive(rowKey)
+    const hasMeta = workerHasMeta(w)
+    // A live activity pill (工作中 / 压缩中 / 限流重试中 …) replaces the unread
+    // dot: the worker is evidently still working, so an "unread completion"
+    // marker next to the status would read as a contradiction. The unread
+    // state itself is kept and shows once the status pill clears.
+    const unread = !hasStatus && !!unreadWorkers?.has(id)
     return (
       <span
         style={{
-          flexShrink: 0, height: 18,
+          position: 'relative', flexShrink: 0, height: 18,
           display: 'inline-flex', alignItems: 'center', justifyContent: 'flex-end',
         }}
       >
         {unread && (
-          <span
-            className="worker-unread-dot"
-            data-worker-unread=""
-            title={t('sidebar.unread')}
-          />
+          <>
+            {/* In-flow spacer reserves the dot's 6px. The dot itself is
+                positioned from the row's right edge so it glides left as the
+                dots slot expands, without animating the slot's layout width
+                (which would make the meta block chase a moving target). */}
+            <span aria-hidden="true" style={{ width: 6, height: 6, flexShrink: 0 }} />
+            <span
+              className="worker-unread-dot"
+              data-worker-unread=""
+              title={t('sidebar.unread')}
+              style={{
+                position: 'absolute', top: '50%',
+                right: live ? 26 : 0,
+                transform: 'translateY(-50%)',
+                transition: 'right 0.18s ease',
+              }}
+            />
+          </>
         )}
         <span
           aria-hidden={!live}
           style={{
             display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-            height: DOTS_BTN, flexShrink: 0, overflow: 'hidden',
-            width: live ? DOTS_BTN : (hasMeta ? 0 : (unread ? 0 : 18)),
+            height: ROW_DOTS_BTN, flexShrink: 0, overflow: 'hidden',
+            width: live ? ROW_DOTS_BTN : (hasMeta ? 0 : (unread ? 0 : 18)),
             marginLeft: live ? (unread ? 6 : 0) : (hasMeta && !unread ? -6 : 0),
             opacity: live ? 1 : 0,
             // Only the fade: the width change itself is what the meta block's
@@ -2322,16 +2698,112 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     )
   }
 
+  // The Cmd/Ctrl-held row actions, shared by the single-line inline hint and
+  // the double-line full-row overlay.
+  const rowHintButtons = (w: WorkerInfo, hint: RowHint) => {
+    if (hint === 'sides') {
+      // Short text actions rather than full sentences: the hint floats over
+      // the row's right end, and long labels would cover the whole name.
+      // View details sits to the left of the split-side choices. Plain text
+      // (no frame), accenting on hover so each reads as its own click.
+      return (
+        <>
+          {onOpenDetail && (
+            <span
+              role="button"
+              className="text-action"
+              title={t('badge.menu.detail')}
+              onClick={(e) => {
+                e.stopPropagation()
+                onClearWorkerUnread?.(w.id)
+                onOpenDetail(w.id)
+              }}
+              style={{ fontSize: fontSizes.sm, lineHeight: '18px', padding: '0 4px' }}
+            >
+              {t('badge.menu.detail')}
+            </span>
+          )}
+          {([0, 1] as const).map((pi) => (
+            <span
+              key={pi}
+              role="button"
+              className="text-action"
+              title={t(pi === 0 ? 'badge.menu.openLeft' : 'badge.menu.openRight')}
+              onClick={(e) => { e.stopPropagation(); onOpenInPane?.(w.id, pi) }}
+              style={{ fontSize: fontSizes.sm, lineHeight: '18px', padding: '0 4px' }}
+            >
+              {t(pi === 0 ? 'sidebar.pane.left' : 'sidebar.pane.right')}
+            </span>
+          ))}
+        </>
+      )
+    }
+    if (hint === 'split') {
+      return (
+        <>
+          {onOpenDetail && (
+            <span
+              role="button"
+              className="text-action"
+              title={t('badge.menu.detail')}
+              onClick={(e) => {
+                e.stopPropagation()
+                onClearWorkerUnread?.(w.id)
+                onOpenDetail(w.id)
+              }}
+              style={{ fontSize: fontSizes.sm, lineHeight: '18px', padding: '0 4px' }}
+            >
+              {t('badge.menu.detail')}
+            </span>
+          )}
+          <span
+            role="button"
+            className="text-action"
+            title={t('sidebar.openSplitHint')}
+            onClick={(e) => {
+              e.stopPropagation()
+              onClearWorkerUnread?.(w.id)
+              onOpenInSplit?.(w.id)
+            }}
+            style={{ fontSize: fontSizes.sm, lineHeight: '18px', padding: '0 4px' }}
+          >
+            {t('sidebar.openSplitHint')}
+          </span>
+        </>
+      )
+    }
+    if (hint === 'detail') {
+      return (
+        <span
+          role="button"
+          className="text-action"
+          title={t('badge.menu.detail')}
+          onClick={(e) => {
+            e.stopPropagation()
+            onClearWorkerUnread?.(w.id)
+            onOpenDetail?.(w.id)
+          }}
+          style={{ fontSize: fontSizes.sm, lineHeight: '18px', padding: '0 4px' }}
+        >
+          {t('badge.menu.detail')}
+        </span>
+      )
+    }
+    return null
+  }
+
   // The row's right end in both modes: the hover dots (rowTrailing) and the
   // Cmd/Ctrl-held hint layered in the same slot. Switching between them
   // crossfades instead of snapping: the dots fade out while the hint fades in,
   // with no sideways movement. A gradient backdrop fades the underlying row
   // text out before the actions begin, so a long worker name never shows
-  // through between or behind the hint labels.
-  const rowEnd = (w: WorkerInfo, hint: RowHint, rowKey: string, hintBg: string) => (
+  // through between or behind the hint labels. Double-line rows draw the
+  // hint as a full-row overlay instead (see selectorRowNode), so showHint is
+  // false there and only the dots fade/collapse here.
+  const rowEnd = (w: WorkerInfo, hint: RowHint, rowKey: string, hintBg: string, collapseGap = false, showHint = true) => (
     <span
       style={{
-        position: 'relative', flexShrink: 0, marginLeft: 'auto', height: 18,
+        position: 'relative', flexShrink: 0, marginLeft: collapseGap ? -6 : 'auto', height: 18,
         display: 'inline-flex', alignItems: 'center', justifyContent: 'flex-end',
       }}
     >
@@ -2345,120 +2817,43 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
       >
         {rowTrailing(w, rowKey)}
       </span>
-      <span
-        aria-hidden={!hint}
-        style={{
-          position: 'absolute', right: 0, top: 0, height: 18,
-          display: 'inline-flex', alignItems: 'center', whiteSpace: 'nowrap',
-          color: colors.textDim, fontSize: fontSizes.sm, userSelect: 'none',
-          opacity: hint ? 1 : 0,
-          transition: 'opacity 0.16s ease',
-          // The hint is the row's own action (detail / split) or its own
-          // actions (sides): let it take the pointer while shown so it can
-          // accent on hover; hidden, it must not sit over the dots.
-          pointerEvents: hint ? 'auto' : 'none',
-        }}
-      >
-        {hint && (
-          <span
-            aria-hidden="true"
-            style={{
-              position: 'absolute', right: 0, top: -11, bottom: -11, left: -28,
-              background: `linear-gradient(to right, transparent 0, ${hintBg} 28px, ${hintBg} 100%)`,
-              pointerEvents: 'none', zIndex: 0,
-            }}
-          />
-        )}
-        <span style={{
-          // The hint text is a step smaller than the row label (13px vs 16px).
-          // Centring both line boxes left the smaller glyphs ~1px higher on
-          // the shared row; nudging them down 1px puts both on the same
-          // baseline, so the row's left name and right actions line up.
-          position: 'relative', top: 1, zIndex: 1,
-          display: 'inline-flex', alignItems: 'center', gap: 4,
-        }}>
-        {hint === 'sides' ? (
-          // Short text actions rather than full sentences: the hint floats over
-          // the row's right end, and long labels would cover the whole name.
-          // View details sits to the left of the split-side choices. Plain text
-          // (no frame), accenting on hover so each reads as its own click.
-          <>
-            {onOpenDetail && (
-              <span
-                role="button"
-                className="text-action"
-                title={t('badge.menu.detail')}
-                onClick={(e) => {
-                  e.stopPropagation()
-                  onClearWorkerUnread?.(w.id)
-                  onOpenDetail(w.id)
-                }}
-                style={{ fontSize: fontSizes.sm, lineHeight: '18px', padding: '0 4px' }}
-              >
-                {t('badge.menu.detail')}
-              </span>
-            )}
-            {([0, 1] as const).map((pi) => (
-              <span
-                key={pi}
-                role="button"
-                className="text-action"
-                title={t(pi === 0 ? 'badge.menu.openLeft' : 'badge.menu.openRight')}
-                onClick={(e) => { e.stopPropagation(); onOpenInPane?.(w.id, pi) }}
-                style={{ fontSize: fontSizes.sm, lineHeight: '18px', padding: '0 4px' }}
-              >
-                {t(pi === 0 ? 'sidebar.pane.left' : 'sidebar.pane.right')}
-              </span>
-            ))}
-          </>
-        ) : hint === 'split' ? (
-          <>
-            {onOpenDetail && (
-              <span
-                role="button"
-                className="text-action"
-                title={t('badge.menu.detail')}
-                onClick={(e) => {
-                  e.stopPropagation()
-                  onClearWorkerUnread?.(w.id)
-                  onOpenDetail(w.id)
-                }}
-                style={{ fontSize: fontSizes.sm, lineHeight: '18px', padding: '0 4px' }}
-              >
-                {t('badge.menu.detail')}
-              </span>
-            )}
+      {showHint && (
+        <span
+          aria-hidden={!hint}
+          style={{
+            position: 'absolute', right: 0, top: 0, height: 18,
+            display: 'inline-flex', alignItems: 'center', whiteSpace: 'nowrap',
+            color: colors.textDim, fontSize: fontSizes.sm, userSelect: 'none',
+            opacity: hint ? 1 : 0,
+            transition: 'opacity 0.16s ease',
+            // The hint is the row's own action (detail / split) or its own
+            // actions (sides): let it take the pointer while shown so it can
+            // accent on hover; hidden, it must not sit over the dots.
+            pointerEvents: hint ? 'auto' : 'none',
+          }}
+        >
+          {hint && (
             <span
-              role="button"
-              className="text-action"
-              title={t('sidebar.openSplitHint')}
-              onClick={(e) => {
-                e.stopPropagation()
-                onClearWorkerUnread?.(w.id)
-                onOpenInSplit?.(w.id)
+              aria-hidden="true"
+              style={{
+                position: 'absolute', right: 0, top: -11, bottom: -11, left: -28,
+                background: `linear-gradient(to right, transparent 0, ${hintBg} 28px, ${hintBg} 100%)`,
+                pointerEvents: 'none', zIndex: 0,
               }}
-              style={{ fontSize: fontSizes.sm, lineHeight: '18px', padding: '0 4px' }}
-            >
-              {t('sidebar.openSplitHint')}
-            </span>
-          </>
-        ) : hint === 'detail' ? (
-          <span
-            role="button"
-            className="text-action"
-            title={t('badge.menu.detail')}
-            onClick={(e) => {
-              e.stopPropagation()
-              onClearWorkerUnread?.(w.id)
-              onOpenDetail?.(w.id)
-            }}
-            style={{ fontSize: fontSizes.sm, lineHeight: '18px', padding: '0 4px' }}
-          >
-            {t('badge.menu.detail')}
+            />
+          )}
+          <span style={{
+            // The hint text is a step smaller than the row label (13px vs 16px).
+            // Centring both line boxes left the smaller glyphs ~1px higher on
+            // the shared row; nudging them down 1px puts both on the same
+            // baseline, so the row's left name and right actions line up.
+            position: 'relative', top: 1, zIndex: 1,
+            display: 'inline-flex', alignItems: 'center', gap: 4,
+          }}>
+          {rowHintButtons(w, hint)}
           </span>
-        ) : null}
         </span>
-      </span>
+      )}
     </span>
   )
 
@@ -2469,15 +2864,112 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // usual row band and reveals an outlined chevron after the title, plus the
   // dots at the right, which open the group's own menu (a workspace also has
   // its detail dialog there).
-  const workspaceGroupHeader = (g: { id: string; label: string; rows: WorkerInfo[]; detail: boolean }) => {
+  const workspaceGroupHeader = (g: { id: string; label: string; rows: WorkerInfo[]; detail: boolean; branch?: string; subBranches?: WorkspaceBranchRepo[]; mountDir?: string }) => {
     // The menu can outlive the pointer leaving the row: keep the row looking
     // active (band + dots) while the group's own menu is open.
     const hovered = !dragActive && (hoverId === 'ws:' + g.id || unitMenu?.workspace === g.id)
     const collapsed = collapsedWorkspaceGroups.has(g.id) && !searchActive
-    // Alt held over the hovered header: its plus and dots step aside for the
-    // 查看详情 hint, and a click opens the workspace's detail dialog instead of
-    // folding the group.
     const showDetailHint = g.detail && hovered && modDown
+    // Branch placement follows the worker row layout: single-line keeps only
+    // the copy icon so the workspace name keeps priority; double-line gives the
+    // git summary its own second line instead of competing with the title. A
+    // workspace whose primary mount is not a repo but whose subdirectories are
+    // shows a compact "multiple dirs" label there instead of a branch name, and
+    // lists the child repos in its hover popover. Single-line still keeps that
+    // multi-repo placeholder as one icon beside the title.
+    const doubleLine = workerFilter.rowLayout !== 'single'
+    const subBranches = g.subBranches ?? []
+    const multiRepo = !g.branch && subBranches.length > 0
+    const hasBranch = !!g.branch || multiRepo
+    const secondLineBranch = doubleLine && hasBranch
+    const branchLabel = g.branch ?? (multiRepo ? t('sidebar.workerSelector.workspaceBranch.multi') : '')
+    const mountDir = g.mountDir
+    const branchPayload = g.branch ?? subBranches.map((repo) => `${repo.dir}\t${repo.branch}`).join('\n')
+    const branchAria = g.branch
+      ? t('sidebar.workerSelector.workspaceBranch.copy', { branch: g.branch })
+      : t('sidebar.workerSelector.workspaceBranch.copyList')
+    const branchButton = (secondLine: boolean) => (
+      <span
+        role="button"
+        className="workspace-branch-copy"
+        aria-label={branchAria}
+        data-workspace-branch={secondLine ? 'line' : (multiRepo ? 'multi' : 'icon')}
+        onMouseEnter={(e) => showBranchTip(e, g.id, g.branch, g.subBranches)}
+        onMouseLeave={() => setHeaderTip((cur) => (cur?.kind === 'branch' && cur.id === g.id ? null : cur))}
+        onMouseDown={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          e.stopPropagation()
+          copyWorkspaceBranch(g.id, branchPayload)
+        }}
+        style={{
+          flexShrink: 0,
+          minWidth: 0,
+          ...(secondLine
+            ? { display: 'flex', alignItems: 'flex-start', gap: 4, maxWidth: '100%' }
+            : { padding: 2, margin: -2, display: 'inline-flex', alignItems: 'center', gap: 3 }),
+          color: withAlphaColor(colors.textDimmed, 0.65), fontSize: fontSizes.xs,
+          lineHeight: '16px', cursor: 'pointer', whiteSpace: 'nowrap',
+        }}
+      >
+        <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" style={{ flexShrink: 0, display: 'block', marginTop: secondLine ? 2.5 : 0, transform: secondLine ? undefined : 'translateY(1px)' }}>
+          {copiedBranchId === g.id ? (
+            <path d="M3 8.5l3.2 3.2L13 4.8" />
+          ) : (
+            <>
+              <circle cx="4" cy="3" r="1.5" />
+              <circle cx="12" cy="3" r="1.5" />
+              <circle cx="4" cy="13" r="1.5" />
+              <path d="M4 4.5v7M12 4.5c0 3-8 2-8 5" />
+            </>
+          )}
+        </svg>
+        {secondLine && branchLabel && (
+          <span
+            className="workspace-branch-copy-label"
+            style={{
+              minWidth: 0, lineHeight: '16px',
+              ...(multiRepo
+                ? { whiteSpace: 'nowrap' }
+                : { whiteSpace: 'normal', overflowWrap: 'anywhere' }),
+            }}
+          >
+            {branchLabel}
+          </span>
+        )}
+        {headerTip?.kind === 'branch' && headerTip.id === g.id && headerTipMounted && createPortal(
+          <span
+            aria-hidden
+            style={{
+              position: 'fixed',
+              ...(headerTip.left != null ? { left: headerTip.left } : { right: headerTip.right }),
+              ...(headerTip.top != null ? { top: headerTip.top } : { bottom: headerTip.bottom }),
+              zIndex: 500,
+              padding: headerTip.repos?.length ? '5px 9px' : '3px 8px',
+              borderRadius: 4, pointerEvents: 'none',
+              ...(headerTip.repos?.length
+                ? { display: 'flex', flexDirection: 'column', gap: 3 }
+                : { whiteSpace: 'nowrap' }),
+              background: colors.overlayBg, border: '1px solid ' + colors.border,
+              boxShadow: 'var(--niq-popup-shadow)',
+              color: colors.textDim, fontSize: fontSizes.xs, fontWeight: 'normal',
+              fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif",
+              opacity: headerTipVisible ? 1 : 0,
+              transition: 'opacity 0.15s ease',
+            }}
+          >
+            {headerTip.repos?.length ? headerTip.repos.map(repo => (
+              <span key={repo.dir} style={{ display: 'flex', gap: 12, justifyContent: 'space-between', alignItems: 'baseline', whiteSpace: 'nowrap' }}>
+                <span style={{ color: colors.textDimmed }}>{middleEllipsis(repo.dir, 240)}</span>
+                <span style={{ flexShrink: 0, maxWidth: 140, overflow: 'hidden', textOverflow: 'ellipsis' }}>{repo.branch}</span>
+              </span>
+            )) : (copiedBranchId === g.id
+              ? t('sidebar.workerSelector.workspaceBranch.copied')
+              : t('sidebar.workerSelector.workspaceBranch.copy', { branch: g.branch ?? '' }))}
+          </span>,
+          document.body,
+        )}
+      </span>
+    )
     return (
       <ContextMenuSurface
         key={'grp:' + g.id}
@@ -2510,9 +3002,13 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
         onClick={() => { if (showDetailHint) { onOpenDetail?.(g.id); return } toggleWorkspaceGroup(g.id) }}
         onMouseEnter={() => setHoverId('ws:' + g.id)}
         onMouseLeave={() => setHoverId(null)}
-        title={g.detail ? g.id : g.label}
+        // While the branch pill is hovered, its own portalled hint is the
+        // only tooltip: drop the native title so the browser's bubble cannot
+        // overlap it.
+        title={headerTip?.id === g.id ? undefined : (g.detail ? g.id : g.label)}
         style={{
-          display: 'flex', alignItems: 'center', gap: 6,
+          display: 'flex', flexDirection: 'column', alignItems: 'stretch',
+          ...(secondLineBranch ? { gap: 4 } : null),
           padding: `${workerItemPadY}px ${contentPadX}px`,
           // Sticks to the top of the worker list while its group scrolls, then
           // is pushed out by the next group's header (the group wrapper bounds
@@ -2528,85 +3024,219 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
           userSelect: 'none', minWidth: 0, cursor: 'pointer',
         }}
       >
-        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>{g.label}</span>
-        {/* An outlined chevron, not a solid triangle: down while open, right
-            while folded. A folded group keeps its arrow on screen — it is the
-            only remaining sign that rows are hidden there — while an open one
-            reveals it on hover, matching the dots at the far right. */}
-        {/* Boxed, so the rotated square keeps its centre and needs no nudge. */}
-        <span
-          style={{
-            width: 16, height: 16, flexShrink: 0,
-            display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-            opacity: hovered || collapsed || isMobile ? 1 : 0,
-            transition: 'opacity 0.12s',
-          }}
-        >
-          <span
-            style={{
-              width: 6, height: 6,
-              borderRight: '1.5px solid ' + colors.textDimmed,
-              borderBottom: '1.5px solid ' + colors.textDimmed,
-              transform: collapsed ? 'rotate(-45deg)' : 'rotate(45deg)',
-              transition: 'transform 0.12s',
-            }}
-          />
+        <span style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0, flex: '0 1 auto' }}>
+            <span className="workspace-group-title" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0, fontWeight: 600 }}>{g.label}</span>
+            {hasBranch && !secondLineBranch && branchButton(false)}
+            {/* An outlined chevron, not a solid triangle: down while open, right
+                while folded. A folded group keeps its arrow on screen — it is the
+                only remaining sign that rows are hidden there — while an open one
+                reveals it on hover, matching the dots at the far right. */}
+            <span
+              style={{
+                width: 16, height: 16, flexShrink: 0,
+                display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                opacity: hovered || collapsed || isMobile ? 1 : 0,
+                transition: 'opacity 0.12s',
+              }}
+            >
+              <span
+                style={{
+                  width: 6, height: 6,
+                  borderRight: '1.5px solid ' + colors.textDimmed,
+                  borderBottom: '1.5px solid ' + colors.textDimmed,
+                  transform: collapsed ? 'rotate(-45deg)' : 'rotate(45deg)',
+                  transition: 'transform 0.12s',
+                }}
+              />
+            </span>
+          </span>
+          <span style={{ flex: 1, minWidth: 0 }} />
+          {g.detail && (
+            // A unit can be created straight from the workspace's row. The plus
+            // follows the same reveal as the dots: the row is a caption, and the
+            // controls stay out of the way until the pointer is on it. Its slot
+            // is kept either way, so the title does not shift on hover.
+            <span
+              onClick={(e) => {
+                e.stopPropagation()
+                setUnitMenu(null)
+                setCreateUnit({ workspace: g.id })
+              }}
+              title={t('sidebar.createMenu.unit')}
+              aria-label={t('sidebar.createMenu.unit')}
+              aria-hidden={showDetailHint || undefined}
+              className="btn-hover"
+              style={{
+                flexShrink: 0, cursor: 'pointer', userSelect: 'none', position: 'relative',
+                display: 'inline-block', width: DOTS_BTN, height: DOTS_BTN, borderRadius: 4,
+                opacity: showDetailHint ? 0 : (hovered || isMobile ? 1 : 0),
+                pointerEvents: showDetailHint ? 'none' : (hovered || isMobile ? 'auto' : 'none'),
+                transition: 'opacity 0.12s',
+              }}
+            >
+              <div style={{ position: 'absolute', left: '50%', top: '50%', width: 10, height: 1.5, background: colors.textDimmed, transform: 'translate(-50%, -50%)' }} />
+              <div style={{ position: 'absolute', left: '50%', top: '50%', width: 1.5, height: 10, background: colors.textDimmed, transform: 'translate(-50%, -50%)' }} />
+            </span>
+          )}
+          {g.detail && (
+            <span
+              data-context-menu-trigger=""
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation()
+                const r = e.currentTarget.getBoundingClientRect()
+                setUnitMenu(prev => prev ? null : { x: r.left + r.width / 2, y: r.bottom + 2, workspace: g.id })
+              }}
+              title={t('sidebar.rowMenu.open')}
+              aria-hidden={showDetailHint || undefined}
+              className={unitMenu?.workspace === g.id ? 'btn-hover is-active' : 'btn-hover'}
+              style={{
+                flexShrink: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                gap: 1.5, width: DOTS_BTN, height: DOTS_BTN, borderRadius: 4, cursor: 'pointer',
+                color: colors.textDimmed,
+                // Revealed by hovering the row; it keeps its slot either way, so
+                // the title does not shift when it appears. Phones have no hover,
+                // so keep it visible there for direct tapping.
+                opacity: showDetailHint ? 0 : (hovered || isMobile ? 1 : 0),
+                pointerEvents: showDetailHint ? 'none' : (hovered || isMobile ? 'auto' : 'none'),
+                transition: 'opacity 0.12s',
+              }}
+            >
+              {dotsGlyph}
+            </span>
+          )}
         </span>
-        <span style={{ flex: 1 }} />
-        {showDetailHint ? detailHint() : g.detail && (
-          // A unit can be created straight from the workspace's row. The plus
-          // follows the same reveal as the dots: the row is a caption, and the
-          // controls stay out of the way until the pointer is on it. Its slot
-          // is kept either way, so the title does not shift on hover.
-          <span
-            onClick={(e) => {
-              e.stopPropagation()
-              setUnitMenu(null)
-              setCreateUnit({ workspace: g.id })
-            }}
-            title={t('sidebar.createMenu.unit')}
-            aria-label={t('sidebar.createMenu.unit')}
-            className="btn-hover"
-            style={{
-              flexShrink: 0, cursor: 'pointer', userSelect: 'none', position: 'relative',
-              display: 'inline-block', width: DOTS_BTN, height: DOTS_BTN, borderRadius: 4,
-              opacity: hovered || isMobile ? 1 : 0,
-              pointerEvents: hovered || isMobile ? 'auto' : 'none',
-              transition: 'opacity 0.12s',
-            }}
-          >
-            <div style={{ position: 'absolute', left: '50%', top: '50%', width: 10, height: 1.5, background: colors.textDimmed, transform: 'translate(-50%, -50%)' }} />
-            <div style={{ position: 'absolute', left: '50%', top: '50%', width: 1.5, height: 10, background: colors.textDimmed, transform: 'translate(-50%, -50%)' }} />
+        {secondLineBranch && (
+          <span data-workspace-branch-line="" style={{ display: 'flex', alignItems: 'flex-start', gap: 8, minWidth: 0 }}>
+            <span style={{ display: 'flex', minWidth: 0, flex: '1 1 auto' }}>
+              {branchButton(true)}
+            </span>
+            {mountDir && (
+              <>
+                <WorkspaceMountDir
+                  dir={mountDir}
+                  copied={copiedMountId === g.id}
+                  color={copiedMountId === g.id ? colors.accent : withAlphaColor(colors.textDimmed, 0.65)}
+                  onMouseEnter={(e) => showMountTip(e, g.id, mountDir)}
+                  onMouseLeave={() => setHeaderTip((cur) => (cur?.kind === 'mount' && cur.id === g.id ? null : cur))}
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    copyWorkspaceMount(g.id, mountDir)
+                  }}
+                />
+                {headerTip?.kind === 'mount' && headerTip.id === g.id && headerTipMounted && createPortal(
+                  <span
+                    data-workspace-mount-tip=""
+                    aria-hidden
+                    style={{
+                      position: 'fixed',
+                      ...(headerTip.left != null ? { left: headerTip.left } : { right: headerTip.right }),
+                      ...(headerTip.top != null ? { top: headerTip.top } : { bottom: headerTip.bottom }),
+                      zIndex: 500,
+                      padding: '3px 8px', borderRadius: 4, pointerEvents: 'none',
+                      maxWidth: 'min(480px, calc(100vw - 16px))',
+                      whiteSpace: 'normal', overflowWrap: 'anywhere',
+                      background: colors.overlayBg, border: '1px solid ' + colors.border,
+                      boxShadow: 'var(--niq-popup-shadow)',
+                      color: colors.textDim, fontSize: fontSizes.xs, fontWeight: 'normal',
+                      fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif",
+                      opacity: headerTipVisible ? 1 : 0,
+                      transition: 'opacity 0.15s ease',
+                    }}
+                  >
+                    {copiedMountId === g.id
+                      ? t('sidebar.workerSelector.workspaceBranch.copied')
+                      : headerTip.dir}
+                  </span>,
+                  document.body,
+                )}
+              </>
+            )}
           </span>
         )}
-        {g.detail && !showDetailHint && (
+        {showDetailHint && (
+          // Cmd/Ctrl action hint: absolutely positioned inside the fixed-height
+          // header so showing it never changes the row height, matching the
+          // selector rows' overlay hint.
           <span
-            onMouseDown={(e) => e.stopPropagation()}
-            onClick={(e) => {
-              e.stopPropagation()
-              const r = e.currentTarget.getBoundingClientRect()
-              setUnitMenu(prev => prev ? null : { x: r.left + r.width / 2, y: r.bottom + 2, workspace: g.id })
-            }}
-            title={t('sidebar.rowMenu.open')}
-            className={unitMenu?.workspace === g.id ? 'btn-hover is-active' : 'btn-hover'}
             style={{
-              flexShrink: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-              gap: 1.5, width: DOTS_BTN, height: DOTS_BTN, borderRadius: 4, cursor: 'pointer',
-              color: colors.textDimmed,
-              // Revealed by hovering the row; it keeps its slot either way, so
-              // the title does not shift when it appears. Phones have no hover,
-              // so keep it visible there for direct tapping.
-              opacity: hovered || isMobile ? 1 : 0,
-              pointerEvents: hovered || isMobile ? 'auto' : 'none',
-              transition: 'opacity 0.12s',
+              position: 'absolute', right: contentPadX, top: 0, bottom: 0, zIndex: 2,
+              display: 'inline-flex', alignItems: 'center', whiteSpace: 'nowrap',
+              color: colors.textDim, fontSize: fontSizes.sm, userSelect: 'none',
             }}
           >
-            {dotsGlyph}
+            <span
+              aria-hidden="true"
+              style={{
+                position: 'absolute', right: 0, top: 0, bottom: 0, left: -28,
+                background: `linear-gradient(to right, transparent 0, ${colors.bgLight} 28px, ${colors.bgLight} 100%)`,
+                pointerEvents: 'none', zIndex: 0,
+              }}
+            />
+            <span style={{ position: 'relative', top: 1, zIndex: 1, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+              {onOpenDetail && (
+                <span
+                  role="button"
+                  className="text-action"
+                  title={t('badge.menu.detail')}
+                  onClick={(e) => { e.stopPropagation(); onOpenDetail(g.id) }}
+                  style={{ fontSize: fontSizes.sm, lineHeight: '18px', padding: '0 4px' }}
+                >
+                  {t('badge.menu.detail')}
+                </span>
+              )}
+              {!splitShown && onOpenDetailInSplit && (
+                <span
+                  role="button"
+                  className="text-action"
+                  title={t('sidebar.openSplitHint')}
+                  onClick={(e) => { e.stopPropagation(); onOpenDetailInSplit(g.id) }}
+                  style={{ fontSize: fontSizes.sm, lineHeight: '18px', padding: '0 4px' }}
+                >
+                  {t('sidebar.openSplitHint')}
+                </span>
+              )}
+              {splitShown && onOpenDetailInPane && ([0, 1] as const).map((pi) => (
+                <span
+                  key={pi}
+                  role="button"
+                  className="text-action"
+                  title={t(pi === 0 ? 'badge.menu.openLeft' : 'badge.menu.openRight')}
+                  onClick={(e) => { e.stopPropagation(); onOpenDetailInPane(g.id, pi) }}
+                  style={{ fontSize: fontSizes.sm, lineHeight: '18px', padding: '0 4px' }}
+                >
+                  {t(pi === 0 ? 'sidebar.pane.left' : 'sidebar.pane.right')}
+                </span>
+              ))}
+            </span>
           </span>
         )}
       </ContextMenuSurface>
     )
   }
+
+  // A faint inset line separates adjacent groups without competing with the
+  // section dividers. It stays outside the group wrapper so group drag / FLIP
+  // geometry is untouched.
+  const groupSeparator = (key: string) => (
+    <div
+      key={key}
+      data-group-separator=""
+      aria-hidden
+      style={{
+        height: 1,
+        flexShrink: 0,
+        margin: '2px 0',
+        // Full-width line with a wider inset fade on each side: the solid
+        // stretch recedes further toward the middle so the line melts into
+        // the sidebar edges instead of starting at the text column.
+        background: `linear-gradient(to right, transparent 0, ${withAlphaColor(colors.border, 0.55)} 40px, ${withAlphaColor(colors.border, 0.55)} calc(100% - 40px), transparent 100%)`,
+        pointerEvents: 'none',
+      }}
+    />
+  )
 
   // One fold header of the flat list: same row metrics as every other selector
   // row, with the workspace headers' chevron and hover band.
@@ -2748,7 +3378,12 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
           style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.4)', zIndex: 29 }}
         />
       )}
-      <div data-sidebar-root="" style={rootStyle}>
+      <div
+        data-sidebar-root=""
+        style={rootStyle}
+        inert={!isMobile && collapsed ? true : undefined}
+        aria-hidden={!isMobile && collapsed ? true : undefined}
+      >
       {/* Desktop only: the right-edge strip resizes the sidebar (drag; the grip
           is invisible). Hiding the sidebar lives in the header toggle. */}
       {!isMobile && (
@@ -2925,6 +3560,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                   centres in the line box. No idle frame either — same as the
                   view control; hover paints the shared band. */}
               <span
+                data-context-menu-trigger=""
                 onMouseDown={(e) => e.stopPropagation()}
                 onClick={(e) => {
                   e.stopPropagation()
@@ -3058,6 +3694,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                     {residentOpen && residentList.map((w) => selectorRowNode(w, false, true, RESIDENT_GROUP_ID))}
                   </div>
                 )}
+                {residentShown && groupSeparator('sep:resident-temporary')}
                 {residentShown && (
                   <div key={'grp:' + TEMPORARY_GROUP_ID} data-group-wrapper={TEMPORARY_GROUP_ID} style={{ position: 'relative' }}>
                     {residentGroupHeader(TEMPORARY_GROUP_ID, t('sidebar.workerSelector.temporary'), temporaryOpen)}
@@ -3075,15 +3712,18 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
               // Grouped rows. Reordering is handled once on the scroller above;
               // the wrapper only exists to key the group and host the FLIP
               // transform.
-              <div key={'grp:' + g.id} data-group-wrapper={g.id} style={{ position: 'relative' }}>
-                {workspaceGroupHeader(g)}
-                {(!collapsedWorkspaceGroups.has(g.id) || searchActive) && g.rows.map((w, ri) => selectorRowNode(
-                  w,
-                  gi === selectorGroups.length - 1 && ri === g.rows.length - 1,
-                  true,
-                  g.id,
-                ))}
-              </div>
+              <Fragment key={'grp:' + g.id}>
+                {gi > 0 && groupSeparator('sep:' + g.id)}
+                <div data-group-wrapper={g.id} style={{ position: 'relative' }}>
+                  {workspaceGroupHeader(g)}
+                  {(!collapsedWorkspaceGroups.has(g.id) || searchActive) && g.rows.map((w, ri) => selectorRowNode(
+                    w,
+                    gi === selectorGroups.length - 1 && ri === g.rows.length - 1,
+                    true,
+                    g.id,
+                  ))}
+                </div>
+              </Fragment>
             ))}
           {/* Nothing to show: every worker is offline, nothing matches the
               search, or workspace grouping found no linked units. Say which
@@ -3265,8 +3905,8 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                   }}
                 />
               </div>
-              {/* Color scheme row: hover previews a scheme globally, clicking
-                  confirms it and closes the footer flyout (and its submenu). */}
+              {/* Color scheme row: clicking a scheme confirms/previews it and
+                  keeps the flyout open so its options can be adjusted below. */}
               <div style={{ position: 'relative' }}>
                 <div
                   style={{ ...footerMenuRow, cursor: 'pointer' }}
@@ -3274,7 +3914,11 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                   onClick={(e) => {
                     e.stopPropagation()
                     setToneMenuOpen(false)
-                    if (schemeMenuOpen) { setPreviewScheme(null); setSchemeQuery('') }
+                    if (schemeMenuOpen) {
+                      setPreviewScheme(null)
+                      setSchemeQuery('')
+                      setThemeOptionsOpen(false)
+                    }
                     setSchemeMenuOpen(v => !v)
                   }}
                 >
@@ -3288,7 +3932,6 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                   <div
                     className="theme-scheme-submenu"
                     style={{ position: 'absolute', left: '100%', bottom: 0, paddingLeft: 6, zIndex: 70 }}
-                    onMouseLeave={() => setPreviewScheme(null)}
                   >
                     <div style={{
                       width: 252, background: colors.overlayBg, border: '1px solid ' + colors.border,
@@ -3297,188 +3940,182 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                       maxHeight: 'min(520px, calc(100vh - 140px))',
                       overflow: 'hidden',
                     }}>
-                      {/* Search across every scheme; the list scrolls inside
-                          the popup so many presets stay reachable. */}
-                      <div style={{ flexShrink: 0 }}>
-                        <input
-                          ref={schemeSearchRef}
-                          autoFocus
-                          data-search-input=""
-                          value={schemeQuery}
-                          onChange={(e) => { setPreviewScheme(null); setSchemeQuery(e.target.value) }}
-                          onClick={(e) => e.stopPropagation()}
-                          placeholder={t('theme.scheme.search')}
-                          aria-label={t('theme.scheme.search')}
-                          className="niq-input niq-search-input"
-                          style={searchFieldStyle(colors, { padding: '8px 12px' })}
-                        />
-                      </div>
-                      <div style={{ overflowY: 'auto', flex: '1 1 auto', minHeight: 0, padding: '4px 0' }}>
-                        {schemeGroupsShown.length === 0 ? (
-                          <div style={{ padding: '20px 12px', textAlign: 'center', color: colors.textDimmed, fontSize: fontSizes.sm }}>
-                            {visibleSchemeCount === 0 ? t('theme.scheme.none') : t('theme.scheme.noMatch')}
+                      {themeOptionsOpen ? (
+                        <div
+                          data-theme-options=""
+                          style={{ overflowY: 'auto', flex: '1 1 auto', minHeight: 0, display: 'flex', flexDirection: 'column' }}
+                        >
+                          <div
+                            className="btn-hover"
+                            role="button"
+                            aria-label={t('theme.options.back')}
+                            onClick={(e) => { e.stopPropagation(); setThemeOptionsOpen(false) }}
+                            style={{ ...schemeSubmenuRow, borderBottom: '1px solid ' + colors.border, padding: '8px 12px' }}
+                          >
+                            <span style={{ color: colors.textDimmed, flexShrink: 0 }}>{'‹'}</span>
+                            <span style={{ flex: 1 }}>{t('theme.options.title')}</span>
                           </div>
-                        ) : schemeGroupsShown.map(({ groupDark, groupLabel, items }, gi) => (
-                          <div key={groupDark ? 'dark' : 'light'} style={gi ? { borderTop: '1px solid ' + colors.border, marginTop: 4, paddingTop: 4 } : undefined}>
-                            <div style={{ padding: '4px 12px 2px', fontSize: fontSizes.xs, color: colors.textDimmed }}>
-                              {groupLabel}
-                            </div>
-                            {items.map((sc) => {
-                              const selected = selectedByGroup[groupDark ? 'dark' : 'light'] === sc.id
-                              const previewing = previewScheme?.id === sc.id
-                              return (
-                                <div
-                                  key={sc.id}
-                                  className={previewing ? 'btn-hover is-active' : 'btn-hover'}
-                                  onMouseDown={(e) => e.preventDefault()}
-                                  onMouseEnter={() => setPreviewScheme(sc)}
-                                  onClick={(e) => {
-                                    e.stopPropagation()
-                                    confirmScheme(sc.id)
-                                    setPreviewScheme(null)
-                                    setSchemeQuery('')
-                                    setSchemeMenuOpen(false)
-                                    setFooterMenuOpen(false)
-                                  }}
-                                  style={{ ...schemeSubmenuRow }}
-                                >
-                                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
-                                    <span style={{ width: 10, height: 10, borderRadius: 3, background: sc.colors.accent, border: '1px solid ' + colors.border }} />
-                                    <span style={{ width: 10, height: 10, borderRadius: 3, background: sc.colors.bg, border: '1px solid ' + colors.border }} />
-                                    <span style={{ width: 10, height: 10, borderRadius: 3, background: sc.colors.inputBg, border: '1px solid ' + colors.border }} />
-                                  </span>
-                                  <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{schemeLabel(sc)}</span>
-                                  {selected && <span style={{ color: colors.sidebarAccent, flexShrink: 0 }}>{'✓'}</span>}
-                                </div>
-                              )
-                            })}
+                          <div style={{ padding: '8px 12px 2px', fontSize: fontSizes.xs, color: colors.textDimmed }}>
+                            {t('theme.options.texture')}
                           </div>
-                        ))}
-                      </div>
-                      <div style={{ borderTop: '1px solid ' + colors.border, flexShrink: 0, padding: '4px 0 2px' }}>
-                        <div
-                          className="btn-hover"
-                          style={{ ...schemeSubmenuRow }}
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            setPreviewScheme(null)
-                            setSchemeQuery('')
-                            setSchemeMenuOpen(false)
-                            setFooterMenuOpen(false)
-                            setThemeDrawer({ kind: 'scheme' })
-                          }}
-                        >
-                          <span>{t('theme.scheme.add')}</span>
-                        </div>
-                        <div
-                          className="btn-hover"
-                          style={{ ...schemeSubmenuRow }}
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            setPreviewScheme(null)
-                            setSchemeQuery('')
-                            setSchemeMenuOpen(false)
-                            setFooterMenuOpen(false)
-                            setThemeDrawer({ kind: 'manage' })
-                          }}
-                        >
-                          <span style={{ flex: 1 }}>{t('theme.scheme.manage')}</span>
-                          {visibleSchemeCount < schemes.length && <span style={{ width: 6, height: 6, borderRadius: '50%', background: colors.sidebarAccent, flexShrink: 0 }} />}
-                        </div>
-                        {/* Background image row: clicking it opens the
-                            per-scheme background drawer; the switch turns
-                            this scheme's image on/off without leaving the
-                            menu. Hover-previewing another scheme edits that
-                            hovered scheme, and opening the drawer confirms
-                            it first so the drawer and switch agree. */}
-                        <div
-                          className="btn-hover"
-                          style={{ ...schemeSubmenuRow, paddingRight: 10 }}
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            if (previewScheme) confirmScheme(previewScheme.id)
-                            setSchemeQuery('')
-                            setSchemeMenuOpen(false)
-                            setFooterMenuOpen(false)
-                            setThemeDrawer({ kind: 'background' })
-                          }}
-                        >
-                          <span style={{ flex: 1 }}>{t('theme.scheme.background')}</span>
-                          <span
+                          <div
+                            className="btn-hover"
                             role="switch"
-                            aria-checked={!!background.image && background.enabled !== false}
-                            aria-disabled={!background.image || undefined}
-                            aria-label={t('theme.background.title')}
-                            title={background.image ? undefined : t('theme.background.unavailable')}
+                            aria-checked={!!activeScheme.textureCss && textureEnabled}
+                            aria-disabled={!activeScheme.textureCss || undefined}
+                            aria-label={t('theme.texture.label')}
+                            title={activeScheme.textureCss ? undefined : t('theme.texture.unavailable')}
                             onClick={(e) => {
                               e.stopPropagation()
-                              if (!background.image) {
-                                if (previewScheme) confirmScheme(previewScheme.id)
-                                setSchemeQuery('')
-                                setSchemeMenuOpen(false)
-                                setFooterMenuOpen(false)
-                                setThemeDrawer({ kind: 'background' })
-                                return
-                              }
-                              setBackground({ enabled: background.enabled === false })
+                              if (!activeScheme.textureCss) return
+                              setTextureEnabled(!textureEnabled)
                             }}
                             style={{
-                              position: 'relative', width: 34, height: 20, borderRadius: 10, flexShrink: 0,
-                              cursor: background.image ? 'pointer' : 'default',
-                              background: background.image && background.enabled !== false ? colors.sidebarAccent : colors.border,
-                              transition: 'background 0.15s ease',
-                              opacity: background.image ? 1 : 0.45,
+                              ...schemeSubmenuRow,
+                              opacity: activeScheme.textureCss ? 1 : 0.45,
+                              padding: '6px 12px',
                             }}
                           >
-                            <span style={{
-                              position: 'absolute', top: 3, left: background.image && background.enabled !== false ? 17 : 3,
-                              width: 14, height: 14, borderRadius: '50%',
-                              background: background.image && background.enabled !== false ? colors.onAccent : colors.bg,
-                              transition: 'left 0.15s ease',
-                            }} />
-                          </span>
+                            <span style={{ flex: 1 }}>{t('theme.texture.label')}</span>
+                            <span
+                              aria-hidden="true"
+                              style={{
+                                position: 'relative', width: 34, height: 20, borderRadius: 10, flexShrink: 0,
+                                cursor: activeScheme.textureCss ? 'pointer' : 'default',
+                                background: activeScheme.textureCss && textureEnabled ? colors.sidebarAccent : colors.border,
+                                transition: 'background 0.15s ease',
+                              }}
+                            >
+                              <span style={{
+                                position: 'absolute', top: 3, left: activeScheme.textureCss && textureEnabled ? 17 : 3,
+                                width: 14, height: 14, borderRadius: '50%',
+                                background: activeScheme.textureCss && textureEnabled ? colors.onAccent : colors.bg,
+                                transition: 'left 0.15s ease',
+                              }} />
+                            </span>
+                          </div>
+                          <ThemeVarsControls />
                         </div>
-                        {/* Surface texture toggle lives alongside the per-scheme
-                            background image row. It always renders so toggling
-                            or previewing a scheme never changes the submenu
-                            height; schemes without a texture dim the switch
-                            and ignore clicks. */}
-                        <div
-                          className="btn-hover"
-                          role="switch"
-                          aria-checked={!!activeScheme.textureCss && textureEnabled}
-                          aria-disabled={!activeScheme.textureCss || undefined}
-                          aria-label={t('theme.texture.label')}
-                          title={activeScheme.textureCss ? undefined : t('theme.texture.unavailable')}
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            if (!activeScheme.textureCss) return
-                            setTextureEnabled(!textureEnabled)
-                          }}
-                          style={{
-                            ...schemeSubmenuRow,
-                            opacity: activeScheme.textureCss ? 1 : 0.45,
-                          }}
-                        >
-                          <span style={{ flex: 1 }}>{t('theme.texture.label')}</span>
-                          <span
-                            aria-hidden="true"
-                            style={{
-                              position: 'relative', width: 34, height: 20, borderRadius: 10, flexShrink: 0,
-                              cursor: activeScheme.textureCss ? 'pointer' : 'default',
-                              background: activeScheme.textureCss && textureEnabled ? colors.sidebarAccent : colors.border,
-                              transition: 'background 0.15s ease',
-                            }}
+                      ) : (
+                        <>
+                          {/* Search across every scheme; the list scrolls inside
+                              the popup so many presets stay reachable. */}
+                          <div style={{ flexShrink: 0 }}>
+                            <input
+                              ref={schemeSearchRef}
+                              autoFocus
+                              data-search-input=""
+                              value={schemeQuery}
+                              onChange={(e) => { setPreviewScheme(null); setSchemeQuery(e.target.value) }}
+                              onClick={(e) => e.stopPropagation()}
+                              placeholder={t('theme.scheme.search')}
+                              aria-label={t('theme.scheme.search')}
+                              className="niq-input niq-search-input"
+                              style={searchFieldStyle(colors, { padding: '8px 12px' })}
+                            />
+                          </div>
+                          <div style={{ overflowY: 'auto', flex: '1 1 auto', minHeight: 0, padding: '4px 0' }}>
+                            {schemeGroupsShown.length === 0 ? (
+                              <div style={{ padding: '20px 12px', textAlign: 'center', color: colors.textDimmed, fontSize: fontSizes.sm }}>
+                                {visibleSchemeCount === 0 ? t('theme.scheme.none') : t('theme.scheme.noMatch')}
+                              </div>
+                            ) : schemeGroupsShown.map(({ groupDark, groupLabel, items }, gi) => (
+                              <div key={groupDark ? 'dark' : 'light'} style={gi ? { borderTop: '1px solid ' + colors.border, marginTop: 4, paddingTop: 4 } : undefined}>
+                                <div style={{ padding: '4px 12px 2px', fontSize: fontSizes.xs, color: colors.textDimmed }}>
+                                  {groupLabel}
+                                </div>
+                                {items.map((sc) => {
+                                  const selected = selectedByGroup[groupDark ? 'dark' : 'light'] === sc.id
+                                  return (
+                                    <div
+                                      key={sc.id}
+                                      className="btn-hover"
+                                      onMouseDown={(e) => e.preventDefault()}
+                                      onClick={(e) => {
+                                        e.stopPropagation()
+                                        confirmScheme(sc.id)
+                                        setPreviewScheme(null)
+                                      }}
+                                      style={{ ...schemeSubmenuRow }}
+                                    >
+                                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
+                                        <span style={{ width: 10, height: 10, borderRadius: 3, background: sc.colors.accent, border: '1px solid ' + colors.border }} />
+                                        <span style={{ width: 10, height: 10, borderRadius: 3, background: sc.colors.bg, border: '1px solid ' + colors.border }} />
+                                        <span style={{ width: 10, height: 10, borderRadius: 3, background: sc.colors.inputBg, border: '1px solid ' + colors.border }} />
+                                      </span>
+                                      <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{schemeLabel(sc)}</span>
+                                      {selected && <span style={{ color: colors.sidebarAccent, flexShrink: 0 }}>{'✓'}</span>}
+                                    </div>
+                                  )
+                                })}
+                              </div>
+                            ))}
+                          </div>
+                          <div
+                            data-scheme-actions=""
+                            style={{ borderTop: '1px solid ' + colors.border, flexShrink: 0, padding: '4px 0 2px' }}
                           >
-                            <span style={{
-                              position: 'absolute', top: 3, left: activeScheme.textureCss && textureEnabled ? 17 : 3,
-                              width: 14, height: 14, borderRadius: '50%',
-                              background: activeScheme.textureCss && textureEnabled ? colors.onAccent : colors.bg,
-                              transition: 'left 0.15s ease',
-                            }} />
-                          </span>
-                        </div>
-                      </div>
+                              <div
+                                className="btn-hover"
+                                style={{ ...schemeSubmenuRow }}
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  setPreviewScheme(null)
+                                  setSchemeQuery('')
+                                  setSchemeMenuOpen(false)
+                                  setFooterMenuOpen(false)
+                                  setThemeDrawer({ kind: 'manage' })
+                                }}
+                              >
+                                <span style={{ flex: 1 }}>{t('theme.scheme.manage')}</span>
+                                {visibleSchemeCount < schemes.length && <span style={{ width: 6, height: 6, borderRadius: '50%', background: colors.sidebarAccent, flexShrink: 0 }} />}
+                              </div>
+                              <div
+                                className="btn-hover"
+                                style={{ ...schemeSubmenuRow }}
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  setPreviewScheme(null)
+                                  setSchemeQuery('')
+                                  setSchemeMenuOpen(false)
+                                  setFooterMenuOpen(false)
+                                  setThemeDrawer({ kind: 'scheme' })
+                                }}
+                              >
+                                <span>{t('theme.scheme.add')}</span>
+                              </div>
+                              {activeHasThemeOptions && (
+                                <div
+                                  className="btn-hover"
+                                  data-theme-options-entry=""
+                                  style={{ ...schemeSubmenuRow }}
+                                  onClick={(e) => {
+                                    e.stopPropagation()
+                                    setThemeOptionsOpen(true)
+                                  }}
+                                >
+                                  <span style={{ flex: 1 }}>{t('theme.options.title')}</span>
+                                  <span style={{ color: colors.textDimmed, flexShrink: 0 }}>{'›'}</span>
+                                </div>
+                              )}
+                              {/* Background management is a separate drawer;
+                                  this row just opens it. */}
+                              <div
+                                className="btn-hover"
+                                style={{ ...schemeSubmenuRow }}
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  setSchemeQuery('')
+                                  setSchemeMenuOpen(false)
+                                  setFooterMenuOpen(false)
+                                  setThemeDrawer({ kind: 'background' })
+                                }}
+                              >
+                                <span style={{ flex: 1 }}>{t('theme.scheme.background')}</span>
+                              </div>
+                            </div>
+                        </>
+                      )}
                     </div>
                   </div>
                 )}
@@ -3640,6 +4277,18 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
           y={unitMenu.y}
           items={unitMenu.workspace ? [
             ...(onOpenDetail ? [{ label: t('badge.menu.detail'), onSelect: () => onOpenDetail(unitMenu.workspace!) }] : []),
+            ...(!splitShown && onOpenDetailInSplit
+              ? [{ label: t('badge.menu.openSplit'), onSelect: () => onOpenDetailInSplit(unitMenu.workspace!) }]
+              : []),
+            ...(splitShown && onOpenDetailInPane
+              ? [
+                  { label: t('badge.menu.openLeft'), onSelect: () => onOpenDetailInPane(unitMenu.workspace!, 0) },
+                  { label: t('badge.menu.openRight'), onSelect: () => onOpenDetailInPane(unitMenu.workspace!, 1) },
+                ]
+              : []),
+            ...(onOpenFilePreview
+              ? [{ label: t('filePreview.menu.open'), onSelect: onOpenFilePreview }]
+              : []),
             {
               label: t('sidebar.createMenu.unit'),
               // The dialog opens with this workspace group's worker ticked.
@@ -4078,3 +4727,9 @@ const WorkerRowHead = memo(function WorkerRowHead({ name, rowHovered = true, hid
     </span>
   )
 })
+
+// The sidebar does not depend on the conversation's live events: every prop
+// App hands it is a state value or a stable callback, so memoizing it keeps
+// streaming deltas (which re-render App's timeline state) from re-rendering
+// the whole worker list on every chunk.
+export default memo(Sidebar)

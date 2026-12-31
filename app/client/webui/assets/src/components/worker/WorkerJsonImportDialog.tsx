@@ -1,8 +1,4 @@
-import { useState } from 'react'
-import Modal from '../ui/Modal'
-import { Field, TextArea } from '../ui/Form'
-import TextButton from '../ui/TextButton'
-import { useTheme, fontSizes } from '../../theme'
+import JsonImportDialog from '../ui/JsonImportDialog'
 import { useI18n } from '../../i18n'
 import { parseWorkerJson } from './workerJson'
 
@@ -13,43 +9,26 @@ export default function WorkerJsonImportDialog({ onClose, onImport }: {
   onClose: () => void
   onImport: (raw: Record<string, unknown>) => void
 }) {
-  const { colors } = useTheme()
   const { t } = useI18n()
-  const [text, setText] = useState('')
-  const [error, setError] = useState('')
-
-  const run = () => {
-    const parsed = parseWorkerJson(text)
-    if (parsed.error || !parsed.raw) {
-      const key = parsed.error ?? 'invalidJson'
-      setError(t(`workers.jsonImport.error.${key}`))
-      return
-    }
-    onImport(parsed.raw)
-  }
-
   return (
-    <Modal
-      onClose={onClose}
+    <JsonImportDialog
       title={t('workers.jsonImport.title')}
-      width={560}
-      footer={(
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
-          <TextButton onClick={onClose}>{t('wd.cancel')}</TextButton>
-          <TextButton tone="accent" disabled={!text.trim()} onClick={run}>{t('workers.jsonImport.next')}</TextButton>
-        </div>
-      )}
-    >
-      <Field label={t('workers.jsonImport.label')} hint={t('workers.jsonImport.hint')}>
-        <TextArea
-          value={text}
-          onChange={(e) => { setText(e.target.value); setError('') }}
-          placeholder={'{\n  "id": "my-worker",\n  "type": "reason",\n  "placement": "in-process",\n  "label": "My Worker",\n  "tags": ["ops"],\n  "params": {\n    "provider": "opencode",\n    "model": "deepseek-v4.1-flash"\n  }\n}'}
-          style={{ minHeight: 220, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace' }}
-          autoFocus
-        />
-      </Field>
-      {error && <div style={{ color: colors.toolFailed, fontSize: fontSizes.sm, marginTop: 8 }}>{error}</div>}
-    </Modal>
+      label={t('workers.jsonImport.label')}
+      hint={t('workers.jsonImport.hint')}
+      placeholder={'{\n  "id": "my-worker",\n  "type": "reason",\n  "placement": "in-process",\n  "label": "My Worker",\n  "tags": ["ops"],\n  "params": {\n    "provider": "opencode",\n    "model": "deepseek-v4.1-flash"\n  }\n}'}
+      cancelLabel={t('wd.cancel')}
+      submitLabel={t('workers.jsonImport.next')}
+      textAreaStyle={{ minHeight: 220, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace' }}
+      parse={(text) => {
+        const parsed = parseWorkerJson(text)
+        if (parsed.error || !parsed.raw) {
+          const key = parsed.error ?? 'invalidJson'
+          return { error: t(`workers.jsonImport.error.${key}`) }
+        }
+        return { value: parsed.raw }
+      }}
+      onImport={onImport}
+      onClose={onClose}
+    />
   )
 }

@@ -10,7 +10,7 @@ import (
 
 // ── mcp ──
 
-func buildMCPSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (coreworker.SpawnSpec, error) {
+func buildMCPSpec(ctx builtin.BuildContext, cfg coreworker.WorkerManifest) (coreworker.SpawnSpec, error) {
 	id := cfg.ID
 	if id == "" {
 		id = "mcp"
@@ -31,22 +31,7 @@ func buildMCPSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (corewo
 	}
 	// Credentials, activity and durable signalling are injected after
 	// construction (builtin.Registry); this builder states only what is MCP's.
-	connect := specConnect(ctx, id, "mcp", cfg,
-		[]event.PublishPattern{
-			event.NewPublishPattern("request.*"),
-			event.NewPublishPattern("worker.ready"),
-			// Elicitation goes to the configured responder; remote MCP events are
-			// delivered directed to the subscribing worker.
-			event.NewPublishPattern(event.TypeElicitationRequest),
-			event.NewPublishPattern("mcp.event"),
-			// Auth configs ask the credential broker for tokens/OAuth flows.
-			event.NewPublishPattern("credential.ensure"),
-		},
-		[]event.EventPattern{
-			event.NewPattern("worker.health"),
-			event.NewPattern("worker.ready"),
-			event.NewPattern("worker.gone"),
-		})
+	connect := specConnect(ctx, id, "mcp")
 	build := func(ch corebus.WorkerSideChannel) coreworker.ManagedWorker {
 		return mcp.New(mcp.WorkerConfig{
 			ID:               id,
@@ -60,15 +45,15 @@ func buildMCPSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (corewo
 			// Runtime add/remove/update write their result into the declaration
 			// (params), not the worker's state: one source of truth, and the
 			// declaration's write path validates the references.
-			PatchConfig: ctx.ParamsPatch(id),
+			PatchConfig: ctx.ConfigPatch(id),
 		})
 	}
 	cfg.ID = id
 	cfg.Type = "mcp"
 	return coreworker.SpawnSpec{
-		Config:  cfg,
-		Connect: connect,
-		Build:   build,
+		Manifest: cfg,
+		Connect:  connect,
+		Build:    build,
 	}, nil
 }
 
@@ -78,6 +63,26 @@ var spawnParamsMCP = []builtin.ParamSpec{
 	{Name: "mcp"}, {Name: "readme"}, {Name: "readme_append"},
 }
 
+func mcpIdentitySeed() corebus.IdentitySeed {
+	return corebus.IdentitySeed{
+		PublishAllow: []event.PublishPattern{
+			event.NewPublishPattern("request.*"),
+			event.NewPublishPattern("worker.ready"),
+			// Elicitation goes to the configured responder; remote MCP events are
+			// delivered directed to the subscribing worker.
+			event.NewPublishPattern(event.TypeElicitationRequest),
+			event.NewPublishPattern("mcp.event"),
+			// Auth configs ask the credential broker for tokens/OAuth flows.
+			event.NewPublishPattern("credential.ensure"),
+		},
+		SubscribeAllow: []event.EventPattern{
+			event.NewPattern("worker.health"),
+			event.NewPattern("worker.ready"),
+			event.NewPattern("worker.gone"),
+		},
+	}
+}
+
 func registerMCP(ctx builtin.BuildContext, reg *builtin.Registry) {
-	reg.RegisterType("mcp", spawnParamsMCP, ctx, buildMCPSpec)
+	reg.RegisterType("mcp", spawnParamsMCP, ctx, mcpIdentitySeed(), buildMCPSpec)
 }

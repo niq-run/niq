@@ -1,6 +1,6 @@
 # niq
 
-**English** · [简体中文](doc/README.zh-CN.md)
+**English** · [简体中文](doc/help/README.zh-CN.md)
 
 niq is an open-source **agent runtime** built on one idea: **collaboration is extension**.
 
@@ -31,15 +31,15 @@ agent's process or by its language: putting the filesystem on another machine, o
 reasoning here and the hands there, needs no extra mechanism. It is the natural
 consequence of collaboration being extension.
 
-Docs: [install & CLI](doc/install-and-cli.md) · [build & test](doc/build-and-test.md) · [directory layout](doc/directory-layout.md)
+Docs: [install & CLI](doc/help/install-and-cli.md) · [build & test](doc/help/build-and-test.md) · [directory layout](doc/help/directory-layout.md) · [architecture](doc/architecture/README.md)
 
 <!-- Absolute CDN URLs, not relative paths: GitHub serves relative images from
      raw.githubusercontent.com, which some networks cannot reach. An absolute URL
      is proxied through camo.githubusercontent.com instead. -->
 
 <p align="center">
-  <img src="https://cdn.jsdelivr.net/gh/niq-run/niq@main/doc/webui.png" width="49%" alt="The niq WebUI: a reasoning worker exploring the bus and reporting back">
-  <img src="https://cdn.jsdelivr.net/gh/niq-run/niq@main/doc/tui.jpg" width="49%" alt="The niq TUI: the same conversation in the terminal">
+  <img src="https://cdn.jsdelivr.net/gh/niq-run/niq@main/doc/help/webui.png" width="49%" alt="The niq WebUI: a reasoning worker exploring the bus and reporting back">
+  <img src="https://cdn.jsdelivr.net/gh/niq-run/niq@main/doc/help/tui.jpg" width="49%" alt="The niq TUI: the same conversation in the terminal">
 </p>
 
 ## Get started
@@ -72,7 +72,7 @@ The desktop app has its own installer for macOS, Windows and Linux on the
 [Releases](https://github.com/niq-run/niq/releases) page.
 
 Upgrading, PATH behaviour, server deployment and every command and flag are in
-**[doc/install-and-cli.md](doc/install-and-cli.md)**.
+**[doc/help/install-and-cli.md](doc/help/install-and-cli.md)**.
 
 ### Run
 
@@ -83,7 +83,7 @@ interact in the TUI, or open the gateway's WebUI — **http://localhost:9527** b
 default (the desktop app opens it in a window).
 
 The TUI and the desktop shell can also connect to a gateway running on another
-machine; see **[doc/remote-gateway.md](doc/remote-gateway.md)**.
+machine; see **[doc/help/remote-gateway.md](doc/help/remote-gateway.md)**.
 
 ## Extending niq: write a worker
 
@@ -113,7 +113,7 @@ its credential, not by the SDK.
 form; `app/` holds the forms and the product entry, with `app/client/` for the
 interfaces and `app/publish/` for the distributions.
 
-[doc/directory-layout.md](doc/directory-layout.md) is the full picture: the
+[doc/help/directory-layout.md](doc/help/directory-layout.md) is the full picture: the
 as-built tree, the ownership rules behind it, where new things go, and the
 dependency checks that enforce them.
 
@@ -128,7 +128,7 @@ go test ./...            # ~6 s
 make build               # ./bin/niq (the desktop shell is `make desktop`)
 ```
 
-[doc/build-and-test.md](doc/build-and-test.md) has the make targets, how to run
+[doc/help/build-and-test.md](doc/help/build-and-test.md) has the make targets, how to run
 one package or one test, the WebUI dev server, the TypeScript SDK, the local
 release dry run, and what is (and is not yet) covered.
 
@@ -137,7 +137,7 @@ release dry run, and what is (and is not yet) covered.
 Everything niq writes lives under `~/.niq` (`NIQ_HOME` relocates the root;
 `NIQ_AUTH_CONFIG` / `NIQ_PROVIDER_CONFIG` override those two files wholesale).
 The tree, which component owns each file, and what each process reads are in
-[doc/install-and-cli.md §6](doc/install-and-cli.md#6-where-it-writes).
+[doc/help/install-and-cli.md §6](doc/help/install-and-cli.md#6-where-it-writes).
 
 ## License
 

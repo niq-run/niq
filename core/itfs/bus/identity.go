@@ -2,7 +2,7 @@
 //
 // The bus protocol has three layers:
 //
-//   - Identity: offline registration of worker identity and capabilities
+//   - Identity: registration of worker identity and capabilities
 //   - Channel: runtime connection between a worker and the bus
 //   - Subscription: matching event types to interested subscribers
 //
@@ -14,11 +14,45 @@ import (
 	"github.com/niq-run/niq/core/itfs/event"
 )
 
-// Identity represents a worker's registered identity on the bus.
+// IdentitySeed initializes a worker's bus ACL when the identity is first
+// created. It is deliberately separate from a worker declaration: the bus
+// control plane owns the durable ACL, and an existing identity keeps its stored
+// grants. Empty lists leave initialization to the worker type's defaults.
+type IdentitySeed struct {
+	PublishAllow   []event.PublishPattern `json:"publish_allow,omitempty"`
+	SubscribeAllow []event.EventPattern   `json:"subscribe_allow,omitempty"`
+	// AcceptFrom is an inbound caller allowlist (empty = unrestricted).
+	AcceptFrom []string `json:"accept_from,omitempty"`
+}
+
+// ResolveIdentitySeed merges a type's defaults with explicit creation overrides.
+// A non-empty explicit field wins; an empty field falls back to the default.
+// The result owns copies of the slices.
+func ResolveIdentitySeed(defaults, seed IdentitySeed) IdentitySeed {
+	out := IdentitySeed{
+		PublishAllow:   append([]event.PublishPattern(nil), defaults.PublishAllow...),
+		SubscribeAllow: append([]event.EventPattern(nil), defaults.SubscribeAllow...),
+		AcceptFrom:     append([]string(nil), defaults.AcceptFrom...),
+	}
+	if len(seed.PublishAllow) > 0 {
+		out.PublishAllow = append([]event.PublishPattern(nil), seed.PublishAllow...)
+	}
+	if len(seed.SubscribeAllow) > 0 {
+		out.SubscribeAllow = append([]event.EventPattern(nil), seed.SubscribeAllow...)
+	}
+	if len(seed.AcceptFrom) > 0 {
+		out.AcceptFrom = append([]string(nil), seed.AcceptFrom...)
+	}
+	return out
+}
+
+// Identity is the public view of a worker's registered identity on the bus.
 //
-// Identity is created offline by the control plane and persists
-// independently of any runtime connection. When a worker disconnects
-// and reconnects, its identity remains unchanged.
+// Identity is created offline by the control plane and persists independently
+// of any runtime connection. When a worker disconnects and reconnects, its
+// identity remains unchanged. Credentials are deliberately not part of this
+// identity domain: credential issuance/verification/revocation belongs to the
+// ingress gateway (standalone gateway; distributed bus-gateway).
 //
 // The SubscribeAllow list determines which events the bus delivers
 // to this worker via Broadcast. The PublishAllow list determines
@@ -31,15 +65,6 @@ type Identity struct {
 	// Populated at registration time by the project assembly.
 	Type string `json:"type,omitempty"`
 
-	// Credential is used to authenticate the worker at connect time.
-	// The credential scheme is transport-specific (e.g., token, API key,
-	// peer credential for loopback).
-	//
-	// Under the HTTP/SSE transport this holds (or hands the client) the
-	// signed bus token presented on /events + /publish. In-process managed
-	// workers keep it empty — they never authenticate over the wire.
-	Credential string `json:"credential,omitempty"`
-
 	// Remote reports whether this identity may connect over the HTTP/SSE
 	// remote transport. In-process managed workers leave it false (they only
 	// ever attach via the in-process listener); worker identities that are
@@ -48,6 +73,7 @@ type Identity struct {
 	// SSE connection whose derived id is not remote-connectable, which is the
 	// guard that stops a remote caller from claiming a managed worker's id.
 	Remote bool `json:"remote,omitempty"`
+
 	// PublishAllow lists what this worker may publish: event types, each
 	// optionally restricted to a specific target worker for directed sends.
 	// Supports "*" (all), "Prefix.*" (prefix), and exact match on type.
@@ -64,30 +90,4 @@ type Identity struct {
 	// PublishAllow (the sender-side grant), used for session-scoped workers that
 	// must not be callable by the rest of the fleet.
 	AcceptFrom []string `json:"accept_from,omitempty"`
-}
-
-// IdentityRegistry is the control-plane interface for managing identities.
-//
-// Implementations may store identities in memory, a database, or
-// delegate to an external service.
-type IdentityRegistry interface {
-	// Register creates a new identity. Returns an error if the
-	// worker ID is already registered.
-	Register(id Identity) error
-
-	// Update replaces the allow lists for an existing identity.
-	// Returns an error if the identity is not found.
-	Update(workerID string, pubAllow []event.PublishPattern, subAllow []event.EventPattern) error
-
-	// Revoke removes an identity. Returns an error if not found.
-	// Future connection attempts with this worker ID will fail
-	// unless the identity is re-registered.
-	Revoke(workerID string) error
-
-	// Lookup returns the identity for a worker ID, or false if
-	// not found.
-	Lookup(workerID string) (Identity, bool)
-
-	// List returns all registered identities.
-	List() []Identity
 }

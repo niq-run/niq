@@ -15,12 +15,12 @@ type legacyMove struct {
 
 // EnsureHomeLayout moves the pre-gateway/ layout into the current one:
 //
-//	common/auth.json       -> gateway/host/auth.json
-//	common/tokens.json     -> gateway/host/tokens.json
-//	common/config.json     -> gateway/host/config.json
-//	shell.json             -> gateway/host/runtime.json
-//	common/gateways.json   -> gateway/client/gateways.json
-//	common/acp.json        -> gateway/client/acp.json
+//	common/auth.json       -> gateway/inbound/auth.json
+//	common/tokens.json     -> gateway/inbound/tokens.json
+//	common/config.json     -> gateway/inbound/config.json
+//	shell.json             -> gateway/inbound/runtime.json
+//	common/gateways.json   -> gateway/outbound/gateways.json
+//	common/acp.json        -> gateway/outbound/acp.json
 //	common/onboarding.json -> common/webui/onboarding.json
 //	niq.log                -> logs/niq.log
 //	update-check.json      -> cache/update-check.json
@@ -36,12 +36,12 @@ func EnsureHomeLayout() error {
 	root := Root()
 	common := filepath.Join(root, "common")
 	moves := []legacyMove{
-		{old: filepath.Join(common, "auth.json"), new: filepath.Join(root, "gateway", "host", "auth.json"), mode: 0o600},
-		{old: filepath.Join(common, "tokens.json"), new: filepath.Join(root, "gateway", "host", "tokens.json"), mode: 0o600},
-		{old: filepath.Join(common, "config.json"), new: filepath.Join(root, "gateway", "host", "config.json"), mode: 0o600},
-		{old: filepath.Join(root, "shell.json"), new: filepath.Join(root, "gateway", "host", "runtime.json"), mode: 0o600},
-		{old: filepath.Join(common, "gateways.json"), new: filepath.Join(root, "gateway", "client", "gateways.json"), mode: 0o600},
-		{old: filepath.Join(common, "acp.json"), new: filepath.Join(root, "gateway", "client", "acp.json"), mode: 0o600},
+		{old: filepath.Join(common, "auth.json"), new: filepath.Join(root, "gateway", "inbound", "auth.json"), mode: 0o600},
+		{old: filepath.Join(common, "tokens.json"), new: filepath.Join(root, "gateway", "inbound", "tokens.json"), mode: 0o600},
+		{old: filepath.Join(common, "config.json"), new: filepath.Join(root, "gateway", "inbound", "config.json"), mode: 0o600},
+		{old: filepath.Join(root, "shell.json"), new: filepath.Join(root, "gateway", "inbound", "runtime.json"), mode: 0o600},
+		{old: filepath.Join(common, "gateways.json"), new: filepath.Join(root, "gateway", "outbound", "gateways.json"), mode: 0o600},
+		{old: filepath.Join(common, "acp.json"), new: filepath.Join(root, "gateway", "outbound", "acp.json"), mode: 0o600},
 		{old: filepath.Join(common, "onboarding.json"), new: filepath.Join(root, "common", "webui", "onboarding.json"), mode: 0o600},
 		{old: filepath.Join(root, "niq.log"), new: filepath.Join(root, "logs", "niq.log"), mode: 0o644},
 		{old: filepath.Join(root, "update-check.json"), new: filepath.Join(root, "cache", "update-check.json"), mode: 0o600},
@@ -61,7 +61,7 @@ func EnsureHomeLayout() error {
 			continue
 		}
 		dirMode := os.FileMode(0o755)
-		if filepath.Base(filepath.Dir(mv.new)) == "client" || filepath.Base(filepath.Dir(mv.new)) == "host" {
+		if base := filepath.Base(filepath.Dir(mv.new)); base == "outbound" || base == "inbound" {
 			dirMode = 0o700
 		}
 		if err := os.MkdirAll(filepath.Dir(mv.new), dirMode); err != nil {

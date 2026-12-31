@@ -2,10 +2,12 @@
 
 `host` is the bus-facing worker that owns other workers' lifecycles. It handles
 the protocol — validate a tool call, shape the reply — and forwards every
-operation to an injected `worker.Backend`. It knows nothing about how a type
-is built, where manifests live, or how a process is launched: that is the
-deployment form's backend. Its only job is lifecycle and declaration edits; the
-fleet roster deliberately lives elsewhere.
+operation to two injected shared controllers: `worker.ManifestController` for
+declarations and `worker.LifecycleController` for runtime lifecycle. It knows
+nothing about how a type is built, where manifests live, or how a process is
+launched: those are deployment implementations. Its only job is protocol
+composition over declarations and lifecycle; the fleet roster deliberately
+lives elsewhere.
 
 ## The shape
 
@@ -47,7 +49,7 @@ Three placements decide who owns the lifecycle:
   declares it and issues an identity, launching nothing.
 
 ```go
-h := host.New(host.Config{ID: "host", Bus: ch, Engine: backend})
+h := host.New(host.Config{ID: "host", Bus: ch, Manifest: manifests, Lifecycle: lifecycle})
 // peer: event.New(host.TypeSpawn, "reason",
 //     map[string]any{"type": "reason", "id": "analyst", "params": map[string]any{"goal": "..."}})
 ```
@@ -69,16 +71,16 @@ h := host.New(host.Config{ID: "host", Bus: ch, Engine: backend})
 ## Place in the ladder
 
 A `workers` product: it embeds `baseworker.BaseWorker`, gets `ID`/`Bus`/`Params`
-and the `worker.Backend` injected via `Config`, and imports only `itfs` and
-`kit`. Because the backend is the sole dependency, another placement set or a
-distributed scheduler swaps the backend and leaves host untouched. It is stateless
-(`Snapshot`/`Restore` are no-ops — the backend owns recovered lifecycle state).
+and the two shared controllers injected via `Config`, and imports only `itfs` and
+`kit`. Deployment forms provide different controller implementations behind the
+same contracts, leaving host untouched. It is stateless (`Snapshot`/`Restore`
+are no-ops — the controllers own recovered lifecycle state).
 
 ## Files
 
 | File | Responsibility |
 |---|---|
-| `worker.go` | `HostWorker` + `Config`/`Engine`; lifecycle and the event loop (`watch`/`process`, including best-effort `request.cancel` logging) |
+| `worker.go` | `HostWorker` + `Config`/`Manifest`/`Lifecycle`; protocol composition and the event loop (`watch`/`process`, including best-effort `request.cancel` logging) |
 | `tools.go` | the seven tool event types, `registerExtensions`, the argument lifts (`liftDisplayMeta` / `liftPlacement` / `liftACL` / `takeParams`) and the per-tool handlers |
 | `readme.go` | `worker.readme` registration and the `hostReadme` guide |
 | `notes.go` | the per-capability notes rendered by `discover({cap:…})` (`spawn`, lifecycle verbs, `update`, `archive`) |

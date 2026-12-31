@@ -13,7 +13,9 @@ import it.
 `Event` is the unit. It carries its own `ID` (a time-ordered UUIDv7), a `Type`,
 the source `WorkerId`, an optional `TargetWorkerID` for directed sends, a
 `RequestId` for request/reply pairing, the `Payload`, plus `TraceID`, `Transient`,
-`ExcludeWorkerID`, and `Recipients` (filled in by the engine while routing).
+`ExcludeWorkerID`, `Recipients` (filled in by the engine while routing),
+`ExpiresAt` (Unix ms freshness deadline; 0 = never) and `Attempt` (delivery attempt,
+0/unset = first; `RequestId` stays stable across retries).
 `event.New` stamps the defaults, including `SpecVersion` and `StatusCreated`;
 `CanonicalizePayload` rewrites the payload to a JSON-generic tree so an in-process
 event and a transport-decoded one reach a consumer in the same shape.
@@ -29,13 +31,14 @@ Worker-specific families such as
 them.
 
 Two pattern types describe grants. `EventPattern` says what a worker receives:
-a type rule plus an optional source restriction, with `Matches` and
-`UnrestrictedSource`. `PublishPattern` says what a worker may publish:
-`MatchesType`, `SendAllowed(type, target)` and `BroadcastAllowed(type)`, where a
-broadcast is allowed only by an unrestricted (`Target: "*"`) grant.
-`PatternMatches` is the single matcher both use: `"*"`, exact, and `"Prefix.*"`
-(which also matches the bare prefix). An empty pattern matches nothing, so a
-misconfigured subscription fails closed.
+a type rule plus an optional source restriction. `PublishPattern` says what a
+worker may publish: a type rule plus an optional target restriction. They are
+value types only: the matching and coverage rules live in `core/kit/helper`
+(`PatternMatches`, `EventPatternMatches`, `PublishPatternSendAllowed`,
+`PublishPatternBroadcastAllowed`, `EventPatternCovers`), so this contract package
+stays interfaces and value types. `"*"`, exact, and `"Prefix.*"` (which also
+matches the bare prefix) are the type syntax; an empty pattern matches nothing,
+so a misconfigured subscription fails closed.
 
 Replies follow one convention. A request carries `RequestId`; the responder
 echoes it on a `request.*` event. `ReplyValue` returns the payload itself for an
@@ -61,9 +64,10 @@ and there is no event-specific behaviour for `reason.*` domains.
 
 ## Place in the ladder
 
-`event` is an `itfs` package: interfaces, value types and pure helpers over
-them. The only concrete code is value-level (`New`, `CanonicalizePayload`,
-`PatternMatches`, `ReplyValue`/`ReplyText`) — no IO and no routing. Its
+`event` is an `itfs` package: interfaces and value types only. Value-level code
+here is limited to construction/serialization (`New`, `CanonicalizePayload`,
+`ReplyValue`/`ReplyText`, pattern JSON decoding) — no IO and no routing. Pattern
+matching/coverage rules live one layer up in `core/kit/helper`. Its
 implementations sit above: `runtime/eventbus.MemoryEventStore` and the SQLite
 store in `app/standalone/store/event` satisfy `AppendStore`/`EventStore`;
 `core/itfs/bus` embeds the patterns in `Identity`.

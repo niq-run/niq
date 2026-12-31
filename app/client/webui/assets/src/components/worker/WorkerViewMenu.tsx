@@ -5,7 +5,7 @@ import { useI18n } from '../../i18n'
 import { cloneWorkerFilter, workerFiltersEqual, type WorkerFilter, type WorkerSelectMode, type SavedWorkerView } from '../../workerSelectorPrefs'
 import TagFilterDropdown from '../ui/TagFilterDropdown'
 import SegmentedControl from '../ui/SegmentedControl'
-import type { WorkerGrouping, WorkerRowAux, WorkerSortMode } from '../../workerSelectorPrefs'
+import type { WorkerGrouping, WorkerRowAux, WorkerRowAuxAlign, WorkerRowLayout, WorkerSortMode } from '../../workerSelectorPrefs'
 
 interface WorkerViewMenuProps {
   anchor: DOMRect
@@ -150,8 +150,18 @@ export default function WorkerViewMenu({
     setM: (next: WorkerSelectMode) => void,
   ) => {
     const grp: WorkerGrouping = f.groupBy ?? 'none'
+    const showWorkspaceBranch = f.showWorkspaceBranch !== false
     const sortBy: WorkerSortMode = f.sortBy === 'active' ? 'active' : 'manual'
     const rowAux: WorkerRowAux = f.rowAux === 'id' || f.rowAux === 'active' ? f.rowAux : 'none'
+    const rowLayout: WorkerRowLayout = f.rowLayout === 'single' ? 'single' : 'double'
+    const rowAuxLeft: WorkerRowAux = f.rowAuxLeft === 'none' || f.rowAuxLeft === 'active' ? f.rowAuxLeft : 'id'
+    const rowAuxRight: WorkerRowAux = f.rowAuxRight === 'none' || f.rowAuxRight === 'id' ? f.rowAuxRight : 'active'
+    const rowAuxAlign: WorkerRowAuxAlign = f.rowAuxAlign === 'left' ? 'left' : 'ends'
+    const auxOptions: { value: WorkerRowAux; label: string }[] = [
+      { value: 'none', label: t('sidebar.workerSelector.aux.none') },
+      { value: 'id', label: t('sidebar.workerSelector.aux.id') },
+      { value: 'active', label: t('sidebar.workerSelector.aux.active') },
+    ]
     const sectionLabel: CSSProperties = {
       display: 'block', fontSize: fontSizes.xs, color: colors.textDimmed, marginBottom: 5,
     }
@@ -188,6 +198,21 @@ export default function WorkerViewMenu({
               {t('sidebar.workerSelector.groupBy.tagHint')}
             </div>
           )}
+          {grp === 'workspace' && (
+            <div style={{ marginTop: 8 }}>
+              <label style={sectionLabel}>{t('sidebar.workerSelector.workspaceBranch.label')}</label>
+              <SegmentedControl<'show' | 'hide'>
+                ariaLabel={t('sidebar.workerSelector.workspaceBranch.label')}
+                fill
+                value={showWorkspaceBranch ? 'show' : 'hide'}
+                onChange={(value) => setF({ ...f, showWorkspaceBranch: value === 'show' })}
+                options={[
+                  { value: 'show', label: t('sidebar.workerSelector.workspaceBranch.show') },
+                  { value: 'hide', label: t('sidebar.workerSelector.workspaceBranch.hide') },
+                ]}
+              />
+            </div>
+          )}
         </div>
         <div style={{ marginBottom: 12 }}>
           <label style={sectionLabel}>{t('sidebar.workerSelector.sort.label')}</label>
@@ -208,19 +233,66 @@ export default function WorkerViewMenu({
           )}
         </div>
         <div style={{ marginBottom: 12 }}>
-          <label style={sectionLabel}>{t('sidebar.workerSelector.aux.label')}</label>
-          <SegmentedControl<WorkerRowAux>
-            ariaLabel={t('sidebar.workerSelector.aux.label')}
+          <label style={sectionLabel}>{t('sidebar.workerSelector.rowLayout.label')}</label>
+          <SegmentedControl<WorkerRowLayout>
+            ariaLabel={t('sidebar.workerSelector.rowLayout.label')}
             fill
-            value={rowAux}
-            onChange={(value) => setF({ ...f, rowAux: value })}
+            value={rowLayout}
+            onChange={(value) => setF({ ...f, rowLayout: value })}
             options={[
-              { value: 'none', label: t('sidebar.workerSelector.aux.none') },
-              { value: 'id', label: t('sidebar.workerSelector.aux.id') },
-              { value: 'active', label: t('sidebar.workerSelector.aux.active') },
+              { value: 'single', label: t('sidebar.workerSelector.rowLayout.single') },
+              { value: 'double', label: t('sidebar.workerSelector.rowLayout.double') },
             ]}
           />
         </div>
+        {rowLayout === 'double' ? (
+          <>
+            <div style={{ marginBottom: 12 }}>
+              <label style={sectionLabel}>{t('sidebar.workerSelector.auxLeft.label')}</label>
+              <SegmentedControl<WorkerRowAux>
+                ariaLabel={t('sidebar.workerSelector.auxLeft.label')}
+                fill
+                value={rowAuxLeft}
+                onChange={(value) => setF({ ...f, rowAuxLeft: value })}
+                options={auxOptions}
+              />
+            </div>
+            <div style={{ marginBottom: 12 }}>
+              <label style={sectionLabel}>{t('sidebar.workerSelector.auxRight.label')}</label>
+              <SegmentedControl<WorkerRowAux>
+                ariaLabel={t('sidebar.workerSelector.auxRight.label')}
+                fill
+                value={rowAuxRight}
+                onChange={(value) => setF({ ...f, rowAuxRight: value })}
+                options={auxOptions}
+              />
+            </div>
+            <div style={{ marginBottom: 12 }}>
+              <label style={sectionLabel}>{t('sidebar.workerSelector.auxAlign.label')}</label>
+              <SegmentedControl<WorkerRowAuxAlign>
+                ariaLabel={t('sidebar.workerSelector.auxAlign.label')}
+                fill
+                value={rowAuxAlign}
+                onChange={(value) => setF({ ...f, rowAuxAlign: value })}
+                options={[
+                  { value: 'ends', label: t('sidebar.workerSelector.auxAlign.ends') },
+                  { value: 'left', label: t('sidebar.workerSelector.auxAlign.left') },
+                ]}
+              />
+            </div>
+          </>
+        ) : (
+          <div style={{ marginBottom: 12 }}>
+            <label style={sectionLabel}>{t('sidebar.workerSelector.aux.label')}</label>
+            <SegmentedControl<WorkerRowAux>
+              ariaLabel={t('sidebar.workerSelector.aux.label')}
+              fill
+              value={rowAux}
+              onChange={(value) => setF({ ...f, rowAux: value })}
+              options={auxOptions}
+            />
+          </div>
+        )}
         <div style={{ marginBottom: 12 }}>
           <label style={sectionLabel}>{t('sidebar.workerSelector.online.label')}</label>
           <SegmentedControl
@@ -299,7 +371,10 @@ export default function WorkerViewMenu({
                 '--saved-view-border': selected ? colors.sidebarAccent : colors.border,
               } as CSSProperties}
             >
-              <div style={{ minWidth: 0 }}>
+              {/* A fixed 36px body (18px title + 2px gap + 16px description):
+                  views without a description keep the same row height and the
+                  title is vertically centred in that space. */}
+              <div style={{ minWidth: 0, minHeight: 36, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
                 <div style={{
                   fontSize: fontSizes.sm, fontWeight: 600, lineHeight: '18px',
                   color: selected ? colors.sidebarAccent : colors.text,

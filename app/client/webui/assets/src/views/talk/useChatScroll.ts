@@ -17,6 +17,11 @@ import { STREAM_LAYOUT_EVENT } from '../../services/streamSweep'
 // viewport: a flat 480px is most of a phone's height, so the smallest flick
 // already paged history in.
 const NEAR_TOP_PX = 480
+// A collapsed timeline can fit the viewport even after several history pages.
+// Fill a couple of pages automatically on a fresh scope so the first screen is
+// not left with only the initial 40-event probe; once the cap is reached the
+// explicit top control takes over for further pages.
+const INITIAL_AUTO_FILL_PAGES = 2
 
 // nearTopPx is how close to the top the next page is pulled in. Exported so the
 // events list uses the same distance.
@@ -85,6 +90,11 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
   const manualSeqRef = useRef(0)
   const holdManualSeqRef = useRef(0)
   const loadingRef = useRef(false)
+  // Initial short-timeline auto-fill: a fresh scope may pull a couple of pages
+  // while the collapsed timeline still fits; a manual load or a scope change
+  // ends/resets it.
+  const autoFillPagesRef = useRef(0)
+  const autoFillActiveRef = useRef(true)
   const markManual = useCallback(() => {
     manualRef.current = true
     manualSeqRef.current++
@@ -216,6 +226,8 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
     userMovedRef.current = false
     manualRef.current = false
     autoPagingHeldRef.current = false
+    autoFillPagesRef.current = 0
+    autoFillActiveRef.current = true
     holdManualSeqRef.current = manualSeqRef.current
     prependAnchorRef.current = null
     setManualLoad(false)
@@ -281,6 +293,13 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
       lastHeight = sc.scrollHeight
       lastClient = sc.clientHeight
       lastTail = pinnedTailRef.current
+      // A pending history anchor must also absorb layout changes that arrive
+      // outside a React commit — a lazily loaded code highlighter, diagram or
+      // image above the reader finishing after the page merged. The commit
+      // layout effect already ran for the page itself; without this the late
+      // growth above the anchor would shift the rows the reader is looking at.
+      const pendingAnchor = prependAnchorRef.current
+      if (pendingAnchor && !settleScrollAnchor(sc, pendingAnchor)) prependAnchorRef.current = null
       if (!prepended || !userMovedRef.current) pinIfFollowing()
     }
     raf = requestAnimationFrame(tick)
@@ -325,6 +344,10 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
   const firstBlockRef = useRef<Element | null>(null)
   const loadEarlier = useCallback(async (): Promise<boolean> => {
     if (loadingRef.current || !loadMoreRef.current || !hasOlderRef.current) return false
+    // An explicit request takes over from the initial auto-fill: each manual
+    // click should load exactly one page, not chain through the remaining
+    // automatic pages.
+    autoFillActiveRef.current = false
     loadingRef.current = true
     autoPagingHeldRef.current = true
     holdManualSeqRef.current = manualSeqRef.current
@@ -334,7 +357,9 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
       // onLoadMore resolves true only when it actually merged a page, so callers
       // (the header prev/next) can page until an older row exists or the store
       // ends. A void/Promise<void> provider just reports false.
-      return (await loadMoreRef.current()) === true
+      const loaded = (await loadMoreRef.current()) === true
+      if (!loaded) autoPagingHeldRef.current = false
+      return loaded
     } finally {
       loadingRef.current = false
       holdManualSeqRef.current = manualSeqRef.current
@@ -350,7 +375,11 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
   // cannot chain pages or drag the viewport around.
   const maybeLoadMore = () => {
     const sc = scrollRef.current
-    if (!sc || !loadMoreRef.current || loadingRef.current || !hasOlderRef.current) return
+    // A scope transition (empty events while the new history loads) can fire a
+    // scroll event when the old content is removed. Paging an empty timeline
+    // has no anchor; arming the one-page hold here would latch it and keep the
+    // newly arrived first page from auto-backfilling.
+    if (!sc || !loadMoreRef.current || loadingRef.current || !hasOlderRef.current || events.length === 0) return
     // A trim just dropped history on purpose; do not immediately page it back.
     // The exception is a trimmed window that does not even fill the screen (a
     // run that folds to one chip): leaving it that way would show blank space
@@ -358,18 +387,18 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
     if (trimSuppressRef.current && sc.scrollHeight > sc.clientHeight + 1) return
     const fits = sc.scrollHeight <= sc.clientHeight + 1
     const nearTop = sc.scrollTop <= nearTopPx(sc)
-    if (autoPagingHeldRef.current) {
-      // The previous page is done (or this is after a manual load): keep the
-      // viewport frozen. A timeline that fits the screen has no scrollbar to
-      // make another gesture, so offer the explicit control instead.
-      const blocks = sc.querySelector('[data-block-key]') !== null
-      setManualLoad(fits && blocks)
-      return
-    }
-    if (!fits) setManualLoad(false)
+    const initialFill = fits && autoFillActiveRef.current
+    const canAutoFill = initialFill && autoFillPagesRef.current < INITIAL_AUTO_FILL_PAGES
+    // A fitted timeline has no scrollbar to make a fresh gesture: auto-fill
+    // its first couple of pages, then leave the explicit top control for the
+    // rest instead of latching the one-page hold.
+    if (initialFill && !canAutoFill) return
+    if (autoPagingHeldRef.current && !canAutoFill) return
     if (!nearTop) return
     loadingRef.current = true
     autoPagingHeldRef.current = true
+    if (canAutoFill) autoFillPagesRef.current += 1
+    else autoFillActiveRef.current = false
     holdManualSeqRef.current = manualSeqRef.current
     setLoadingEarlier(true)
     captureTopAnchor()
@@ -378,7 +407,11 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
     // fresh reader gesture, and the loading indicator is cleared as soon as
     // the request settles (the loadingEarlier state update re-runs this layout
     // effect, where the hold branch can offer the manual control if needed).
-    void Promise.resolve(result).finally(() => {
+    // A request that loaded nothing (empty/stale timeline, scope switched) did
+    // not consume the gesture, so release the hold instead of latching it.
+    void Promise.resolve(result).then((loaded) => {
+      if (!loaded) autoPagingHeldRef.current = false
+    }).finally(() => {
       loadingRef.current = false
       holdManualSeqRef.current = manualSeqRef.current
       setLoadingEarlier(false)
@@ -506,8 +539,11 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
   useLayoutEffect(() => {
     const len = events.length
     const last = events[len - 1]?.id
-    if (len === 0) trimSuppressRef.current = false
-    else if (len < prevEventsLenRef.current && last === prevEventsLastRef.current) trimSuppressRef.current = true
+    if (len === 0) {
+      trimSuppressRef.current = false
+      autoFillPagesRef.current = 0
+      autoFillActiveRef.current = true
+    } else if (len < prevEventsLenRef.current && last === prevEventsLastRef.current) trimSuppressRef.current = true
     prevEventsLenRef.current = len
     prevEventsLastRef.current = last
   })
@@ -517,6 +553,12 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
   // shorter than the screen never scrolls at all. Ordered after the anchor so a
   // pending prepend is settled before a new one is captured.
   useLayoutEffect(() => {
+    const sc = scrollRef.current
+    if (sc) {
+      const fits = sc.scrollHeight <= sc.clientHeight + 1
+      const blocks = sc.querySelector('[data-block-key]') !== null
+      setManualLoad(fits && blocks)
+    }
     if (events.length > 0) maybeLoadMoreRef.current?.()
   })
 
@@ -543,10 +585,21 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
   useEffect(() => {
     const el = scrollRef.current
     if (!el) return
-    const onStreamLayout = () => {
+    const onStreamLayout = (e: Event) => {
       if (atBottomRef.current && !manualRef.current) {
-        el.scrollTop = el.scrollHeight
-        lastScrollTopRef.current = el.scrollTop
+        // A height-growth emitter tells us its delta: advancing scrollTop by
+        // that exact amount keeps the bottom pinned without a synchronous
+        // scrollHeight read after every per-frame height write. Events without
+        // a delta (a commit settling, a replacement) still pin to the real end.
+        const growth = (e as CustomEvent<number | undefined>).detail
+        if (typeof growth === 'number' && growth > 0) {
+          const next = lastScrollTopRef.current + growth
+          el.scrollTop = next
+          lastScrollTopRef.current = next
+        } else {
+          el.scrollTop = el.scrollHeight
+          lastScrollTopRef.current = el.scrollTop
+        }
       } else {
         setFollow(isAtEnd(el))
       }

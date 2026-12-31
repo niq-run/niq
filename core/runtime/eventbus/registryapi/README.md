@@ -1,6 +1,6 @@
 # registryapi — the HTTP face of the identity registry
 
-`registryapi` exposes a `corebus.IdentityRegistry` over HTTP so an external
+`registryapi` exposes a runtime `eventbus.IdentityTable` over HTTP so an external
 control-plane tool can register, look up, and revoke worker identities without
 linking the Go packages. It is the documented home for identity registration
 before a worker connects: the TypeScript worker SDK, for example, sends `send`/
@@ -22,7 +22,7 @@ are mounted on a `net/http.ServeMux`:
 | `DELETE /api/v1/identities/{id}` | `registry.Revoke`; 404 if absent |
 | `GET/POST /api/v1/keys` | list / mint an API key (loopback only) |
 
-A registration body is `{worker_id, credential, publish_allow, subscribe_allow}`.
+A registration body is `{worker_id, publish_allow, subscribe_allow}`; credentials belong to `IdentityController.IssueCredential`, not this runtime table API.
 Omitted allow lists default to `"*"` (`event.NewPublishPattern("*")` and
 `event.EventPattern{Type: "*"}`), on the reasoning that external workers declare
 event vocabularies unknown to this repo, the call is authenticated, and the control
@@ -41,6 +41,5 @@ It is a thin transport over the registry it is handed: it does not own persisten
 (the registry does) or decide grants policy (the caller does), and it is `runtime`
 like its siblings — it imports `itfs` and is consumed by external tools, not by
 workers. Two honest limits: nothing in this repo's Go tree imports the package
-today (the standalone assembly registers identities through `busctl` and the
-in-process listener directly), and the list handler is a stub that returns an
+today (the standalone assembly is being moved to its local `IdentityController` implementation and the in-process listener), and the list handler is a stub that returns an
 empty `identities` array rather than enumerating the registry.

@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"github.com/niq-run/niq/app/standalone/credentials"
+	"github.com/niq-run/niq/app/standalone/gateway/auth"
 	"github.com/niq-run/niq/app/standalone/store"
 	"github.com/niq-run/niq/app/standalone/store/migrate"
 	"github.com/niq-run/niq/app/standalone/template"
@@ -82,20 +83,22 @@ func Run(opts Options) error {
 	for _, m := range opts.UI {
 		c.Mount(m)
 	}
-	// API tokens for programmatic callers: loaded before the auth decision so
-	// a token-only deployment counts as "authenticated" and silences the
-	// exposed-bind warning.
-	tokens, err := LoadTokenStore(store.TokensPath())
+	// Credential module: client.json (basic + token) and worker.json (external
+	// worker credentials) share one store. It is loaded before the auth
+	// decision so a token-only deployment counts as authenticated.
+	authStore, err := auth.Open(store.ClientCredentialsPath(), store.WorkerCredentialsPath())
 	if err != nil {
-		log.Printf("[gateway] load token store: %v", err)
+		log.Printf("[gateway] open credential store: %v", err)
+	} else {
+		c.SetAuthStore(authStore)
+		c.SetTokenStore(NewTokenStore(authStore))
 	}
-	c.SetTokenStore(tokens)
 
-	if user, pass, enabled, warning := StartupAuth(opts.Addr, opts.Auth, store.AuthConfigPath()); enabled {
+	if user, pass, enabled, warning := StartupAuth(opts.Addr, opts.Auth, store.ClientCredentialsPath()); enabled {
 		c.SetBasicAuth(user, pass)
 		log.Printf("[gateway] WebUI remote access protected with basic auth (localhost stays open)")
 	} else if warning != "" {
-		if tokens.Len() > 0 {
+		if c.tokens != nil && c.tokens.Len() > 0 {
 			// Bearer tokens protect remote callers; the warning below only
 			// knows about basic auth.
 			log.Printf("[gateway] WebUI remote access protected with API tokens (localhost stays open)")
@@ -126,9 +129,9 @@ type Gateway struct {
 
 	// proxy serves /p/<id>/* from each project's own loopback WebUI.
 	proxy *httputil.ReverseProxy
-	// busProxy serves /p/<id>/bus/* from the project's own bus port. It is a
-	// second origin for remote workers, exempt from basic auth because the bus
-	// carries its own token.
+	// busProxy serves /p/<id>/bus/* from the project's own loopback bus port.
+	// It authenticates the external worker credential at the gateway and injects
+	// the verified worker id into the trusted upstream request.
 	busProxy *httputil.ReverseProxy
 
 	// ui is the mount table filled by the composition root (see Mount).
@@ -142,9 +145,13 @@ type Gateway struct {
 	authUser string // basic-auth user for non-loopback access ("" = disabled)
 	authPass string
 
-	// tokens holds the named API credentials programmatic callers present as
-	// Bearer tokens. nil or empty means no token is configured.
-	tokens *TokenStore
+	// credAuth is the single credential module (client.json + worker.json).
+	// tokens is a compatibility view over its token kind.
+	credAuth *auth.Store
+	tokens   *TokenStore
+
+	workerSessionsMu sync.Mutex
+	workerSessions   map[*workerSession]struct{}
 
 	// creds is the shared credential store this plane manages. It lives at the
 	// standalone layer because credentials are a user resource, not a project
@@ -159,17 +166,17 @@ func New(addr string) *Gateway {
 	if addr == "" {
 		addr = "127.0.0.1:9527"
 	}
-	c := &Gateway{addr: addr, creds: credentials.New(store.SecretsDir())}
+	c := &Gateway{addr: addr, creds: credentials.New(store.SecretsDir()), workerSessions: map[*workerSession]struct{}{}}
 	c.proxy = c.newProjectProxy()
 	c.busProxy = c.newBusProxy()
 	return c
 }
 
 // isBusRequest reports whether a request targets a project's bus proxy
-// (/p/{id}/bus/...). Those requests authenticate with the bus's own token, so
-// the gateway's basic auth must not demand a second, unrelated credential.
-// The check is exact about the segment position: /p/<id>/api/bus/... is NOT a
-// bus request.
+// (/p/{id}/bus/...). Those requests authenticate with the worker credential in
+// handleBusProxy, so the client gate must not demand a second credential. The
+// check is exact about the segment position: /p/<id>/api/bus/... is NOT a bus
+// request.
 func isBusRequest(r *stdhttp.Request) bool {
 	rest := strings.TrimPrefix(r.URL.Path, projectPrefix)
 	parts := strings.SplitN(rest, "/", 3)
@@ -189,6 +196,31 @@ func (c *Gateway) SetBasicAuth(user, pass string) {
 // token instead of the shared password.
 func (c *Gateway) SetTokenStore(tokens *TokenStore) {
 	c.tokens = tokens
+	if tokens != nil && c.credAuth == nil {
+		c.credAuth = tokens.Store()
+	}
+}
+
+// SetAuthStore installs the shared credential module.
+func (c *Gateway) SetAuthStore(st *auth.Store) {
+	c.credAuth = st
+}
+
+// credentials returns the credential module, opening the default files lazily
+// when a test constructs Gateway directly without Run.
+func (c *Gateway) credentials() (*auth.Store, error) {
+	if c.credAuth != nil {
+		return c.credAuth, nil
+	}
+	st, err := auth.Open(store.ClientCredentialsPath(), store.WorkerCredentialsPath())
+	if err != nil {
+		return nil, err
+	}
+	c.credAuth = st
+	if c.tokens == nil {
+		c.tokens = NewTokenStore(st)
+	}
+	return st, nil
 }
 
 // PortInUseError reports that the listen address is already taken. The
@@ -280,6 +312,16 @@ func (c *Gateway) Start(ctx context.Context) error {
 	mux.HandleFunc("POST /api/projects/{id}/start", c.handleStartProject)
 	mux.HandleFunc("POST /api/projects/{id}/stop", c.handleStopProject)
 	mux.HandleFunc("POST /api/projects/{id}/restart", c.handleRestartProject)
+
+	// Credential control plane. The client API is authenticated by the outer
+	// gate (loopback bypass included); the internal API is loopback-only and
+	// exists for local project processes to provision worker credentials.
+	mux.HandleFunc("GET /api/projects/{id}/worker-credentials", c.handleListWorkerCredentials)
+	mux.HandleFunc("POST /api/projects/{id}/worker-credentials", c.handleIssueWorkerCredential)
+	mux.HandleFunc("DELETE /api/projects/{id}/worker-credentials/{credentialID}", c.handleRevokeWorkerCredential)
+	mux.HandleFunc("DELETE /api/projects/{id}/worker-credentials", c.handleRevokeWorkerCredential)
+	mux.HandleFunc("POST /internal/projects/{id}/worker-credentials", c.handleInternalIssueWorkerCredential)
+	mux.HandleFunc("POST /internal/projects/{id}/worker-credentials/revoke", c.handleInternalRevokeWorkerCredential)
 
 	// Project WebUIs are reached through the control plane (the only exposed
 	// port): /p/<id>/... is served from that project's own loopback WebUI.

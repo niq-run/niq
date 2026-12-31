@@ -51,10 +51,10 @@ func newTestRegistry(t *testing.T) *FileIdentityRegistry {
 func TestFileIdentityRegistryLifecycle(t *testing.T) {
 	r := newTestRegistry(t)
 
-	if err := r.Register(bus.Identity{WorkerID: "b", Credential: "x"}); err != nil {
+	if err := r.Register(bus.Identity{WorkerID: "b"}); err != nil {
 		t.Fatalf("register: %v", err)
 	}
-	if err := r.Register(bus.Identity{WorkerID: "a", Credential: "y"}); err != nil {
+	if err := r.Register(bus.Identity{WorkerID: "a"}); err != nil {
 		t.Fatalf("register: %v", err)
 	}
 

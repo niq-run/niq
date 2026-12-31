@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useLayoutEffect, useMemo, useCallback, type CSSProperties } from 'react'
+import { memo, useState, useRef, useEffect, useLayoutEffect, useMemo, useCallback, type CSSProperties } from 'react'
 import { useTheme, fontSizes, POPUP_RADIUS } from '../../theme'
 import { useI18n } from '../../i18n'
 import PickerDropdown, { type PickerOption } from '../ui/PickerDropdown'
@@ -20,14 +20,22 @@ import { prefetchPrograms, programEntry, useProgramsVersion } from '../../servic
 import { registerReference, type ReferenceInfo } from '../../services/references'
 import { isDesktopShell, readDesktopPaste } from '../../services/desktop'
 import { getProjectStorage, setProjectStorage, useProjectScope } from '../../services/projectStorage'
+import { lastInputModality } from '../../services/inputModality'
 import { TALK_COMPOSER_EDITOR_H } from '../../layoutMetrics'
 import { isReasonFamilyType, isTalkPartnerType, REASONING_EFFORTS, type ProgramInfo, type ProviderListResult, type StagedAttachment, type WorkerContextStatus, type WorkerDetailTab, type WorkerInfo, type WorkerSkill } from '../../types'
 import type { RoundUsagePoint, UsageMeta } from './talk-utils'
 import { mentionsIn, leadingMentions, mergeTargets, mentionName, mentionSpellings } from './talk-utils'
+import { detectComposerTrigger, type ComposerEdit } from './composerTriggers'
 import { showChipHover, hideChipHover, imageHoverContent, fileHoverContent } from './placeholderChipStyle'
 
+// Commands typed with a leading "/" are control events or canned inputs, not
+// draft text.
+export type SlashCommand = 'stop' | 'compact' | 'continue'
+
+
 // Attachment limits: images ride inline as base64, files go through
-// /api/upload and only their path enters the input.
+// /api/upload and only their path enters the message content; the draft
+// carries an inline reference token for both.
 const MAX_ATTACHMENTS = 4
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024
 // Images above this edge length are downscaled before embedding — the
@@ -248,10 +256,13 @@ interface TalkInputProps {
   // Refresh the worker list after the picker's sleep/wake action (a suspend or
   // resume over the bus), so the rows re-derive from the new lifecycle state.
   onRefreshWorkers?: () => void
+  // A "/" command chosen from the slash menu: dispatch the event instead of
+  // sending draft text.
+  onSlashCommand?: (command: SlashCommand) => void
 }
 
-export default function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbort, onModeChange, workers, archived, mentionKey, targets, onTargetsChange, isMobile, attachments, onAttachmentsChange, onFocus, contentWidth, singleSelect = false, fixedWorker, onOpenDetail, roundUsages, promptTarget = false, onTargetPrompt, promptChoices, onRefreshWorkers }: TalkInputProps) {
-  const { colors } = useTheme()
+function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbort, onModeChange, workers, archived, mentionKey, targets, onTargetsChange, isMobile, attachments, onAttachmentsChange, onFocus, contentWidth, singleSelect = false, fixedWorker, onOpenDetail, roundUsages, promptTarget = false, onTargetPrompt, promptChoices, onRefreshWorkers, onSlashCommand }: TalkInputProps) {
+  const { colors, inputBg } = useTheme()
   const { t } = useI18n()
   const composerRef = useRef<MarkdownComposerHandle>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -285,6 +296,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     setTargetPrompt(true)
     setPickerFor('target')
     setPickerQuery('')
+    setMentionIndex(lastInputModality() === 'keyboard' ? 0 : -1)
     const caret = composerRef.current?.getCaretRect(input.length)
     if (caret) setPickerAnchor({ left: caret.left, top: caret.top, bottom: caret.bottom, above: false })
     setPickerOpen(true)
@@ -300,27 +312,44 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
   }, [targetPrompt, pickerOpen, onTargetPrompt])
   const [mentionIndex, setMentionIndex] = useState(0)
   // ── Slash command menu (generic multi-level dropdown) ──
-  // Opens from a "/" typed in the draft (source 'slash', anchored beside the
-  // slash token) or from the Skill button (source 'button', anchored to the
-  // button). `menuPath` is the path into the slash command tree:
-  //   []                                     slash root: pick skill or program
+  // Opens only from the "发送指令" button (source 'button', anchored above
+  // the button just like the @ mention picker). `menuPath` is the path into
+  // the command menu:
+  //   []                                     slash root: direct commands
   //   ['experience']                         experience page (button opens here)
   //   ['experience', 'skills']               pick a workspace worker
   //   ['experience', 'skills', workerId]     pick one of that worker's skills
   //   ['experience', 'programs']             pick a slash-name program group
   //   ['experience', 'programs', groupKey]   pick a program in that group
-  // A pick on the leaf inserts the reference sentence as a placeholder chip,
-  // replacing the "/query" token when the menu was opened by typing "/".
+  // A root command dispatches an event when clicked.
+  // Experience leaves insert a reference sentence as a placeholder chip.
   const [menuOpen, setMenuOpen] = useState(false)
   const [menuSource, setMenuSource] = useState<'button' | 'slash'>('button')
   const [menuPath, setMenuPath] = useState<string[]>([])
   const [menuQuery, setMenuQuery] = useState('')
   const [menuIndex, setMenuIndex] = useState(0)
   const [slashAnchor, setSlashAnchor] = useState<SlashMenuAnchor | null>(null)
+
   // Re-render when a prefetched skill or program list arrives.
   const skillsVersion = useSkillsVersion()
   const programsVersion = useProgramsVersion()
   const [modeOpen, setModeOpen] = useState(false)
+  // Hover-to-open for the split send control's mode arrow (mouse only, like
+  // MenuButton): resting on the arrow opens the mode list, moving into the
+  // panel keeps it open, leaving both closes it after a short grace period.
+  // Touch keeps the click toggle.
+  const modeHoverClose = useRef(0)
+  const cancelModeHoverClose = useCallback(() => window.clearTimeout(modeHoverClose.current), [])
+  const scheduleModeHoverClose = useCallback(() => {
+    window.clearTimeout(modeHoverClose.current)
+    modeHoverClose.current = window.setTimeout(() => setModeOpen(false), 180)
+  }, [])
+  const openModeOnHover = (e: React.PointerEvent) => {
+    if (e.pointerType !== 'mouse') return
+    window.clearTimeout(modeHoverClose.current)
+    setModeOpen(true)
+  }
+  useEffect(() => () => window.clearTimeout(modeHoverClose.current), [])
   // Narrow composer: the action row never wraps. As width runs out the
   // controls fold into the "More" menu one at a time in their right-to-left
   // visual order: Stop, then Mention, then the context readout, then the
@@ -373,9 +402,10 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
   // Live drag state: the pointer position the drag started at and the box
   // height at that moment (the new height is derived from the pointer delta).
   const resizeRef = useRef<{ startY: number; startH: number; h: number } | null>(null)
-  // Highest image reference number handed out in this draft. Reset with the
-  // attachment list (a send clears both).
-  const imageSeqRef = useRef(0)
+  // Highest attachment reference number handed out in this draft. Images and
+  // files share the sequence so every staged chip has a unique #n, and both
+  // reset with the attachment list (a send clears both).
+  const attachSeqRef = useRef(0)
   // Running staged-attachment count (attachments.length is the prop, which
   // is stale inside an async addFiles loop — a folder drop must cap against
   // what's already committed, not the value at render time).
@@ -388,7 +418,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     lastPropCount.current = attachments.length
     stagedCountRef.current = attachments.length
     // A cleared list is a sent message: the next draft numbers from #1 again.
-    if (attachments.length === 0) imageSeqRef.current = 0
+    if (attachments.length === 0) attachSeqRef.current = 0
   }
 
   // Talk partners: workers that consume worker.input — reason, and niq bridges. These are the mentionable / targetable workers in the
@@ -482,13 +512,14 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     return { data: url2.split(',')[1] || '', mime: 'image/jpeg', bytes: Math.round((url2.length - url2.indexOf(',')) * 0.75) }
   }
 
-  // Next reference number for a staged image. The draft keeps a "[图片 #n]"
-  // token at the caret where the picture was pasted, and the chip above the box
-  // carries the same number, so several pictures stay tellable apart.
-  const nextImageNo = () => {
-    let max = imageSeqRef.current
-    for (const a of attachments) if (a.kind === 'image' && (a.n ?? 0) > max) max = a.n ?? 0
-    imageSeqRef.current = max + 1
+  // Next reference number for a staged attachment. The draft keeps a
+  // "[图片 #n]" / "[文件 #n]" token at the caret where it was pasted, and the
+  // chip above the box carries the same number, so several attachments stay
+  // tellable apart.
+  const nextAttachmentNo = () => {
+    let max = attachSeqRef.current
+    for (const a of attachments) if ((a.n ?? 0) > max) max = a.n ?? 0
+    attachSeqRef.current = max + 1
     return max + 1
   }
 
@@ -507,7 +538,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
             setAttachNote(t('talk.attach.tooLarge'))
             continue
           }
-          const n = nextImageNo()
+          const n = nextAttachmentNo()
           stage({ id: crypto.randomUUID(), kind: 'image', name: f.name, mime, data, size: bytes, n })
           // Leave the reference where the caret was: the picture itself lives in
           // the chip, the token marks its place in the sentence.
@@ -519,7 +550,11 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
         setUploading(n => n + 1)
         try {
           const res = await uploadFile(f)
-          stage({ id: crypto.randomUUID(), kind: 'file', name: res.name, path: res.path, size: res.size })
+          const n = nextAttachmentNo()
+          stage({ id: crypto.randomUUID(), kind: 'file', name: res.name, path: res.path, size: res.size, n })
+          // Leave the reference where the caret was, as for images: the file
+          // block carries the path, the token marks its place in the sentence.
+          composerRef.current?.insertText(t('talk.file.token', { n }) + ' ')
         } catch (e) {
           setAttachNote((e as Error)?.message || t('talk.attach.uploadFailed'))
         } finally {
@@ -533,10 +568,10 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     const gone = attachments.find(a => a.id === id)
     hideChipHover(undefined, true)
     onAttachmentsChange(prev => prev.filter(a => a.id !== id))
-    // Drop the draft's token with the chip, or the message would reference a
-    // picture it no longer carries.
-    if (gone?.kind === 'image' && gone.n) {
-      const token = t('talk.image.token', { n: gone.n })
+    // Drop the draft's token with the chip, or the message would reference an
+    // attachment it no longer carries.
+    if (gone?.n) {
+      const token = t(gone.kind === 'image' ? 'talk.image.token' : 'talk.file.token', { n: gone.n })
       if (input.includes(token)) {
         onInputChange(input.replace(token + ' ', '').replace(token, ''))
       }
@@ -545,37 +580,17 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     stagedCountRef.current = Math.max(0, stagedCountRef.current - 1)
   }
 
-  const handleChange = (val: string, cursorPos: number) => {
+  const handleChange = (val: string, cursorPos: number, edit?: ComposerEdit) => {
     if (collapsedToDefault) setCollapsedToDefault(false)
     onInputChange(val)
 
-    // Detect if we're typing an @mention. The token runs to the next space
-    // rather than over the id charset: a mention may be a display name (Chinese,
-    // punctuation), and only the pick's own name list can tell how much of it is
-    // the name.
-    const beforeCursor = val.slice(0, cursorPos)
-    // Typed "/" is just a character in the composer: the slash command line is
-    // an ex command (":" or "/") opened from normal mode, outside the input.
-    // The @ picker is the composer's one reference menu.
-    const atMatch = beforeCursor.match(/@([^\s@]*)$/)
-    // A complete mention spelling before the caret is an existing placeholder
-    // (or a token the user just finished typing), not a new query. Without
-    // this, deleting the space after an inserted @mention reopens the cascade
-    // seeded with the mention name; its auto-focused search box then steals
-    // subsequent Backspace presses and the user starts editing the overlay
-    // instead of deleting the draft.
-    const isCompleteMention = !!atMatch && mentionSpellingList.some(m => m.spell === atMatch[1])
-    // Keep the picker updating while the user is actively typing a token (so
-    // a short spelling that is also a prefix of a longer name doesn't close
-    // it); only a closed picker meeting a complete existing placeholder stays
-    // closed.
-    const activeTyping = pickerOpen && pickerFor === 'text'
-    if (atMatch && (!isCompleteMention || activeTyping)) {
+    // Menus open only when their trigger character is inserted by the user:
+    // restored drafts and text/menu changes after deleting do not re-trigger.
+    const trigger = detectComposerTrigger(val, cursorPos, edit)
+    if (trigger?.kind === 'mention') {
       if (menuOpen) closeSlashMenu()
-      // A fresh '@' starts a fresh cascade at the root, seeded with the query
-      // already typed after '@'; the picker owns its path/query from there.
       setPickerFor('text')
-      setPickerInitialQuery(atMatch[1].toLowerCase())
+      setPickerInitialQuery(trigger.query)
       setPickerKey((k) => k + 1)
       setPickerOpen(true)
       setMentionIndex(0)
@@ -588,6 +603,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
       }
     } else {
       setPickerOpen(false)
+      if (menuOpen && menuSource === 'slash') closeSlashMenu()
     }
   }
 
@@ -863,10 +879,13 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     setPickerAnchor({ left: r.left, top: r.top, bottom: r.bottom, above: true })
   }
 
-  const closePickerAndFocus = () => {
+  const closePicker = () => {
     setPickerOpen(false)
     setPickerQuery('')
     setMentionIndex(0)
+  }
+  const closePickerAndFocus = () => {
+    closePicker()
     requestAnimationFrame(() => composerRef.current?.focus())
   }
 
@@ -969,34 +988,32 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     setMenuIndex(0)
     setSlashAnchor(null)
   }
+  // The "发送指令" button opens the command menu, anchored above the trigger
+  // like the @ mention button's picker. A keyboard-initiated open highlights
+  // the first command; a mouse click leaves the list unselected until
+  // hover/arrow keys.
+  const openCommandButtonMenu = (rect: { left: number; top: number; bottom: number }) => {
+    setPickerOpen(false)
+    setPickerQuery('')
+    setMentionIndex(-1)
+    setModeOpen(false)
+    setMoreOpen(false)
+    setMenuSource('button')
+    setMenuPath([])
+    setMenuQuery('')
+    setMenuIndex(lastInputModality() === 'keyboard' ? 0 : -1)
+    setSlashAnchor({ left: rect.left, top: rect.top, bottom: rect.bottom })
+    setMenuOpen(true)
+  }
   // Escape inside the search box closes the menu and hands the keyboard back
   // to the composer, so typing continues where the user left off.
   const closeSlashMenuAndFocus = () => {
     closeSlashMenu()
     requestAnimationFrame(() => composerRef.current?.focus())
   }
-  // Empty Backspace at the root of a slash-triggered menu cancels the menu and
-  // removes the "/" token from the composer (a button-triggered menu has no
-  // token to remove, so it only closes and returns to the editor).
-  const dismissSlashMenuOnEmptyBackspace = () => {
-    if (menuSource === 'slash') {
-      const cursorPos = composerRef.current?.getCaret() ?? input.length
-      const before = input.slice(0, cursorPos)
-      const after = input.slice(cursorPos)
-      const m = before.match(/(^|\s)\/([^\s]*)$/)
-      if (m) {
-        const head = before.slice(0, (m.index ?? 0) + m[1].length)
-        onInputChange(head + after)
-        closeSlashMenu()
-        requestAnimationFrame(() => {
-          composerRef.current?.focus()
-          composerRef.current?.setCaret(head.length)
-        })
-        return
-      }
-    }
-    closeSlashMenuAndFocus()
-  }
+  // Empty Backspace at the root of the button-opened menu closes it and
+  // returns focus to the composer.
+  const dismissSlashMenuOnEmptyBackspace = closeSlashMenuAndFocus
 
   // Walk back one level of the command tree (never past its root). The slash
   // root shows skills and programs directly, so the first branch page backs
@@ -1111,13 +1128,18 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     fileInputRef.current?.click()
   }
 
+  // Menu commands dispatch immediately when clicked.
+  const runSlashCommand = (command: SlashCommand) => {
+    closeSlashMenuAndFocus()
+    onSlashCommand?.(command)
+  }
+
   const menuSelect = (id: string) => {
     if (menuPath.length === 0) {
-      // Slash root: skills, programs and attachments are the top level; there
-      // is no separate "experience" page on the slash popup.
-      if (id === 'attach') openAttachmentPicker()
-      else if (id === 'skills') openSkillPicker()
-      else if (id === 'programs') openProgramPicker()
+      // Slash root: direct control commands (events) and canned inputs.
+      if (id === 'command:continue') runSlashCommand('continue')
+      else if (id === 'command:stop') runSlashCommand('stop')
+      else if (id === 'command:compact') runSlashCommand('compact')
       return
     }
     if (menuPath[0] === 'experience' && menuPath.length === 1) {
@@ -1185,8 +1207,8 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
       getRow: (i) => document.querySelector<HTMLElement>(`[data-picker-idx="${i}"]`),
     })) return true
     if (e.key === 'Enter' || e.key === 'Tab') {
-      if (list.length > 0) {
-        const idx = Math.min(Math.max(mentionIndex, 0), list.length - 1)
+      if (list.length > 0 && mentionIndex >= 0) {
+        const idx = Math.min(mentionIndex, list.length - 1)
         commitPicker(list[idx].id, false)
         return true
       }
@@ -1267,9 +1289,9 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     }
     // Backspace on an empty draft walks up into the staged attachments: the
     // chips sit above the editor, so once there is no text left the key goes on
-    // into them (newest first), instead of doing nothing. A staged image's own
-    // "[Image #n]" reference token does not count as text.
-    const attachmentTokens = attachments.map(a => a.kind === 'image' && a.n ? t('talk.image.token', { n: a.n }) : '')
+    // into them (newest first), instead of doing nothing. A staged
+    // attachment's own "[Image #n]" / "[File #n]" token does not count as text.
+    const attachmentTokens = attachments.map(a => a.n ? t(a.kind === 'image' ? 'talk.image.token' : 'talk.file.token', { n: a.n }) : '')
     const draftText = attachmentTokens.reduce((s, tok) => (tok ? s.split(tok).join('') : s), input).trim()
     if (e.key === 'Backspace' && !composing && draftText === '' && attachments.length > 0) {
       removeAttachment(attachments[attachments.length - 1].id)
@@ -1329,13 +1351,13 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
   // while visible and remembered), so the same composer adapts to a wide view,
   // a half, or a third without a breakpoint.
   const collapseOrder = loneTarget
-    ? (ctxPercent !== null ? ['stop', 'mention', 'pct', 'model'] : ['stop', 'mention', 'model'])
-    : ['stop', 'mention']
+    ? (ctxPercent !== null ? ['command', 'mention', 'pct', 'model'] : ['command', 'mention', 'model'])
+    : ['command', 'mention']
   const isCollapsed = (key: string) => {
     const i = collapseOrder.indexOf(key)
     return i >= 0 && i < collapsedCount
   }
-  const hideStop = isCollapsed('stop')
+  const hideCommand = isCollapsed('command')
   const hideMention = isCollapsed('mention')
   const hidePct = isCollapsed('pct')
   const hideModel = isCollapsed('model')
@@ -1355,7 +1377,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     })
     const rowW = row.clientWidth
     if (rowW <= 0) return
-    const stopW = w.stop ?? 0
+    const commandW = w.command ?? 0
     const send = w.send ?? 0
     const more = w.more ?? 30
     const mentionW = w.mention ?? 0
@@ -1364,8 +1386,8 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     const pctW = w.pct ?? 0
     const chipW = w.chip ?? 0
     const order = loneTarget
-      ? (ctxPercent !== null ? ['stop', 'mention', 'pct', 'model'] : ['stop', 'mention', 'model'])
-      : ['stop', 'mention']
+      ? (ctxPercent !== null ? ['command', 'mention', 'pct', 'model'] : ['command', 'mention', 'model'])
+      : ['command', 'mention']
     const needFor = (n: number) => {
       const hidden = new Set(order.slice(0, n))
       let total = 0
@@ -1381,7 +1403,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
         items++
       }
       if (!hidden.has('mention')) { total += mentionW; items++ }
-      if (!hidden.has('stop')) { total += stopW; items++ }
+      if (!hidden.has('command')) { total += commandW; items++ }
       if (n > 0) { total += more; items++ }
       total += send
       items++
@@ -1523,21 +1545,6 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
   useEffect(() => {
     void prefetchPrograms()
   }, [])
-
-  // Keep the slash popup anchored if the window is resized while it is open.
-  useEffect(() => {
-    if (!menuOpen || menuSource !== 'slash') return
-    const reposition = () => {
-      const pos = composerRef.current?.getCaret() ?? input.length
-      const before = input.slice(0, pos)
-      const m = before.match(/(^|\s)\/([^\s]*)$/)
-      if (!m) return
-      const r = composerRef.current?.getCaretRect((m.index ?? 0) + m[1].length)
-      if (r) setSlashAnchor(r)
-    }
-    window.addEventListener('resize', reposition)
-    return () => window.removeEventListener('resize', reposition)
-  }, [menuOpen, menuSource, input])
 
   const menuQ = menuQuery.trim().toLowerCase()
   // At the worker level a query keeps a worker when it matches the worker
@@ -1768,22 +1775,50 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     return programDescendantMatches(menuQ)
   })
 
-  // The slash root adds an attachment entry beside skills and programs: both
-  // are ways to add a resource to the message. The Experience button's own
-  // menu keeps only skills/programs.
-  const attachOption: PickerOption = {
-    id: 'attach',
-    label: t('slash.attach'),
-    description: t('slash.attach.desc'),
-    hint: t('talk.attach.add'),
-  }
-  const attachMatches = !menuQ ||
-    attachOption.label.toLowerCase().includes(menuQ) ||
-    (attachOption.description ?? '').toLowerCase().includes(menuQ) ||
-    'attach'.includes(menuQ) || 'file'.includes(menuQ) || 'upload'.includes(menuQ)
-  // The @ picker now carries workers AND experience (skills/programs), so the
-  // slash root is only the attachment entry -- one reference namespace.
-  const slashRootOptions: PickerOption[] = attachMatches ? [attachOption] : []
+  // The slash root lists direct control commands. Resource references live
+  // in the @ picker (workers, skills, programs, attachments); these entries
+  // dispatch an event and never become draft text.
+  const slashCommands: Array<{
+    id: SlashCommand
+    label: string
+    sublabel: string
+    description: string
+    keywords: string
+  }> = [
+    {
+      id: 'continue',
+      label: t('slash.continue'),
+      sublabel: 'worker.input',
+      description: t('slash.continue.desc'),
+      keywords: 'continue resume 继续',
+    },
+    {
+      id: 'stop',
+      label: t('slash.stop'),
+      sublabel: 'worker.abort',
+      description: t('slash.stop.desc'),
+      keywords: 'stop abort 停止',
+    },
+    {
+      id: 'compact',
+      label: t('slash.compact'),
+      sublabel: 'context.compress',
+      description: t('slash.compact.desc'),
+      keywords: 'compact compress 压缩',
+    },
+  ]
+  const slashRootOptions: PickerOption[] = slashCommands
+    .filter(c => !menuQ
+      || c.label.toLowerCase().includes(menuQ)
+      || c.sublabel.toLowerCase().includes(menuQ)
+      || c.description.toLowerCase().includes(menuQ)
+      || c.keywords.toLowerCase().includes(menuQ))
+    .map(c => ({
+      id: 'command:' + c.id,
+      label: c.label,
+      sublabel: c.sublabel,
+      description: c.description,
+    }))
 
   const programEmptyMessage = (total: number) => {
     if (programsState.status === 'loading' || programsState.status === 'idle') return t('talk.program.loading')
@@ -1853,8 +1888,8 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     }
   }
   const menuOptionIds = menuPage.options.map(o => o.id)
-  const menuActiveIndex = menuOptionIds.length > 0
-    ? Math.min(Math.max(menuIndex, 0), menuOptionIds.length - 1)
+  const menuActiveIndex = menuOptionIds.length > 0 && menuIndex >= 0
+    ? Math.min(menuIndex, menuOptionIds.length - 1)
     : -1
   // Slash root ([]) shows skills/programs directly; the next page is two deep
   // (['experience', 'skills'|'programs']), so both sources allow back past 1.
@@ -1950,6 +1985,10 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
       : boxState.h === null
         ? null
         : Math.max(minEditorH, Math.min(boxState.h, maxBoxHeight()))
+  // While a drag is in flight the host is painted directly; if an unrelated
+  // render lands mid-drag, keep the in-flight height instead of snapping back
+  // to the pre-drag state.
+  const liveHeight = resizeRef.current ? resizeRef.current.h : boxH
   // The expand button is pointless once the box is already at least as tall
   // as the preset — expanding would shrink it. It stays visible while the
   // preset is on, so the box can be collapsed back.
@@ -1958,49 +1997,85 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
   // Drag the grip: the panel grows upward, so a pointer that moves up makes
   // the box taller. The start height is the textarea's measured height
   // (its natural 3-row size when no explicit height is set yet).
-  const startResize = (e: React.PointerEvent) => {
-    e.preventDefault()
-    // Capture the pointer so the drag survives leaving the grip (or the
-    // window) and cannot be stolen by a scroll gesture.
-    ;(e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId)
+  const startResize = (clientY: number) => {
+    // Pointer and mouse handlers can both fire for the same press; only one
+    // drag session may be active at a time.
+    if (resizeRef.current) return
+    // WKWebView's focused contenteditable makes live layout changes crawl in
+    // some conversations (seen in the desktop shell, not Safari); the same
+    // drag is smooth once the editor is blurred. Blur for the duration of the
+    // drag and put focus back when it ends.
+    const hadEditorFocus = editorStillFocused()
+    if (hadEditorFocus) blurComposer()
     const startH = composerRef.current?.getHeight() || MIN_BOX_H
-    resizeRef.current = { startY: e.clientY, startH, h: startH }
+    resizeRef.current = { startY: clientY, startH, h: startH }
     document.body.style.cursor = 'ns-resize'
     document.body.style.userSelect = 'none'
     // A plain click on the line must not count as a resize (or switch the box
     // out of auto/collapsed mode); only actual movement commits a height.
     let moved = false
-    const onMove = (ev: PointerEvent) => {
-      if (!moved && Math.abs(ev.clientY - e.clientY) < 3) return
+    let raf = 0
+    // Apply the live height straight to the composer host once per frame. A
+    // React setState per pointermove re-rendered this whole composer while the
+    // CodeMirror editor was focused, which made the drag crawl. The committed
+    // height is written once, on release.
+    const paintHeight = () => {
+      raf = 0
+      const st = resizeRef.current
+      if (st) composerRef.current?.setHeight(st.h)
+    }
+    const onMove = (ev: Event) => {
+      const y = (ev as MouseEvent).clientY
+      if (!moved && Math.abs(y - clientY) < 3) return
       moved = true
-      // The first real movement leaves the collapsed state.
-      setCollapsedToDefault(false)
       const st = resizeRef.current
       if (!st) return
-      const next = st.startH - (ev.clientY - st.startY)
-      const h = Math.round(Math.min(maxBoxHeight(), Math.max(minEditorH, next)))
-      // The dragged height is kept in the ref, not read back from state:
-      // the last pointermove's setState may not have flushed yet when the
-      // pointer is released.
-      st.h = h
-      // A drag sets the user's own height and leaves the expanded preset.
-      // Not persisted here — the drag writes to storage once, when the
-      // pointer is released.
-      saveBox({ h, expanded: false }, false)
+      const next = st.startH - (y - st.startY)
+      st.h = Math.round(Math.min(maxBoxHeight(), Math.max(minEditorH, next)))
+      if (!raf) raf = requestAnimationFrame(paintHeight)
     }
     const onUp = () => {
-      window.removeEventListener('pointermove', onMove)
-      window.removeEventListener('pointerup', onUp)
-      window.removeEventListener('pointercancel', onUp)
+      if (raf) cancelAnimationFrame(raf)
+      // Listen for both families: WKWebView can starve one stream while a
+      // contenteditable is focused, and a focused editor is exactly when the
+      // drag must still keep up. No setPointerCapture here — it is not needed
+      // with window capture listeners, and capture on the moving handle
+      // interacted badly with the focused WebKit editor.
+      window.removeEventListener('pointermove', onMove, true)
+      window.removeEventListener('mousemove', onMove, true)
+      window.removeEventListener('pointerup', onUp, true)
+      window.removeEventListener('mouseup', onUp, true)
+      window.removeEventListener('pointercancel', onUp, true)
+      window.removeEventListener('blur', onUp)
       document.body.style.cursor = ''
       document.body.style.userSelect = ''
-      // Persist the dragged height now that the drag is over.
       const st = resizeRef.current
-      if (moved && st) saveBox({ h: st.h, expanded: false })
+      resizeRef.current = null
+      if (moved && st) {
+        // A drag leaves the collapsed and expanded presets, then commits the
+        // final height in one render.
+        setCollapsedToDefault(false)
+        saveBox({ h: st.h, expanded: false })
+      }
+      if (hadEditorFocus) {
+        requestAnimationFrame(() => composerRef.current?.focus())
+      }
     }
-    window.addEventListener('pointermove', onMove)
-    window.addEventListener('pointerup', onUp)
-    window.addEventListener('pointercancel', onUp)
+    // Capture phase: runs before any handler on a focused editor can stop the
+    // event, so dragging the top border stays responsive while typing.
+    window.addEventListener('pointermove', onMove, true)
+    window.addEventListener('mousemove', onMove, true)
+    window.addEventListener('pointerup', onUp, true)
+    window.addEventListener('mouseup', onUp, true)
+    window.addEventListener('pointercancel', onUp, true)
+    window.addEventListener('blur', onUp)
+  }
+  const onResizeDown = (e: React.PointerEvent | React.MouseEvent) => {
+    e.preventDefault()
+    // The editor may be focused while dragging. Keep this press from reaching
+    // the editor/global handlers.
+    e.stopPropagation()
+    startResize(e.clientY)
   }
 
   // The expand button toggles the tall preset; collapsing returns the box to
@@ -2072,16 +2147,18 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
   const modelChip = loneTarget ? (
     // The model name and the context percentage sit flush (each control brings
     // its own padding); only the worker name keeps a gap before the model.
-    <div data-w="chip" style={{ position: 'relative', display: 'flex', alignItems: 'center', minWidth: 0, marginRight: 'auto', overflow: 'hidden' }}>
+    <div data-w="chip" style={{ position: 'relative', display: 'flex', alignItems: 'center', minWidth: 0, marginRight: 'auto', marginLeft: -8, overflow: 'hidden' }}>
       {/* No frame in single mode: the fixed target reads as a line of text.
           The worker name opens its detail overlay; the model name is the
-          provider/model/effort control. */}
+          provider/model/effort control. The -8px left offset cancels the
+          button's hover-band padding so the name stays flush with the editor
+          text column whether or not it is hovered. */}
       <span data-w="name" style={{ display: 'inline-flex', flexShrink: 0, minWidth: 0, marginRight: (!hideModel || (ctxPercent !== null && !hidePct)) ? 8 : 0 }}>
       <TextButton
         band
         onClick={(e) => { e.stopPropagation(); onOpenDetail?.(loneTarget) }}
         title={t('badge.menu.detail')}
-        style={{ color: colors.accent, whiteSpace: 'nowrap' }}
+        style={{ color: colors.accent, whiteSpace: 'nowrap', borderRadius: 'var(--niq-control-radius)' }}
       >
         @{nameOf(loneTarget)}
       </TextButton>
@@ -2097,6 +2174,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
             toggleModelOpen()
           }}
           title={t('talk.target.modelTooltip', { name: nameOf(loneTarget) })}
+          style={{ borderRadius: 'var(--niq-control-radius)' }}
         >
           {modelBusy && !modelInfo ? (
             <span className="niq-spinner" style={{ width: 11, height: 11, borderWidth: 1.5, borderColor: colors.textDimmed, borderTopColor: 'transparent' }} />
@@ -2162,7 +2240,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
             setCtxAnchor((prev) => prev ? null : { left: r.left, right: r.right, top: r.top, bottom: r.bottom })
           }}
           title={t('talk.usage.tooltipLast')}
-          style={{ fontVariantNumeric: 'tabular-nums' }}
+          style={{ fontVariantNumeric: 'tabular-nums', borderRadius: 'var(--niq-control-radius)' }}
         >
           {Math.round(ctxPercent)}%
         </TextButton>
@@ -2185,6 +2263,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     <div style={{ position: 'relative', display: 'flex', minWidth: 0, ...(isMobile ? { flexShrink: 1 } : { marginRight: 'auto' }) }}>
         <span
           data-w="chip"
+          data-picker-trigger="target"
           onClick={(e) => {
             e.stopPropagation()
             // The chip shows the whole recipient set, so the picker edits that
@@ -2192,7 +2271,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
             if (menuOpen) closeSlashMenu()
             setPickerFor('target')
             setPickerQuery('')
-            setMentionIndex(0)
+            setMentionIndex(-1)
             anchorAbove(e.currentTarget)
             setPickerOpen(v => !v)
           }}
@@ -2203,7 +2282,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
             display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: actionFont, lineHeight: '20px',
             color: recipients.length > 0 ? colors.accent : colors.textDimmed,
             border: '1px solid ' + (recipients.length > 0 ? colors.accentBorder : colors.border),
-            borderRadius: 4, padding: '4px 10px', cursor: 'pointer', userSelect: 'none',
+            borderRadius: 'var(--niq-control-radius)', padding: '4px 10px', cursor: 'pointer', userSelect: 'none',
             // A narrow pane squeezes the chip, never the controls beside it.
             minWidth: 0,
           }}
@@ -2221,7 +2300,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
                     key={id}
                     style={{
                       display: 'inline-flex', alignItems: 'center', gap: 1,
-                      background: colors.bgChip, borderRadius: 4, padding: '0 6px',
+                      background: colors.bgChip, borderRadius: 0, padding: '0 6px',
                       lineHeight: '18px', whiteSpace: 'nowrap',
                     }}
                   >
@@ -2246,7 +2325,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
               marginLeft: 6, minWidth: 0, flexShrink: 1,
               fontSize: actionFont, lineHeight: '20px',
               color: colors.warn,
-              border: '1px solid ' + colors.warn, borderRadius: 4,
+              border: '1px solid ' + colors.warn, borderRadius: 'var(--niq-control-radius)',
               padding: '4px 10px', userSelect: 'none',
             }}
           >
@@ -2282,9 +2361,13 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
         dragDepth.current = 0
         setDragging(false)
       }}
+      // The composer's controls share the global --niq-control-radius corner:
+      // real <button>s take it via [data-niq-sharp], and the span-based
+      // triggers set the same variable themselves.
+      data-niq-sharp=""
       // flexShrink 0: a taller input box takes its room from the message
       // list above, never from the input itself.
-      style={{ padding: isMobile ? '0 12px' : '0 24px', background: colors.inputBg, borderTop: '1px solid ' + colors.border, position: 'relative', flexShrink: 0, paddingBottom: 'calc(12px + env(safe-area-inset-bottom, 0px))', ...(dragging ? { outline: '2px dashed ' + colors.accent, outlineOffset: -2 } : {}) }}
+      style={{ padding: isMobile ? '0 12px' : '0 24px', background: inputBg, borderTop: '1px solid ' + colors.border, position: 'relative', flexShrink: 0, paddingBottom: 'calc(12px + env(safe-area-inset-bottom, 0px))', ...(dragging ? { outline: '2px dashed ' + colors.accent, outlineOffset: -2 } : {}) }}
     >
       {/* Drag overlay: a full-area hint shown while files hover over the
           input, so dropping is discoverable. Sits above the text. */}
@@ -2298,7 +2381,8 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
           or double-click to reset — the grip glyph is gone, the interaction
           stays. */}
       <div
-        onPointerDown={startResize}
+        onPointerDown={onResizeDown}
+        onMouseDown={onResizeDown}
         onDoubleClick={resetBoxHeight}
         title={t('talk.input.resize.tooltip')}
         style={{
@@ -2349,16 +2433,16 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
               onMouseLeave={(e) => hideChipHover(e.currentTarget)}
               style={{
                 display: 'inline-flex', alignItems: 'center', gap: 6, padding: '3px 8px',
-                border: '1px solid ' + colors.border, borderRadius: 4, background: colors.bgLight,
+                border: '1px solid ' + colors.border, borderRadius: 0, background: colors.bgLight,
                 fontSize: fontSizes.sm, color: colors.textDim, userSelect: 'none',
               }}
             >
               {a.kind === 'image' ? (
-                <img src={`data:${a.mime};base64,${a.data}`} alt={a.name} style={{ width: 28, height: 28, objectFit: 'cover', borderRadius: 4, display: 'block' }} />
+                <img src={`data:${a.mime};base64,${a.data}`} alt={a.name} style={{ width: 28, height: 28, objectFit: 'cover', borderRadius: 0, display: 'block' }} />
               ) : (
                 <span>{'📄'}</span>
               )}
-              {a.kind === 'image' && a.n && (
+              {a.n && (
                 <span style={{ color: colors.accent, flexShrink: 0 }}>{'#' + a.n}</span>
               )}
               <span style={{ maxWidth: 160, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{a.name}</span>
@@ -2420,7 +2504,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
           })()
         }}
         placeholder={t('talk.input.placeholder')}
-        height={boxH}
+        height={liveHeight}
         fontSize={editorFont}
         minHeight={editorDefaultH}
         maxHeight={editorMaxH}
@@ -2455,7 +2539,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
               header={targetPrompt ? t('talk.targetPrompt.title') : ''}
               options={pickList}
               selectedIds={checkedTargets}
-              activeIndex={pickList.length > 0 ? Math.min(Math.max(mentionIndex, 0), pickList.length - 1) : -1}
+              activeIndex={pickList.length > 0 && mentionIndex >= 0 ? Math.min(mentionIndex, pickList.length - 1) : -1}
               onActiveIndexChange={setMentionIndex}
               onSelect={(id) => commitPicker(id, true)}
               width={isMobile ? 480 : 280}
@@ -2465,6 +2549,8 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
               onSearchValueChange={(v) => { setPickerQuery(v); setMentionIndex(0) }}
               onSearchKeyDown={(e) => { if (handlePickerKey(e)) e.preventDefault() }}
               searchPlaceholder={t('workerPicker.search')}
+              onDismiss={closePicker}
+              outsideIgnore={(target) => !!target.closest('[data-picker-trigger="target"]')}
             />
           </div>
         )}
@@ -2479,6 +2565,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
             isSelected={(it) => checkedTargets.includes(it.id)}
             onSelect={handleCascadeSelect}
             onClose={closePickerAndFocus}
+            onDismiss={closePicker}
             onBackspaceAtRoot={handlePickerRootBackspace}
             searchPlaceholder={t('workerPicker.search')}
             // The root is just the four reference categories (attach / skills /
@@ -2534,10 +2621,17 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
         {!hideMention && (
         <span
           data-w="mention"
+          data-picker-trigger="mention"
           className="btn-hover"
           onClick={(e) => {
             e.stopPropagation()
             if (menuOpen) closeSlashMenu()
+            // The button toggles its own picker; opening another kind of
+            // picker (target) switches to the mention list.
+            if (pickerOpen && pickerFor === 'text') {
+              closePicker()
+              return
+            }
             setPickerFor('text')
             setPickerInitialQuery('')
             setPickerKey(k => k + 1)
@@ -2555,14 +2649,45 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
             fontSize: actionFont, lineHeight: '20px',
             padding: '4px 10px',
             border: '1px solid ' + (pickerOpen && pickerFor === 'text' ? colors.accent : colors.border),
-            borderRadius: 4, whiteSpace: 'nowrap', flexShrink: 0,
+            borderRadius: 'var(--niq-control-radius)', whiteSpace: 'nowrap', flexShrink: 0,
           }}
         >
-          {'@ ' + t('talk.mention')}
+          {t('talk.mention')}
         </span>
         )}
-        {/* Narrow pane: everything that is not Stop/Send here. Attach is
-            still one press away, in one small menu. */}
+        {/* Mirror of the @ mention button: the same bordered trigger opens
+            the command menu above it. In a narrow pane it folds into
+            the More menu instead. */}
+        {!hideCommand && (
+        <span
+          data-w="command"
+          data-picker-trigger="command"
+          className="btn-hover"
+          onClick={(e) => {
+            e.stopPropagation()
+            if (menuOpen && menuSource === 'button') {
+              closeSlashMenu()
+              return
+            }
+            openCommandButtonMenu(e.currentTarget.getBoundingClientRect())
+          }}
+          title={t('talk.command.tooltip')}
+          aria-haspopup="listbox"
+          aria-expanded={menuOpen && menuSource === 'button'}
+          style={{
+            cursor: 'pointer', userSelect: 'none',
+            color: menuOpen && menuSource === 'button' ? colors.text : colors.textDim,
+            fontSize: actionFont, lineHeight: '20px',
+            padding: '4px 10px',
+            border: '1px solid ' + (menuOpen && menuSource === 'button' ? colors.accent : colors.border),
+            borderRadius: 'var(--niq-control-radius)', whiteSpace: 'nowrap', flexShrink: 0,
+          }}
+        >
+          {t('talk.command')}
+        </span>
+        )}
+        {/* Narrow pane: everything that is not the command/mention triggers
+            and Send here. Attach is still one press away, in one small menu. */}
         {hasCollapsed && (
           <div data-w="more" style={{ position: 'relative', display: 'inline-block' }}>
             <span
@@ -2579,7 +2704,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
               style={{
                 display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: actionFont, lineHeight: '20px',
                 color: moreOpen ? colors.text : colors.textDim,
-                border: '1px solid ' + (moreOpen ? colors.accent : colors.border), borderRadius: 4,
+                border: '1px solid ' + (moreOpen ? colors.accent : colors.border), borderRadius: 'var(--niq-control-radius)',
                 padding: '4px 8px',
                 cursor: 'pointer', userSelect: 'none', flexShrink: 0,
               }}
@@ -2618,51 +2743,18 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
                       setPickerOpen(true)
                     },
                   }] : []),
-                  ...(hideStop ? [{
-                    label: t('talk.input.stop'),
-                    onSelect: () => onAbort(),
+                  ...(hideCommand ? [{
+                    label: t('talk.command'),
+                    onSelect: () => {
+                      if (!moreAt) return
+                      setMoreOpen(false)
+                      openCommandButtonMenu(moreAt)
+                    },
                   }] : []),
                 ]}
               />
             )}
-            {menuOpen && menuSource === 'button' && (
-              <div style={{ position: 'absolute', right: 0, bottom: '100%', marginBottom: 4, zIndex: 100 }}>
-                <SlashMenu
-                  page={menuPage}
-                  query={menuQuery}
-                  onQueryChange={(v) => { setMenuQuery(v); setMenuIndex(0) }}
-                  activeIndex={menuActiveIndex}
-                  onActiveIndexChange={setMenuIndex}
-                  onBack={menuCanGoBack ? menuBack : undefined}
-                  backLabel={t('talk.skill.back')}
-                  onClose={closeSlashMenuAndFocus}
-                  onEmptyBackspace={dismissSlashMenuOnEmptyBackspace}
-                  width={320}
-                />
-              </div>
-            )}
           </div>
-        )}
-        {/* Stop sits left of the split Send/mode control on the right. */}
-        {!hideStop && (
-        <button
-          data-w="stop"
-          onClick={onAbort}
-          className="btn-stop"
-          style={{
-            background: 'none',
-            color: colors.textDim,
-            border: '1px solid ' + colors.border,
-            padding: '4px 8px',
-            borderRadius: 4,
-            cursor: 'pointer',
-            fontSize: actionFont,
-            lineHeight: '20px',
-            flexShrink: 0,
-          }}
-        >
-          {t('talk.input.stop')}
-        </button>
         )}
         {/* Send and mode are one split control: the main button sends with the
             current mode, and the arrow's small right-hand segment opens the
@@ -2695,6 +2787,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
               borderRight: 'none',
               padding: '4px 10px',
               cursor: canSend ? 'pointer' : 'default',
+              fontFamily: 'inherit',
               fontSize: actionFont,
               lineHeight: '20px',
               flexShrink: 0,
@@ -2711,10 +2804,14 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
             style={{ width: 1, flexShrink: 0, alignSelf: 'stretch', background: colors.border }}
           />
           <button
+            data-picker-trigger="mode"
+            onPointerEnter={openModeOnHover}
+            onMouseLeave={scheduleModeHoverClose}
             onClick={(e) => {
               e.stopPropagation()
               if (menuOpen) closeSlashMenu()
               setMoreOpen(false)
+              cancelModeHoverClose()
               setModeOpen(v => !v)
             }}
             title={currentModeHint || t('talk.input.mode.header')}
@@ -2737,30 +2834,50 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
               flexShrink: 0,
             }}
           >
-            <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
-              <path d="M2 3.75 5 6.75l3-3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
+            {/* The mode list opens upward above the composer: the resting
+                chevron points up, and flips down while the list is expanded.
+                The two glyphs cross-fade (no rotation animation). */}
+            <span aria-hidden="true" style={{ position: 'relative', width: 10, height: 10, display: 'inline-block', flexShrink: 0 }}>
+              <svg
+                data-mode-chevron="up"
+                width="10" height="10" viewBox="0 0 10 10" fill="none"
+                style={{ position: 'absolute', inset: 0, opacity: modeOpen ? 0 : 1, transition: 'opacity 0.14s ease' }}
+              >
+                <path d="M2 6.25 5 3.25l3 3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+              <svg
+                data-mode-chevron="down"
+                width="10" height="10" viewBox="0 0 10 10" fill="none"
+                style={{ position: 'absolute', inset: 0, opacity: modeOpen ? 1 : 0, transition: 'opacity 0.14s ease' }}
+              >
+                <path d="M2 3.75 5 6.75l3-3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </span>
           </button>
           {modeOpen && (
-            <div style={{ position: 'absolute', right: 0, bottom: '100%', marginBottom: 4, zIndex: 100 }}>
+            <div
+              onMouseEnter={cancelModeHoverClose}
+              onMouseLeave={scheduleModeHoverClose}
+              style={{ position: 'absolute', right: 0, bottom: '100%', marginBottom: 4, zIndex: 100 }}
+            >
               <PickerDropdown
                 header={t('picker.header.mode')}
                 options={modeOptions}
                 selectedId={inputMode}
-                onSelect={(id) => { onModeChange(id); setModeOpen(false) }}
+                onSelect={(id) => { cancelModeHoverClose(); onModeChange(id); setModeOpen(false) }}
                 width={modePickerWidth}
                 fitContent
+                onDismiss={() => { cancelModeHoverClose(); setModeOpen(false) }}
+                outsideIgnore={(target) => !!target.closest('[data-picker-trigger="mode"]')}
               />
             </div>
           )}
         </div>
       </div>
       </div>
-      {/* Slash-triggered command menu: floats beside the slash character in
-          the composer. It starts at the generic command root; selecting a
-          command drills into its own pages (currently Experience → skill /
-          program). */}
-      {menuOpen && menuSource === 'slash' && (
+      {/* Command menu: opens above the "发送指令" button and shares the
+          anchored picker panel. */}
+      {menuOpen && (
         <SlashMenu
           page={menuPage}
           query={menuQuery}
@@ -2770,6 +2887,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
           onBack={menuCanGoBack ? menuBack : undefined}
           backLabel={t('talk.skill.back')}
           onClose={closeSlashMenuAndFocus}
+          onDismiss={closeSlashMenu}
           onEmptyBackspace={dismissSlashMenuOnEmptyBackspace}
           width={320}
           anchor={slashAnchor}
@@ -2793,3 +2911,8 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     </div>
   )
 }
+// The composer has no dependency on the conversation's live events: App hands
+// it state values and stable callbacks (and round usage that only changes when
+// a round completes), so memoizing it keeps streamed deltas from re-rendering
+// the whole editor and its pickers on every chunk.
+export default memo(TalkInput)

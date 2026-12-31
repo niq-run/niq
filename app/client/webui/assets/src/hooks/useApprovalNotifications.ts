@@ -53,7 +53,7 @@ function readTone(project?: string): NotificationTone {
 // The set of already-announced requests is per scope (the project the
 // approvals belong to): switching projects must not announce the other
 // project's backlog.
-export function useApprovalNotifications(scope: string, view: ViewMode, onNavigate: () => void) {
+export function useApprovalNotifications(scope: string, view: ViewMode, onNavigate: () => void, onNotify?: () => void) {
   const { t } = useI18n()
   const projectScope = useProjectScope()
   const [permission, setPermission] = useState<NotifyPermission>(() => readPermission())
@@ -83,6 +83,8 @@ export function useApprovalNotifications(scope: string, view: ViewMode, onNaviga
   viewRef.current = view
   const navRef = useRef(onNavigate)
   navRef.current = onNavigate
+  const notifyRef = useRef(onNotify)
+  notifyRef.current = onNotify
 
   // The approval ids already announced, and the scope they belong to.
   // null until the first list arrives: that first list is the backlog
@@ -192,7 +194,7 @@ export function useApprovalNotifications(scope: string, view: ViewMode, onNaviga
       const title = worker
         ? tRef.current('approvals.notify.workerTitle', { worker })
         : tRef.current('approvals.notify.title')
-      showNotification(title, approvalBody(a), a.id, () => navRef.current(), soundRef.current, toneRef.current)
+      showNotification(title, approvalBody(a), a.id, () => navRef.current(), soundRef.current, toneRef.current, notifyRef.current)
     }
   }, [scope])
 
@@ -222,7 +224,7 @@ export function useApprovalNotifications(scope: string, view: ViewMode, onNaviga
     showNotification(title, snippet, 'response-' + evt.id, () => {
       window.focus()
       onOpen()
-    }, soundRef.current, toneRef.current)
+    }, soundRef.current, toneRef.current, notifyRef.current)
   }, [])
 
   return { permission, on, toggle, sound, setSound, tone, setTone, announce, announceResponse }
@@ -240,7 +242,7 @@ function approvalBody(a: ApprovalEntry): string {
 // Show one notification. Returns false when the browser refused — the API
 // is unavailable outside a secure context, and some browsers only allow it
 // from a service worker, in which case the constructor throws.
-function showNotification(title: string, body: string, tag: string, onClick: () => void, sound = true, tone: NotificationTone = 'chime'): boolean {
+function showNotification(title: string, body: string, tag: string, onClick: () => void, sound = true, tone: NotificationTone = 'chime', onNotify?: () => void): boolean {
   if (typeof Notification === 'undefined') return false
   if (Notification.permission !== 'granted') return false
   try {
@@ -255,6 +257,10 @@ function showNotification(title: string, body: string, tag: string, onClick: () 
     }
     const n = new Notification(title, options)
     if (sound) playNotificationChime(tone)
+    // A notification marks the moment the sidebar's worker states are most
+    // likely stale (a turn finished, or a worker is waiting on input). Let the
+    // caller refresh them now instead of continuously fast-polling while busy.
+    onNotify?.()
     n.onclick = () => {
       // Bring the tab forward, then jump to the approvals list.
       window.focus()

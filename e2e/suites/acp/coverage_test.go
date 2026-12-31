@@ -70,9 +70,9 @@ func TestE2EPromptStreamsMultipleChunks(t *testing.T) {
 func TestE2EIDEWorkerWriteAndExecThroughReason(t *testing.T) {
 	t.Parallel()
 	script := []harness.ToolScript{
-		{ToolName: "request", ArgsJSON: `{"target":"__ACP_TARGET__","event":"ide.read_text_file","arguments":{"path":"/tmp/in.txt"}}`},
-		{ToolName: "request", ArgsJSON: `{"target":"__ACP_TARGET__","event":"ide.write_text_file","arguments":{"path":"/tmp/out.txt","content":"written by test"}}`},
-		{ToolName: "request", ArgsJSON: `{"target":"__ACP_TARGET__","event":"ide.exec","arguments":{"command":"echo","args":["done"]}}`},
+		{ToolName: "request", ArgsJSON: `{"target":"__ACP_TARGET__","event":"ide.read_text_file","payload":{"path":"/tmp/in.txt"}}`},
+		{ToolName: "request", ArgsJSON: `{"target":"__ACP_TARGET__","event":"ide.write_text_file","payload":{"path":"/tmp/out.txt","content":"written by test"}}`},
+		{ToolName: "request", ArgsJSON: `{"target":"__ACP_TARGET__","event":"ide.exec","payload":{"command":"echo","args":["done"]}}`},
 	}
 	stub := harness.NewToolScriptStub(t, script, "did read, write, and exec")
 	s := harness.NewSandbox(t)

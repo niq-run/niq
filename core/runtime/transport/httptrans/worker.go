@@ -10,6 +10,7 @@ import (
 	"io"
 	"log"
 	stdhttp "net/http"
+	"net/url"
 	"strings"
 	"sync"
 
@@ -62,8 +63,8 @@ func NewWorkerSide(baseURL, workerID, credential string) *WorkerSide {
 func (w *WorkerSide) ID() string { return w.workerID }
 
 // Connect establishes the connection to the bus by opening an SSE stream.
-// The credential is sent as a query parameter — the server validates it
-// before creating the BusSideChannel.
+// The credential travels in Authorization: Bearer; the gateway or bus validates
+// it before creating the BusSideChannel.
 func (w *WorkerSide) Connect(ctx context.Context, endpoint string) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -86,11 +87,14 @@ func (w *WorkerSide) Connect(ctx context.Context, endpoint string) error {
 }
 
 func (w *WorkerSide) openSSE(ctx context.Context) (chan event.Event, error) {
-	url := fmt.Sprintf("%s/events?worker_id=%s&credential=%s",
-		w.baseURL, w.workerID, w.credential)
-	req, err := stdhttp.NewRequestWithContext(ctx, "GET", url, nil)
+	q := url.Values{}
+	q.Set("worker_id", w.workerID)
+	req, err := stdhttp.NewRequestWithContext(ctx, "GET", w.baseURL+"/events?"+q.Encode(), nil)
 	if err != nil {
 		return nil, err
+	}
+	if w.credential != "" {
+		req.Header.Set("Authorization", "Bearer "+w.credential)
 	}
 
 	client := w.streaming
@@ -160,11 +164,10 @@ func (w *WorkerSide) Broadcast(ctx context.Context, evt event.Event) error {
 
 func (w *WorkerSide) publish(ctx context.Context, typ string, evt event.Event, targets []string) error {
 	body, _ := json.Marshal(publishRequest{
-		WorkerID:   w.workerID,
-		Credential: w.credential,
-		Type:       typ,
-		Events:     []event.Event{evt},
-		Targets:    targets,
+		WorkerID: w.workerID,
+		Type:     typ,
+		Events:   []event.Event{evt},
+		Targets:  targets,
 	})
 	req, err := stdhttp.NewRequestWithContext(ctx, "POST",
 		w.baseURL+"/publish", bytes.NewReader(body))
@@ -172,6 +175,9 @@ func (w *WorkerSide) publish(ctx context.Context, typ string, evt event.Event, t
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if w.credential != "" {
+		req.Header.Set("Authorization", "Bearer "+w.credential)
+	}
 
 	resp, err := w.client.Do(req)
 	if err != nil {

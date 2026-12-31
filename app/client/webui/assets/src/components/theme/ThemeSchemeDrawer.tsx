@@ -4,15 +4,14 @@
 // be restored from the theme manager. The most visible colors (accent + main
 // backgrounds) stay up front; the rest fold under "more colors".
 import { useEffect, useMemo, useState } from 'react'
-import { createPortal } from 'react-dom'
 import {
   useTheme, BUILTIN_SCHEMES, DEFAULT_DARK_SCHEME_ID, DEFAULT_LIGHT_SCHEME_ID,
   fontSizes, colorToHex, withAccentDerived,
   type ColorScheme, type Palette, type SchemeEditKey,
 } from '../../theme'
 import { useI18n } from '../../i18n'
-import { pushEscape } from '../ui/escapeStack'
 import ChoicePills from '../ui/ChoicePills'
+import Drawer from '../ui/Drawer'
 
 const FIELDS: { key: SchemeEditKey; labelKey: string }[] = [
   { key: 'accent', labelKey: 'theme.color.accent' },
@@ -98,8 +97,6 @@ export default function ThemeSchemeDrawer({ initialDark: initialDarkProp, scheme
   const editName = editScheme ? (editScheme.labelKey ? t(editScheme.labelKey as any) : editScheme.name) : ''
   const title = isEdit ? `${t('theme.edit.title')} · ${editName}` : t('theme.custom.title')
 
-  useEffect(() => pushEscape(onClose), [onClose])
-
   const switchGroup = (nextDark: boolean) => {
     if (nextDark === dark) return
     const base = defaultPaletteFor(nextDark)
@@ -119,6 +116,7 @@ export default function ThemeSchemeDrawer({ initialDark: initialDarkProp, scheme
       custom: true,
       ...(css.trim() ? { css } : null),
       ...(editScheme?.textureCss ? { textureCss: editScheme.textureCss } : null),
+      ...(editScheme?.varsSchema ? { varsSchema: editScheme.varsSchema } : null),
     })
     return () => setPreviewScheme(null)
   }, [dark, draft, name, editName, isEdit, css, setPreviewScheme])
@@ -188,40 +186,38 @@ export default function ThemeSchemeDrawer({ initialDark: initialDarkProp, scheme
     )
   }
 
-  return createPortal(
-    <div
-      className="niq-drawer-backdrop"
-      onClick={onClose}
-      style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.38)', zIndex: 340 }}
-    >
-      <div
-        className="niq-drawer-panel"
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        onClick={(e) => e.stopPropagation()}
-        style={{
-          position: 'fixed', top: 0, right: 0, bottom: 0, width: 'min(400px, 100vw)',
-          display: 'flex', flexDirection: 'column',
-          background: colors.panelBg, color: colors.text,
-          borderLeft: '1px solid ' + colors.border,
-          boxShadow: 'var(--niq-drawer-shadow)',
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '14px 16px', borderBottom: '1px solid ' + colors.border, flexShrink: 0 }}>
-          <strong style={{ fontSize: fontSizes.md, flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{title}</strong>
+  return (
+    <Drawer
+      title={title}
+      closeLabel={t('theme.custom.cancel')}
+      onClose={onClose}
+      width={400}
+      bodyStyle={{ padding: '12px 16px', gap: 12 }}
+      footer={(
+        <>
           <span
             onClick={onClose}
             className="btn-hover"
             role="button"
-            aria-label={t('theme.custom.cancel')}
-            style={{ cursor: 'pointer', padding: '2px 6px', borderRadius: 4, color: colors.textDim, flexShrink: 0 }}
+            style={{ cursor: 'pointer', padding: '6px 12px', borderRadius: 4, fontSize: fontSizes.sm, color: colors.textMuted }}
           >
-            {'\u2715'}
+            {t('theme.custom.cancel')}
           </span>
-        </div>
-
-        <div style={{ flex: 1, overflowY: 'auto', padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <span
+            onClick={confirm}
+            className="btn-hover"
+            role="button"
+            data-action="save-scheme"
+            style={{
+              cursor: 'pointer', padding: '6px 14px', borderRadius: 4, fontSize: fontSizes.sm,
+              color: colors.onAccent, background: colors.accent,
+            }}
+          >
+            {isEdit ? t('theme.edit.save') : t('theme.custom.save')}
+          </span>
+        </>
+      )}
+    >
           {isEdit ? (
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: fontSizes.sm, color: colors.textMuted }}>
               <span style={{ color: colors.text }}>{editName}</span>
@@ -316,32 +312,6 @@ export default function ThemeSchemeDrawer({ initialDark: initialDarkProp, scheme
               }}
             />
           </div>
-        </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8, padding: '10px 16px', borderTop: '1px solid ' + colors.border, flexShrink: 0 }}>
-          <span
-            onClick={onClose}
-            className="btn-hover"
-            role="button"
-            style={{ cursor: 'pointer', padding: '6px 12px', borderRadius: 4, fontSize: fontSizes.sm, color: colors.textMuted }}
-          >
-            {t('theme.custom.cancel')}
-          </span>
-          <span
-            onClick={confirm}
-            className="btn-hover"
-            role="button"
-            data-action="save-scheme"
-            style={{
-              cursor: 'pointer', padding: '6px 14px', borderRadius: 4, fontSize: fontSizes.sm,
-              color: colors.onAccent, background: colors.accent,
-            }}
-          >
-            {isEdit ? t('theme.edit.save') : t('theme.custom.save')}
-          </span>
-        </div>
-      </div>
-    </div>,
-    document.body,
+    </Drawer>
   )
 }

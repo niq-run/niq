@@ -151,6 +151,7 @@ func (w *BaseReasonWorker) prepareReasoning() (traceID string, req *llm.Completi
 	msgs, cursor, gen := w.transcript.Snapshot()
 	w.roundCursor = cursor
 	w.roundGen = gen
+	w.roundCompactionGen = w.compactionGen
 	w.roundAnchor = true
 	// The request now carries every queued update: this is the consumption
 	// point. The lock is held throughout, so anything arriving after the render
@@ -193,6 +194,32 @@ func (w *BaseReasonWorker) prepareReasoning() (traceID string, req *llm.Completi
 	// only moment the transcript state, tool list and program set all match the
 	// bytes about to be sent.
 	w.roundBreakdown = w.contextBreakdown(c)
+
+	// Pre-flight hard-budget check: the last round's actual provider usage may
+	// already be over the hard line even when the local prompt estimate still
+	// looks sendable (tokenizer/estimator drift). Do not send another request at
+	// that occupancy; yield the round to compaction, which wakes the worker on
+	// the shrunk transcript. This runs before the window-fit check below.
+	if w.contextWindow > 0 && w.lastUsageTokens > 0 && w.lastUsageCompactionGen == w.compactionGen {
+		if ratio := float64(w.lastUsageTokens) / float64(w.contextWindow); ratio >= w.budgetHard {
+			w.budgetReminded = false
+			running := w.compaction != nil
+			if running {
+				log.Printf("[reason %s] pre-flight hard budget %.0f%% (%d/%d tokens) - waiting for running compaction before sending",
+					w.ID(), ratio*100, w.lastUsageTokens, w.contextWindow)
+			} else {
+				log.Printf("[reason %s] pre-flight hard budget %.0f%% (%d/%d tokens) - requesting compress before sending",
+					w.ID(), ratio*100, w.lastUsageTokens, w.contextWindow)
+			}
+			w.endRoundLocked(context.Background(), false, attemptCompacting, false)
+			if !running {
+				w.invokeContextCompress(context.Background(), ReasonPreflight)
+			}
+			w.broadcastReasonStart(traceID)
+			w.broadcastReasonEnd(traceID, StopReasonCompacting, nil)
+			return traceID, nil
+		}
+	}
 
 	// Pre-flight window check. handleContextBudget runs only AFTER a round and
 	// against that round's reported usage, so it cannot protect the first
@@ -850,7 +877,21 @@ func (w *BaseReasonWorker) handleContextBudget(ctx context.Context, msg llm.Mess
 	if msg.Usage == nil || w.contextWindow <= 0 {
 		return
 	}
-	w.lastUsageTokens = msg.Usage.InputTokens + msg.Usage.OutputTokens
+	usageTokens := msg.Usage.InputTokens + msg.Usage.OutputTokens
+
+	// Record every produced usage together with the compaction generation of
+	// the request that produced it. If a compaction was applied while this
+	// request was in flight, this usage describes the pre-compaction prompt;
+	// it is kept as a fact but must not drive soft/hard budget actions.
+	w.lastUsageTokens = usageTokens
+	w.lastUsageCompactionGen = w.roundCompactionGen
+	_, gen := w.transcript.Mark()
+	if w.roundCompactionGen != w.compactionGen || gen != w.roundGen {
+		log.Printf("[reason %s] ignoring stale context usage %.0f%% (%d/%d tokens, compaction gen %d != %d) - transcript was rewritten during the round",
+			w.ID(), float64(usageTokens)/float64(w.contextWindow)*100, usageTokens, w.contextWindow,
+			w.roundCompactionGen, w.compactionGen)
+		return
+	}
 
 	ratio := float64(w.lastUsageTokens) / float64(w.contextWindow)
 	switch {
@@ -859,6 +900,15 @@ func (w *BaseReasonWorker) handleContextBudget(ctx context.Context, msg llm.Mess
 		// event and returns. The worker responds by shrinking its transcript;
 		// the mechanism performs no edit and does no bookkeeping here (it
 		// cannot observe the async handler). Single audit path via the bus.
+		if w.compaction != nil {
+			// A flight is already summarizing older history; extra hard-budget
+			// rounds must not queue duplicate context.compress events (which would
+			// only append repeated "already running" notes). The completion note
+			// wakes the worker to reassess the new transcript.
+			log.Printf("[reason %s] context hard budget %.0f%% (%d/%d tokens) - compaction already running",
+				w.ID(), ratio*100, w.lastUsageTokens, w.contextWindow)
+			return
+		}
 		log.Printf("[reason %s] context hard budget %.0f%% (%d/%d tokens) - requesting compress",
 			w.ID(), ratio*100, w.lastUsageTokens, w.contextWindow)
 		w.budgetReminded = false
@@ -875,13 +925,14 @@ func (w *BaseReasonWorker) handleContextBudget(ctx context.Context, msg llm.Mess
 		w.transcript.Apply(transcript.InputPatch{Messages: []llm.Message{{
 			Role: llm.RoleUser,
 			Content: []llm.ContentBlock{{Type: llm.ContentText,
-				Text: fmt.Sprintf("[system] Context usage is at %d%% of the model window (%d/%d tokens). "+
-					"Consider calling the context_compress tool to summarize older history before continuing.",
+				Text: fmt.Sprintf("[system] Context usage is at %d%% of the model window (%d/%d tokens), at or above the soft compaction threshold. "+
+					"Recommended: compact older history before continuing by calling the context_compress tool. "+
+					"To perform compression, call context_compress with {} (or {\"directive\":\"...\"} to specify what the summary must preserve). "+
+					"A plain-text acknowledgement does not reduce context and will end the turn without compressing.",
 					int(ratio*100), w.lastUsageTokens, w.contextWindow)}},
 		}}})
-		// The reminder is a gentle insert: queue it so the model actually gets a
-		// round to act on it (a text-only round would otherwise end right here
-		// with the reminder unseen).
+		// Queue a round so the model has a chance to act on the reminder (a
+		// text-only round would otherwise end right here with the reminder unseen).
 		w.enqueue()
 	case ratio < w.budgetSoft:
 		w.budgetReminded = false
@@ -967,6 +1018,22 @@ func (w *BaseReasonWorker) failToolCall(tc llm.ContentBlock, text string) {
 		Content: []llm.ContentBlock{{Type: llm.ContentText, Text: text}},
 		IsErr:   true,
 	})
+	// Local validation failures never reach a capability, so no target event or
+	// request.failed reply exists for observers. Emit a dedicated transient-free
+	// observation event so the event stream/frontend can still show that an
+	// invalid tool call was attempted here.
+	if w.Channel != nil {
+		evt := event.New(TypeReasonInvalidToolCall, w.ID(), map[string]any{
+			"call_id":       tc.ToolCallID,
+			"name":          tc.ToolName,
+			"status":        "invalid",
+			"error":         text,
+			"raw_arguments": rawToolArgsForEvent(tc.ToolArguments),
+		})
+		evt.RequestId = tc.ToolCallID
+		evt.TraceID = w.currentTraceID
+		_ = w.Channel.Broadcast(context.Background(), evt)
+	}
 	w.enqueue()
 }
 
@@ -1017,6 +1084,7 @@ func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.
 	// LLM) are failed immediately instead of broadcast — broadcasting confuses
 	// other workers that subscribe to those events.
 	dispatched := 0
+	maxRequestTimeoutMS := 0
 	for _, tc := range busCalls {
 		// A missing name is not a capability miss: there is nothing to resolve.
 		// Fail it explicitly so the tool_result explains the actual problem
@@ -1046,15 +1114,11 @@ func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.
 			if err != nil {
 				log.Printf("[reason %s] request call %s has invalid arguments - not dispatched: %v (raw=%s)",
 					w.ID(), tc.ToolCallID, err, previewToolArgs(tc.ToolArguments))
-				w.failToolCall(tc, "request: bad arguments: "+err.Error()+"\nRaw arguments: "+rawToolArgsForResult(tc.ToolArguments))
+				w.failToolCall(tc, "request: bad arguments: "+err.Error()+"\nRaw arguments: "+rawToolArgsForResult(tc.ToolArguments)+"\n"+requestToolShapeHint)
 				continue
 			}
 			target, _ := reqArgs["target"].(string)
 			eventType, _ := reqArgs["event"].(string)
-			args, _ := reqArgs["arguments"].(map[string]any)
-			if args == nil {
-				args = map[string]any{}
-			}
 			// A generalized call is NOT gated on a local capability table: the
 			// model learns (target, event, arguments) from the target's
 			// worker.discover and sends the event straight out.
@@ -1063,7 +1127,7 @@ func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.
 			if target == "" || eventType == "" {
 				log.Printf("[reason %s] request: missing target or event (call=%s raw=%s)",
 					w.ID(), tc.ToolCallID, previewToolArgs(tc.ToolArguments))
-				w.failToolCall(tc, "request needs a non-empty target and event.\nRaw arguments: "+rawToolArgsForResult(tc.ToolArguments))
+				w.failToolCall(tc, "request needs a non-empty target and event.\nRaw arguments: "+rawToolArgsForResult(tc.ToolArguments)+"\n"+requestToolShapeHint)
 				continue
 			}
 			if !w.MayAddress(target) {
@@ -1071,7 +1135,21 @@ func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.
 				w.failToolCall(tc, "request: "+target+" is outside this worker's collaboration scope.")
 				continue
 			}
-			logRequestNestedArgs(w, traceID, tc.ToolCallID, target, eventType, args, tc.ToolArguments)
+			args, payloadIssue, ok := requestPayload(reqArgs)
+			if !ok {
+				log.Printf("[reason %s] request call %s has invalid payload structure: %s (raw=%s)",
+					w.ID(), tc.ToolCallID, payloadIssue, previewToolArgs(tc.ToolArguments))
+				w.failToolCall(tc, "request: "+payloadIssue+".\nRaw arguments: "+rawToolArgsForResult(tc.ToolArguments)+"\n"+requestToolShapeHint)
+				continue
+			}
+			timeoutMS, timeoutIssue, timeoutOK := requestTimeoutMS(reqArgs)
+			if !timeoutOK {
+				log.Printf("[reason %s] request call %s has invalid timeout_ms: %s (raw=%s)",
+					w.ID(), tc.ToolCallID, timeoutIssue, previewToolArgs(tc.ToolArguments))
+				w.failToolCall(tc, "request: "+timeoutIssue+".\nRaw arguments: "+rawToolArgsForResult(tc.ToolArguments)+"\n"+requestToolShapeHint)
+				continue
+			}
+			logRequestNestedPayload(w, traceID, tc.ToolCallID, target, eventType, args, tc.ToolArguments)
 			// Async (fire-and-forget): the model chose not to wait for this call.
 			// Dispatch the invocation, but park it at once instead of tracking it
 			// as Pending — so a late result is still matched and framed, and the
@@ -1107,6 +1185,9 @@ func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.
 			// a minimal tool surface does not silently lose per-round timeouts.
 			if event.EventType(eventType) == timeoutTool {
 				w.activeTimeout = timerTicket{id: tc.ToolCallID, provider: target}
+			}
+			if timeoutMS > maxRequestTimeoutMS {
+				maxRequestTimeoutMS = timeoutMS
 			}
 			w.invokeCapability(context.Background(), event.EventType(eventType), target, args, tc.ToolCallID, traceID)
 			dispatched++ // a request-routed call is dispatched too (never enters callsByTarget)
@@ -1155,11 +1236,12 @@ func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.
 		dispatched++
 	}
 
-	// The round is now waiting on at least one reply. If the model did not arm a
-	// timeout itself, arm one from the system side: a peer that never answers
-	// would otherwise stall this worker silently — no event is coming, and
-	// nothing else would ever schedule the next round.
-	if dispatched > 0 && !w.activeTimeout.armed() {
+	// The round is now waiting on at least one reply. Explicit request.timeout_ms
+	// values are folded into one round timer using the longest duration; otherwise
+	// keep the defensive watchdog when no timeout was armed by the model.
+	if dispatched > 0 && maxRequestTimeoutMS > 0 {
+		w.armRequestTimeout(traceID, maxRequestTimeoutMS)
+	} else if dispatched > 0 && !w.activeTimeout.armed() {
 		w.armRoundWatchdog(traceID)
 	}
 
@@ -1265,13 +1347,14 @@ func usageMeta(msg llm.Message, contextWindow int, breakdown []contextSection) m
 //
 // (The timer/convention contract lives in capability.go.)
 const (
-	TypeReasonStart         event.EventType = "reason.start"
-	TypeReasonEnd           event.EventType = "reason.end"
-	TypeReasonResponse      event.EventType = "reason.response"
-	TypeReasonThinking      event.EventType = "reason.thinking"
-	TypeReasonThinkingDelta event.EventType = "reason.thinking_delta"
-	TypeReasonTextDelta     event.EventType = "reason.text_delta"
-	TypeReasonInterrupted   event.EventType = "reason.interrupted"
+	TypeReasonStart           event.EventType = "reason.start"
+	TypeReasonEnd             event.EventType = "reason.end"
+	TypeReasonResponse        event.EventType = "reason.response"
+	TypeReasonThinking        event.EventType = "reason.thinking"
+	TypeReasonThinkingDelta   event.EventType = "reason.thinking_delta"
+	TypeReasonTextDelta       event.EventType = "reason.text_delta"
+	TypeReasonInterrupted     event.EventType = "reason.interrupted"
+	TypeReasonInvalidToolCall event.EventType = "reason.invalid_tool_call"
 
 	TypeMessage event.EventType = "message"
 	TypeRequest event.EventType = "request"

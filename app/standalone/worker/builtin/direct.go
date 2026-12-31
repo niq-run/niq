@@ -18,7 +18,7 @@ type Direct struct {
 	Protected      bool
 	PublishAllow   []event.PublishPattern
 	SubscribeAllow []event.EventPattern
-	// Spec is the ready-built lifecycle spec. Its Config carries the display
+	// Spec is the ready-built lifecycle spec. Its Manifest carries the display
 	// metadata and fixed ID/Type; Connect/Build are process-local closures.
 	Spec coreworker.SpawnSpec
 }
@@ -36,9 +36,10 @@ func (d Direct) Identity() corebus.Identity {
 
 // RefreshIdentity makes control's durable identity exactly match id's type and
 // grants. It is for assembly-owned builtins whose ACL is declared in code;
-// declarative workers keep using EnsureIdentity so an operator-edited grant is
-// authoritative. Changing identity-defining fields replaces the record.
-func RefreshIdentity(control corebus.Control, id corebus.Identity) error {
+// declarative workers use the bus identity module's SeedIdentity at creation
+// and recovery so an operator-edited grant stays authoritative. Changing
+// identity-defining fields replaces the record.
+func RefreshIdentity(control corebus.IdentityController, id corebus.Identity) error {
 	if control == nil {
 		return fmt.Errorf("worker %s: no bus control plane", id.WorkerID)
 	}
@@ -46,8 +47,8 @@ func RefreshIdentity(control corebus.Control, id corebus.Identity) error {
 	if !ok {
 		return control.Register(id)
 	}
-	if cur.Type != id.Type || cur.Credential != id.Credential || cur.Remote != id.Remote {
-		if err := control.Revoke(id.WorkerID); err != nil {
+	if cur.Type != id.Type || cur.Remote != id.Remote {
+		if err := control.Unregister(id.WorkerID); err != nil {
 			return err
 		}
 		return control.Register(id)

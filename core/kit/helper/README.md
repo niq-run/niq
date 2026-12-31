@@ -25,3 +25,18 @@ A valid object is never rewritten, so a warm prompt prefix stays byte-identical.
 Malformed text is not wrapped in a JSON string: a string is still the wrong type
 for a tool input, which would trade one 400 for another. The reason worker
 reports the parse failure through the call's `tool_result` instead.
+
+## `eventpattern.go` — event pattern matching and coverage
+
+The matching rules over `core/itfs/event` patterns live here, not in `itfs`:
+`itfs` stays value types/interfaces, and `kit` may import it while the reverse
+would violate the core layering.
+
+| Function | Rule |
+|---|---|
+| `PatternMatches(pattern, eventType)` | `"*"`, exact, or `"Prefix.*"` (also matches bare prefix); empty matches nothing |
+| `EventPatternMatches(pattern, evt)` | type rule + optional source rule (`Event.WorkerId`) |
+| `EventPatternCovers(allow, want)` | language inclusion: every event matched by `want` is matched by `allow`; used to validate `Subscribe ⊆ SubscribeAllow` |
+| `PublishPatternMatchesType(p, typ)` | publish grant type rule |
+| `PublishPatternBroadcastAllowed(p, typ)` | only an unrestricted target (`"*"`) grant may broadcast |
+| `PublishPatternSendAllowed(p, typ, target)` | unrestricted target allows any target; a targeted grant only that worker |

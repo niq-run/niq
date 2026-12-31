@@ -4,10 +4,9 @@
 // removed. Each existing scheme can also be edited or restored to its original
 // palette from this list.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
 import { useTheme, fontSizes, type ColorScheme } from '../../theme'
 import { useI18n } from '../../i18n'
-import { pushEscape } from '../ui/escapeStack'
+import Drawer from '../ui/Drawer'
 
 // A preloaded transparent pixel: the rows are reordered live under the
 // pointer, so the browser's own drag snapshot would just cover the list.
@@ -21,9 +20,13 @@ export default function ThemeManagerDrawer({ onClose, onEdit }: {
   const {
     colors, schemes, activeScheme, hiddenSchemes, setSchemeHidden,
     editedSchemes, resetSchemeEdit, setSchemeOrder,
+    previewScheme, setPreviewScheme,
   } = useTheme()
   const { t } = useI18n()
-  useEffect(() => pushEscape(onClose), [onClose])
+
+  // Clicking 预览 applies the scheme globally without confirming it; closing
+  // the drawer (or opening the editor) drops the temporary preview.
+  useEffect(() => () => setPreviewScheme(null), [setPreviewScheme])
 
   // Drag state, following the sidebar's worker list: the dragged row tracks the
   // pointer with a transform, the rows it displaces animate out of the way with
@@ -224,40 +227,23 @@ export default function ThemeManagerDrawer({ onClose, onEdit }: {
     for (const sc of schemes) setSchemeHidden(sc.id, !visible)
   }
 
-  return createPortal(
-    <div
-      className="niq-drawer-backdrop"
-      onClick={onClose}
-      style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.38)', zIndex: 340 }}
+  return (
+    <Drawer
+      title={t('theme.manager.title')}
+      closeLabel={t('theme.manager.close')}
+      onClose={onClose}
+      bodyStyle={{ padding: '14px 16px', gap: 14 }}
+      footer={(
+        <span
+          onClick={onClose}
+          className="btn-hover"
+          role="button"
+          style={{ cursor: 'pointer', padding: '6px 14px', borderRadius: 4, fontSize: fontSizes.sm, color: colors.text, border: '1px solid ' + colors.border }}
+        >
+          {t('theme.manager.done')}
+        </span>
+      )}
     >
-      <div
-        className="niq-drawer-panel"
-        role="dialog"
-        aria-modal="true"
-        aria-label={t('theme.manager.title')}
-        onClick={(e) => e.stopPropagation()}
-        style={{
-          position: 'fixed', top: 0, right: 0, bottom: 0, width: 'min(380px, 100vw)',
-          display: 'flex', flexDirection: 'column',
-          background: colors.panelBg, color: colors.text,
-          borderLeft: '1px solid ' + colors.border,
-          boxShadow: 'var(--niq-drawer-shadow)',
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '14px 16px', borderBottom: '1px solid ' + colors.border, flexShrink: 0 }}>
-          <strong style={{ fontSize: fontSizes.md, flex: 1 }}>{t('theme.manager.title')}</strong>
-          <span
-            onClick={onClose}
-            className="btn-hover"
-            role="button"
-            aria-label={t('theme.manager.close')}
-            style={{ cursor: 'pointer', padding: '2px 6px', borderRadius: 4, color: colors.textDim }}
-          >
-            {'\u2715'}
-          </span>
-        </div>
-
-        <div style={{ flex: 1, overflowY: 'auto', padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div style={{
             fontSize: fontSizes.xs, color: colors.textDimmed, lineHeight: 1.5,
             background: colors.bgLight, border: '1px solid ' + colors.border,
@@ -345,12 +331,31 @@ export default function ThemeManagerDrawer({ onClose, onEdit }: {
                         <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                           {schemeLabel(sc)}
                         </span>
-                        {activeScheme.id === sc.id && (
+                        {!previewScheme && activeScheme.id === sc.id && (
                           <span style={{ fontSize: fontSizes.xs, color: colors.accent, flexShrink: 0 }}>
                             {t('theme.manager.current')}
                           </span>
                         )}
                       </label>
+                      {(() => {
+                        const previewing = previewScheme?.id === sc.id
+                        return (
+                          <span
+                            role="button"
+                            data-action="preview"
+                            className="btn-hover"
+                            title={previewing ? t('theme.manager.previewActiveTitle') : t('theme.manager.previewTitle')}
+                            onClick={() => setPreviewScheme(previewing ? null : sc)}
+                            style={{
+                              flexShrink: 0, padding: '2px 5px', borderRadius: 4,
+                              fontSize: fontSizes.xs, cursor: 'pointer', userSelect: 'none',
+                              color: previewing ? colors.accent : colors.textMuted,
+                            }}
+                          >
+                            {previewing ? t('theme.manager.previewActive') : t('theme.manager.preview')}
+                          </span>
+                        )
+                      })()}
                       {edited && (
                         <span
                           role="button"
@@ -371,7 +376,7 @@ export default function ThemeManagerDrawer({ onClose, onEdit }: {
                         data-action="edit"
                         className="btn-hover"
                         title={t('theme.manager.editTitle')}
-                        onClick={() => onEdit(sc.id)}
+                        onClick={() => { setPreviewScheme(null); onEdit(sc.id) }}
                         style={{
                           flexShrink: 0, padding: '2px 5px', borderRadius: 4,
                           fontSize: fontSizes.xs, color: colors.textMuted, cursor: 'pointer', userSelect: 'none',
@@ -385,20 +390,6 @@ export default function ThemeManagerDrawer({ onClose, onEdit }: {
               </div>
             </div>
           ))}
-        </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', padding: '10px 16px', borderTop: '1px solid ' + colors.border, flexShrink: 0 }}>
-          <span
-            onClick={onClose}
-            className="btn-hover"
-            role="button"
-            style={{ cursor: 'pointer', padding: '6px 14px', borderRadius: 4, fontSize: fontSizes.sm, color: colors.text, border: '1px solid ' + colors.border }}
-          >
-            {t('theme.manager.done')}
-          </span>
-        </div>
-      </div>
-    </div>,
-    document.body,
+    </Drawer>
   )
 }

@@ -10,8 +10,8 @@ import (
 	coreworker "github.com/niq-run/niq/core/itfs/worker"
 	"github.com/niq-run/niq/core/kit/baseworker"
 	"github.com/niq-run/niq/core/kit/secret"
+	"github.com/niq-run/niq/core/runtime/lifecycle"
 	"github.com/niq-run/niq/core/runtime/transport/inprocess"
-	"github.com/niq-run/niq/core/runtime/workerctl"
 )
 
 // BuildContext is everything a builder needs from the assembly: the world it
@@ -23,7 +23,7 @@ import (
 // connect the worker; the manager lets a worker whose durable state changed ask
 // for a checkpoint; the rest are the inputs a particular type builds against
 // (provider config, the programs root, the event store) and the lifecycle
-// backend the host worker drives.
+// controller the host worker drives.
 type BuildContext struct {
 	// ProjectID scopes built-in workers to the project being assembled. It is
 	// used to derive a globally stable observability session identity
@@ -31,12 +31,12 @@ type BuildContext struct {
 	ProjectID string
 	// Bus is the bus identity control plane: a worker's connect path registers
 	// its identity through it.
-	Bus corebus.Control
+	Bus corebus.IdentityController
 	// Listener is the in-process transport the worker's channel attaches to.
 	Listener *inprocess.InProcListener
 	// Manager is the instance manager, for a builder that persists state at
 	// runtime (`Checkpoint`).
-	Manager *workerctl.Manager
+	Manager *lifecycle.Controller
 	// NewProviderBinding builds one reason worker's binding over the global
 	// provider catalog. The binding holds the worker's selection and reads
 	// metadata from the assembly's Manager; it never reads provider.json itself.
@@ -45,9 +45,11 @@ type BuildContext struct {
 	ProgramsRoot string
 	// EventStore is the history a worker reads back (`history`).
 	EventStore event.EventStore
-	// WorkerBackend is the control plane the host worker drives: the same
-	// instance the assembly uses for recovery and shutdown.
-	WorkerBackend coreworker.Backend
+	// Manifest, Lifecycle and Creator are the shared control-plane contracts the
+	// host worker drives. Self-service config patches go through Manifest too.
+	Manifest  coreworker.ManifestController
+	Lifecycle coreworker.LifecycleController
+	Creator   coreworker.WorkerCreator
 	// Credentials is the credential capability handed to every worker. It is the
 	// same handle for all of them: the store is global (a user resource, shared
 	// across projects), and there is no per-worker scoping yet. A worker reads on

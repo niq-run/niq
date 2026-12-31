@@ -67,7 +67,7 @@ func TestMergeCreatesAndPreserves(t *testing.T) {
 	if err := store.Save("keep", corebus.Identity{WorkerID: "keep", Type: "timer"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := Merge(path, []corebus.Identity{{WorkerID: "moved", Type: "mcp", Remote: true, Credential: "tok"}}); err != nil {
+	if err := MergeRecords(path, []Record{{Identity: corebus.Identity{WorkerID: "moved", Type: "mcp", Remote: true}}}); err != nil {
 		t.Fatalf("merge: %v", err)
 	}
 	reopened, err := New(path)

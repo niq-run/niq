@@ -78,7 +78,7 @@ provisions the connection-scoped workspace worker:
 The reason does not discover peer tools (its tool face is
 `message`/`request`/`run`); every prompt carries a `<system-reminder>` in
 the user message naming the current workspace worker, and file/command
-work goes through `request(target, event, arguments)`.
+work goes through `request(target, event, payload)`.
 
 ## Files, bottom layer first
 
@@ -98,13 +98,13 @@ work goes through `request(target, event, arguments)`.
 
 ## Config
 
-`<niq home>/gateway/client/acp.json` (or `NIQ_ACP_CONFIG`), owner-only:
+`<niq home>/gateway/outbound/acp.json` (or `NIQ_ACP_CONFIG`), owner-only:
 
 ```json
 { "gateway": "work", "project": "demo" }
 ```
 
-`gateway` is an **id** in the shared gateway list `gateway/client/gateways.json`
+`gateway` is an **id** in the shared gateway list `gateway/outbound/gateways.json`
 (or `NIQ_GATEWAYS_CONFIG`), managed with `niq gateway add|list|use|export|import`.
 An empty id means the built-in local gateway. One entry looks like:
 

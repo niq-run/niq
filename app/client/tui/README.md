@@ -179,11 +179,13 @@ picker, `⌃C`/`⌃Q` quit the conversation.
   The built-in workspace worker's tools get dedicated cards instead of the
   generic JSON-parameter one: `write` leads with its path and a content preview,
   `edit` draws a red/green `-`/`+` diff, `read` shows numbered lines, `bash` puts
-  the command, cwd and exit code on the header with stdout/stderr below, `ls`
-  colours its tags, `readImg` summarizes MIME type and size rather than dumping
-  base64, and `skills`/`mount.*` render their structured replies as lists.
+  the cwd and exit code on the info line with the command on its own line below
+  (three-row preview, click to expand) and stdout/stderr below that, `ls` colours
+  its tags, `readImg` summarizes MIME type and size rather than dumping base64,
+  and `skills`/`mount.*` render their structured replies as lists.
   A worker's answer is unbanded: a dotted rule with its name at the left edge, a
-  blank row, then prose inset by one cell so it lines up with the cards' text.
-  Thinking is grey with no surface, up to ten lines: it streams from
-  `reason.thinking_delta` and past ten lines keeps the first three and the newest
-  seven with an omission row between them.
+  blank row, then prose flush left aligned with the rule.
+  Thinking is grey with no surface, at most five content rows: it streams from
+  `reason.thinking_delta` and past five rows keeps the first two and the newest
+  three with a click-to-expand fold hint between them; expanding shows the whole
+  trace.

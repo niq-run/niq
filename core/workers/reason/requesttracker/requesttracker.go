@@ -353,6 +353,31 @@ func (m *RequestTracker) TrackedRequests() []TrackedRequest {
 	return out
 }
 
+// ReclassifyParked changes the ParkCause of every Parked request currently
+// using fromCause to toCause and returns copies of the changed entries (sorted
+// by CallID). Pending requests and other parked causes are untouched. It is
+// used on restore to retire background tasks whose launch cannot be assumed to
+// survive a worker/process restart, while keeping their ids matchable for a
+// late result. Caller holds no tracker lock.
+func (m *RequestTracker) ReclassifyParked(fromCause, toCause PreemptCause) []*TrackedRequest {
+	if fromCause == "" || fromCause == toCause {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var changed []*TrackedRequest
+	for _, call := range m.pending {
+		if call.Status != RequestParked || call.ParkCause != fromCause {
+			continue
+		}
+		call.ParkCause = toCause
+		cp := *call
+		changed = append(changed, &cp)
+	}
+	sort.Slice(changed, func(i, j int) bool { return changed[i].CallID < changed[j].CallID })
+	return changed
+}
+
 // PendingCount returns how many tracked requests are still being awaited
 // (Pending; Parked requests are no longer awaited). It is the count behind
 // Resolved.

@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { useTheme, fontSizes } from '../theme'
@@ -16,7 +16,10 @@ import DetailRow from '../components/ui/DetailRow'
 import Modal from '../components/ui/Modal'
 import CollapsibleCode from '../components/ui/CollapsibleCode'
 import TagInput from '../components/ui/TagInput'
+import { copyText } from '../services/clipboard'
+import PaneViewTitle, { type PaneViewSwitch } from '../components/shell/PaneViewTitle'
 import { makeMdComponents } from '../components/talk/MarkdownComponents'
+import { workerDetailExtensionsFor } from '../workerDetailExtensions'
 import { PublishAllowRows, SubscribeAllowRows, type PublishRow, type SubscribeRow } from '../components/security/AllowEditors'
 import { buttonStyles, Field, TextInput, TextArea, SelectInput } from '../components/ui/Form'
 import { suspendWorker, resumeWorker, startWorker, stopWorker, restartWorker, deleteWorker, fetchWorkerProviders, switchWorkerProvider, fetchWorkerContext, fetchWorkerMounts, mutateWorkerMount, sendWorkerEvent, fetchEventsByRequest, updateWorkerAllow, updateWorkerMeta, updateWorkerParams, busURL } from '../services/api'
@@ -44,6 +47,10 @@ interface WorkerDetailProps {
   // render the "send event" form.
   watch: WatchEntry[]
   onClose: () => void
+  // Per-pane history buttons placed immediately after the header title.
+  headerAfter?: ReactNode
+  // View-switch menu for the pane header title (absent in dialogs).
+  viewSwitch?: PaneViewSwitch
   archived: Set<string>
   onToggleArchived: (id: string) => void
   onDeleted: (id: string) => void
@@ -66,7 +73,7 @@ interface WorkerDetailProps {
   fillHeight?: boolean
 }
 
-export default function WorkerDetail({ worker, allWorkers, watch, watchResolved = true, onClose, archived, onToggleArchived, onDeleted, onRefresh, onOpenEvents, busPort, initialTab, fillHeight = false }: WorkerDetailProps) {
+export default function WorkerDetail({ worker, allWorkers, watch, watchResolved = true, onClose, headerAfter, viewSwitch, archived, onToggleArchived, onDeleted, onRefresh, onOpenEvents, busPort, initialTab, fillHeight = false }: WorkerDetailProps) {
   const { colors } = useTheme()
   const { t } = useI18n()
   const suspended = worker.managed && worker.state === 'suspended'
@@ -91,6 +98,9 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
   // Coding-agent bridges (pi / codex) have no talk conversation in the UI; their
   // input/output history gets a tab of its own.
   const isAgentBridge = isAgentBridgeType(worker.type)
+  // Worker types can add their own detail tabs (workspace file viewer, git
+  // diff, …) without touching the generic tab list or body below.
+  const extraTabs = workerDetailExtensionsFor(worker.type)
   const tabs: { key: WorkerDetailTab; label: string }[] = [
     { key: 'info', label: t('wd.tab.info') },
     ...(isWorkspace ? [{ key: 'mounts' as WorkerDetailTab, label: t('wd.tab.mounts') }] : []),
@@ -100,6 +110,7 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
     ...(reasonFamily ? [{ key: 'model' as WorkerDetailTab, label: t('wd.tab.model') }] : []),
     ...(reasonFamily ? [{ key: 'programs' as WorkerDetailTab, label: t('wd.tab.programs') }] : []),
     ...(canMountWorkspaces ? [{ key: 'workspaces' as WorkerDetailTab, label: t('wd.tab.workspaces') }] : []),
+    ...extraTabs.map((ext) => ({ key: ext.id, label: ext.label })),
     { key: 'events', label: t('wd.sendEvent') },
     { key: 'perms', label: t('wd.permissions') },
   ]
@@ -111,12 +122,7 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
   // or 'context' on a type that lost it) falls back to Info instead of landing
   // on a panel with every card hidden.
   const usableTab = (k: WorkerDetailTab | undefined): WorkerDetailTab =>
-    ((k === 'context' || k === 'model' || k === 'programs') && !reasonFamily) ||
-    (k === 'mounts' && !isWorkspace) ||
-    (k === 'workspaces' && !canMountWorkspaces) ||
-    (k === 'io' && !isAgentBridge)
-      ? 'info'
-      : (k ?? 'info')
+    k && tabs.some((tab) => tab.key === k) ? k : 'info'
   const [tab, setTab] = useState<WorkerDetailTab>(usableTab(initialTab))
   // Bumped after a provider/model switch so the mounted Context tab refetches
   // its context.status snapshot instead of keeping the old effective window.
@@ -254,7 +260,7 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
 
   const copyRemoteConfig = async () => {
     try {
-      await navigator.clipboard.writeText(remoteConfig())
+      await copyText(remoteConfig())
       setConfigNote(t('workers.create.copied'))
     } catch {
       setConfigNote(t('workers.create.copyFailed'))
@@ -386,16 +392,19 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
           zIndex: 1,
         }}
       >
-        <div style={{ position: 'relative', display: 'flex', alignItems: 'center', minHeight: 24, paddingRight: 36 }}>
+        <div style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: 8, minHeight: 24, paddingRight: 36 }}>
           {/* One centred line: the id is the identity, the type qualifies it.
               The label is a human alias edited in the Info tab; it does not
               compete for the headline. */}
-          <span style={{ color: colors.text, fontSize: fontSizes.xxl, fontWeight: 600, letterSpacing: '-0.2px', lineHeight: 1.2, textAlign: 'left', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            {worker.id}
-            {worker.type && (
-              <span style={{ color: colors.textDimmed, fontWeight: 400 }}>{' [' + worker.type + ']'}</span>
-            )}
-          </span>
+          <PaneViewTitle current="detail" viewSwitch={viewSwitch}>
+            <span style={{ color: colors.text, fontSize: fontSizes.xxl, fontWeight: 600, letterSpacing: '-0.2px', lineHeight: 1.2, textAlign: 'left', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {worker.id}
+              {worker.type && (
+                <span style={{ color: colors.textDimmed, fontWeight: 400 }}>{' [' + worker.type + ']'}</span>
+              )}
+            </span>
+          </PaneViewTitle>
+          {headerAfter}
           <span
             onClick={onClose}
             className="btn-hover"
@@ -845,6 +854,15 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
 							<MountsSection key={worker.id} workerId={worker.id} />
 						</div>
 					)}
+
+					{/* Worker-type extension tabs (e.g. a workspace file viewer or
+					     git diff): kept mounted after first visit like the built-in
+					     tabs, so switching tabs does not re-query. */}
+					{extraTabs.map((ext) => visitedRef.current.has(ext.id) && (
+						<div key={ext.id} style={{ display: tab === ext.id ? undefined : 'none' }}>
+							{ext.render({ worker, allWorkers, onRefresh })}
+						</div>
+					))}
         </div>
       </div>
     </div>

@@ -1,6 +1,6 @@
 // Shared bottom-right corner for every fullscreen surface (reply reader,
-// Markdown table, Mermaid diagram; app-level and split-pane). It renders the
-// same quick-send input and live working/unread status everywhere.
+// Markdown table, Mermaid diagram; app-level, split-pane and other-pane). It
+// renders the same quick-send input and live working/unread status everywhere.
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { fontSizes, useTheme } from '../../theme'
 import { useI18n } from '../../i18n'
@@ -67,7 +67,7 @@ export default function FullscreenCorner({ onSend, onClose, position = 'fixed' }
         }
       }}
       style={{
-        cursor: 'pointer', height: 32, padding: '0 12px', borderRadius: 0,
+        cursor: 'pointer', height: 32, padding: '0 12px', borderRadius: 'var(--niq-control-radius)',
         display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
         background: colors.bg,
         border: '1px solid ' + colors.accent,

@@ -4,7 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"github.com/niq-run/niq/app/standalone/busidentity"
+	"github.com/niq-run/niq/app/standalone/store/identity"
+	projworker "github.com/niq-run/niq/app/standalone/worker"
 	"io"
 	"mime/multipart"
 	"net"
@@ -13,7 +17,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -21,7 +24,6 @@ import (
 	"github.com/niq-run/niq/core/itfs/event"
 	"github.com/niq-run/niq/core/itfs/worker"
 	"github.com/niq-run/niq/core/kit/baseworker"
-	"github.com/niq-run/niq/core/runtime/busctl"
 	"github.com/niq-run/niq/core/runtime/eventbus"
 	eventbusapi "github.com/niq-run/niq/core/runtime/eventbus/api"
 	"github.com/niq-run/niq/core/runtime/transport/inprocess"
@@ -276,8 +278,8 @@ func TestWebUIServeOnBoundListener(t *testing.T) {
 
 // fakeBuilderSpec returns a SpawnSpec whose closures are never called by the
 // code paths under test (RestoreSuspended builds the spec without connecting).
-func fakeBuilderSpec(cfg worker.WorkerConfig) (worker.SpawnSpec, error) {
-	return worker.SpawnSpec{Config: cfg}, nil
+func fakeBuilderSpec(cfg worker.WorkerManifest) (worker.SpawnSpec, error) {
+	return worker.SpawnSpec{Manifest: cfg}, nil
 }
 
 // stubCatalog is an in-memory worker.Manifest: the read model the workers view
@@ -583,44 +585,13 @@ func TestHandleInputLegacySingleTarget(t *testing.T) {
 	}
 }
 
-// memStore is a test-only bus.Store; durable storage lives with the standalone
-// form and is tested there.
-type memStore struct {
-	mu  sync.RWMutex
-	ids map[string]corebus.Identity
-}
-
-func newMemStore() *memStore { return &memStore{ids: map[string]corebus.Identity{}} }
-
-func (s *memStore) Load(id string) (corebus.Identity, bool, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	idt, ok := s.ids[id]
-	return idt, ok, nil
-}
-
-func (s *memStore) Save(id string, idt corebus.Identity) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.ids[id] = idt
-	return nil
-}
-
-func (s *memStore) Delete(id string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	delete(s.ids, id)
-	return nil
-}
-
-func (s *memStore) All() ([]corebus.Identity, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	out := make([]corebus.Identity, 0, len(s.ids))
-	for _, idt := range s.ids {
-		out = append(out, idt)
+func newLocalIdentity(t *testing.T, registry eventbus.IdentityTable) *busidentity.Controller {
+	t.Helper()
+	st, err := identity.New(filepath.Join(t.TempDir(), "identities.json"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	return out, nil
+	return busidentity.New(st, registry)
 }
 
 // lifecycleRig stands up the real thing the lifecycle endpoints talk to: the
@@ -630,7 +601,7 @@ type lifecycleRig struct {
 	server   *Server
 	addr     string
 	hostReqs chan map[string]any
-	bus      corebus.Control
+	bus      corebus.IdentityController
 	store    *eventbus.MemoryEventStore
 }
 
@@ -648,7 +619,7 @@ func newLifecycleRig(t *testing.T) *lifecycleRig {
 	if err != nil {
 		t.Fatalf("registry: %v", err)
 	}
-	bus := busctl.New(newMemStore(), registry)
+	bus := newLocalIdentity(t, registry)
 	for _, id := range []corebus.Identity{
 		{WorkerID: "user", Type: "user", PublishAllow: []event.PublishPattern{event.NewPublishPattern("*")}},
 		{WorkerID: "host", Type: "host", PublishAllow: []event.PublishPattern{event.NewPublishPattern("request.*")}},
@@ -706,10 +677,14 @@ func newLifecycleRig(t *testing.T) *lifecycleRig {
 			if replyID == nil {
 				replyID = evt.Payload["id"]
 			}
+			placement, _ := evt.Payload["placement"].(string)
+			if placement == "" {
+				placement = "in-process"
+			}
 			host.ReplyCompleted(evt.WorkerId, evt.RequestId, map[string]any{
 				"worker_id": replyID,
 				"status":    "ok",
-				"placement": "in-process",
+				"placement": placement,
 				"type":      "mcp",
 			}, evt.TraceID)
 		})
@@ -1148,7 +1123,7 @@ func newProviderRig(t *testing.T) (addr string, store *eventbus.MemoryEventStore
 	if err != nil {
 		t.Fatalf("registry: %v", err)
 	}
-	bus := busctl.New(newMemStore(), registry)
+	bus := newLocalIdentity(t, registry)
 	for _, id := range []corebus.Identity{
 		{WorkerID: "user", Type: "user", PublishAllow: []event.PublishPattern{event.NewPublishPattern("*")}},
 		{WorkerID: "w1", Type: "reason", PublishAllow: []event.PublishPattern{event.NewPublishPattern("request.*")}},
@@ -1534,5 +1509,79 @@ func TestBuiltinGrantsAreReadOnly(t *testing.T) {
 	after, _ := rig.bus.Lookup("host")
 	if len(after.PublishAllow) != len(before.PublishAllow) {
 		t.Fatalf("builtin ACL changed: before=%+v after=%+v", before.PublishAllow, after.PublishAllow)
+	}
+}
+
+// fakeWorkerCredentialManager records calls and lets tests force issue failure.
+type fakeWorkerCredentialManager struct {
+	issues  []projworker.WorkerCredentialOptions
+	issueID string
+	err     error
+}
+
+func (f *fakeWorkerCredentialManager) IssueWorkerCredential(_ context.Context, projectID, workerID string, opts projworker.WorkerCredentialOptions) (projworker.IssuedWorkerCredential, error) {
+	f.issues = append(f.issues, opts)
+	if f.err != nil {
+		return projworker.IssuedWorkerCredential{}, f.err
+	}
+	return projworker.IssuedWorkerCredential{ID: "cred-1", Secret: "niqw_secret_from_gateway"}, nil
+}
+
+func (f *fakeWorkerCredentialManager) RevokeWorkerCredential(context.Context, string, string) error {
+	return nil
+}
+
+func TestCreateUnmanagedWorkerIssuesGatewayCredential(t *testing.T) {
+	rig := newLifecycleRig(t)
+	rig.server.SetContext(ContextInfo{Mode: "project", Project: "alpha"})
+	cred := &fakeWorkerCredentialManager{}
+	rig.server.SetWorkerCredentials(cred)
+
+	body := `{"type":"mcp","id":"w1","placement":"unmanaged-process"}`
+	resp, err := http.Post("http://"+rig.addr+"/api/workers/create", "application/json", strings.NewReader(body))
+	if err != nil {
+		t.Fatalf("POST create: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	var created WorkerCreated
+	if err := json.NewDecoder(resp.Body).Decode(&created); err != nil {
+		t.Fatal(err)
+	}
+	if !created.Remote || created.Managed || created.Credential != "niqw_secret_from_gateway" {
+		t.Fatalf("created = %+v", created)
+	}
+	if len(cred.issues) != 1 || cred.issues[0].IssuedBy != "project:alpha" {
+		t.Fatalf("credential issues = %+v", cred.issues)
+	}
+}
+
+func TestCreateUnmanagedWorkerRollsBackWhenCredentialIssueFails(t *testing.T) {
+	rig := newLifecycleRig(t)
+	rig.server.SetContext(ContextInfo{Mode: "project", Project: "alpha"})
+	cred := &fakeWorkerCredentialManager{err: errors.New("gateway down")}
+	rig.server.SetWorkerCredentials(cred)
+
+	body := `{"type":"mcp","id":"w2","placement":"unmanaged-process"}`
+	resp, err := http.Post("http://"+rig.addr+"/api/workers/create", "application/json", strings.NewReader(body))
+	if err != nil {
+		t.Fatalf("POST create: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusBadGateway {
+		t.Fatalf("status = %d, want 502", resp.StatusCode)
+	}
+	// The host saw the spawn and then the compensating destroy.
+	for i := 0; i < 2; i++ {
+		select {
+		case req := <-rig.hostReqs:
+			if i == 1 && req["worker_id"] != "w2" {
+				t.Fatalf("compensating host call = %+v, want destroy for w2", req)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("missing host call %d", i)
+		}
 	}
 }

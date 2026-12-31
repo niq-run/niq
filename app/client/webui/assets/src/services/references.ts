@@ -82,10 +82,10 @@ const workerSentenceRe = /\[worker id=([^;\]]+); type=([^\]]+)\]/g
 
 // ── Transcript / composer placeholder parsing ──
 //
-// The draft and the echoed user message can contain three kinds of compact
-// placeholders (reference sentences, @-mentions, pasted-image tokens). Both
-// the editor decoration and the transcript renderer split text on the same
-// grammar so every placeholder becomes the same chip.
+// The draft and the echoed user message can contain compact placeholders
+// (reference sentences, @-mentions, image/file tokens). Both the editor
+// decoration and the transcript renderer split text on the same grammar so
+// every placeholder becomes the same chip.
 
 // The hover-card identity/detail data for a worker (shared by the transcript
 // and composer mention placeholders).
@@ -102,6 +102,7 @@ export type PlaceholderSegment =
   | { type: 'ref'; kind: ReferenceKind; name: string; meta?: string; worker?: string; sentence: string }
   | { type: 'mention'; name: string; raw: string; worker?: WorkerChipInfo }
   | { type: 'image'; noun: string; n: number; raw: string }
+  | { type: 'file'; noun: string; n: number; raw: string }
 
 export type PlaceholderNonText = Exclude<PlaceholderSegment, { type: 'text' }>
 
@@ -111,9 +112,9 @@ export interface PlaceholderHit {
   seg: PlaceholderNonText
 }
 
-const imageTokenRe = /\[(图片|Image) #(\d+)\]/g
+const attachmentTokenRe = /\[(图片|Image|文件|File) #(\d+)\]/g
 // placeholderHits locates every compact placeholder token in text (reference
-// sentences, pasted-image tokens, @-mentions), sorted by position and with
+// sentences, image/file tokens, @-mentions), sorted by position and with
 // earlier/longer hits winning overlaps. Both the composer's decoration scan
 // and the transcript's parsePlaceholders consume this one grammar.
 export function placeholderHits(
@@ -160,14 +161,16 @@ export function placeholderHits(
     })
   }
 
-  // Pasted image reference tokens.
-  imageTokenRe.lastIndex = 0
+  // Image/file reference tokens. The noun is localized, but its language
+  // decides the kind so a sent message parses the same in every UI locale.
+  attachmentTokenRe.lastIndex = 0
   for (;;) {
-    const m = imageTokenRe.exec(text)
+    const m = attachmentTokenRe.exec(text)
     if (!m) break
+    const kind = m[1] === '图片' || m[1] === 'Image' ? 'image' : 'file'
     hits.push({
       start: m.index, end: m.index + m[0].length,
-      seg: { type: 'image', noun: m[1], n: Number(m[2]), raw: m[0] },
+      seg: { type: kind, noun: m[1], n: Number(m[2]), raw: m[0] },
     })
   }
 

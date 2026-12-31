@@ -105,7 +105,7 @@ func TestContextBreakdownSchemaSources(t *testing.T) {
 	// its reply lands as the call's tool result.
 	call := llm.ContentBlock{
 		Type: llm.ContentToolCall, ToolCallID: "d1", ToolName: string(TypeRequest),
-		ToolArguments: `{"target":"directory","event":"worker.discover","arguments":{}}`,
+		ToolArguments: `{"target":"directory","event":"worker.discover","payload":{}}`,
 	}
 	w.transcript.Apply(transcript.AssistantOutputPatch{Message: llm.Message{
 		Role: llm.RoleAssistant, Content: []llm.ContentBlock{call},

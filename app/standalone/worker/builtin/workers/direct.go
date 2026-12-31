@@ -15,11 +15,15 @@ func Direct(ctx builtin.BuildContext) ([]builtin.Direct, error) {
 	if err != nil {
 		return nil, err
 	}
-	return []builtin.Direct{
+	ds := []builtin.Direct{
 		directHost(ctx),
 		directDirectory(ctx),
 		directHistory(ctx),
 		directTimer(ctx),
 		program,
-	}, nil
+	}
+	for i := range ds {
+		ds[i].Spec = ctx.WithMailbox(ds[i].Spec)
+	}
+	return ds, nil
 }

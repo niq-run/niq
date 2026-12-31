@@ -32,15 +32,17 @@ func TestDirectBuiltinsStartWithoutDeclarations(t *testing.T) {
 	}
 
 	bc := builtin.BuildContext{
-		ProjectID:     "test",
-		Bus:           rig.bus,
-		Listener:      rig.listener,
-		Manager:       rig.manager,
-		WorkerBackend: rig.backend,
-		EventStore:    eventbus.NewMemoryEventStore(),
-		ProgramsRoot:  t.TempDir(),
-		TypeNames:     rig.cp.TypeNames,
-		TypeSpecs:     rig.cp.TypeSpecs,
+		ProjectID:    "test",
+		Bus:          rig.bus,
+		Listener:     rig.listener,
+		Manager:      rig.manager,
+		Manifest:     rig.cp.Manifest(),
+		Lifecycle:    rig.cp.LifecycleController(),
+		Creator:      rig.cp.Creator(),
+		EventStore:   eventbus.NewMemoryEventStore(),
+		ProgramsRoot: t.TempDir(),
+		TypeNames:    rig.cp.TypeNames,
+		TypeSpecs:    rig.cp.TypeSpecs,
 	}
 	direct, err := projworkers.Direct(bc)
 	if err != nil {
@@ -62,7 +64,7 @@ func TestDirectBuiltinsStartWithoutDeclarations(t *testing.T) {
 		if !rig.manager.Has(id) {
 			t.Errorf("builtin %s was not started by recovery", id)
 		}
-		info, ok, err := rig.backend.Get(id)
+		info, ok, err := rig.manifest.Get(id)
 		if err != nil || !ok {
 			t.Fatalf("Get(%s) = ok=%v err=%v", id, ok, err)
 		}
@@ -97,7 +99,7 @@ func TestDirectBuiltinsStartWithoutDeclarations(t *testing.T) {
 
 	// The active roster contains all builtins; the archived view does not.
 	active := map[string]coreworker.WorkerInfo{}
-	for _, info := range rig.backend.List(false) {
+	for _, info := range rig.manifest.List(false) {
 		active[info.ID] = info
 	}
 	for _, id := range wantIDs {
@@ -105,7 +107,7 @@ func TestDirectBuiltinsStartWithoutDeclarations(t *testing.T) {
 			t.Errorf("active List missing builtin %s: %+v", id, info)
 		}
 	}
-	for _, info := range rig.backend.List(true) {
+	for _, info := range rig.manifest.List(true) {
 		if info.Builtin {
 			t.Errorf("archived List exposed builtin %s", info.ID)
 		}
@@ -113,28 +115,28 @@ func TestDirectBuiltinsStartWithoutDeclarations(t *testing.T) {
 
 	// Builtins are read-only through every host lifecycle/edit path.
 	for _, id := range wantIDs {
-		if err := rig.backend.Suspend(ctx, id); err == nil {
+		if err := rig.lifecycle.Suspend(ctx, id); err == nil {
 			t.Errorf("Suspend(%s) succeeded", id)
 		}
-		if err := rig.backend.Restart(ctx, id); err == nil {
+		if err := rig.lifecycle.Restart(ctx, id); err == nil {
 			t.Errorf("Restart(%s) succeeded", id)
 		}
-		if err := rig.backend.Archive(ctx, id, true); err == nil {
+		if err := rig.manifest.Archive(ctx, id, true); err == nil {
 			t.Errorf("Archive(%s) succeeded", id)
 		}
-		if err := rig.backend.Destroy(ctx, id); err == nil {
+		if err := rig.lifecycle.Destroy(ctx, id); err == nil {
 			t.Errorf("Destroy(%s) succeeded", id)
 		}
-		if err := rig.backend.Resume(ctx, id); err == nil {
+		if err := rig.lifecycle.Resume(ctx, id); err == nil {
 			t.Errorf("Resume(%s) succeeded", id)
 		}
-		if _, err := rig.backend.Update(ctx, id, coreworker.WorkerPatch{Label: strPtr("x")}); err == nil {
+		if _, err := rig.manifest.Update(ctx, id, coreworker.WorkerPatch{Label: strPtr("x")}); err == nil {
 			t.Errorf("Update(%s) succeeded", id)
 		}
 	}
 	// Declaring one in workers.json is rejected before anything is persisted.
-	_, err = rig.backend.Create(ctx, coreworker.WorkerSpec{
-		WorkerConfig: coreworker.WorkerConfig{ID: "timer2", Type: "timer"},
+	_, err = rig.manifest.Create(ctx, coreworker.WorkerManifest{
+		ID: "timer2", Type: "timer",
 	})
 	if err == nil || !strings.Contains(err.Error(), "built-in infrastructure") {
 		t.Fatalf("Create(type=timer) err = %v, want direct-builtin rejection", err)

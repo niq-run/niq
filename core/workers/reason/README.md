@@ -301,8 +301,9 @@ this worker's own state — it is registered with its **own event type**, not
 multiplexed into a single shared update event. When the LLM calls one, `handleToolCalls`
 reroutes it into that event type sent to self (e.g. `context.compress`), on
 the same auditable bus path as every other invocation. The system-side
-compaction triggers (hard budget, pre-flight, `ErrorContextLength`) funnel
-through the same `context.compress` event, and it carries the reason it fired.
+compaction triggers (hard budget, pre-flight, `ErrorContextLength`) and the
+human/UI manual command funnel through the same `context.compress` event, and it
+carries the reason it fired.
 `context.compress` is the one meta extension that answers synchronously: the
 model's call is acknowledged in place ("started" / "already running") and the
 real outcome arrives later as a `[system]` note — see "Context budget and
@@ -502,19 +503,22 @@ smaller window the next request would otherwise be the one that discovers the
 overflow (`ErrorContextLength`, a failed round). Instead, the request just
 assembled — system prompt + tool definitions + rendered transcript — is
 estimated and compared (plus an output reserve) against the window now in
-force. Over the hard line, `context.compress` fires before the request; if even
-a fully compacted transcript (non-transcript parts + `tailTokens` + reserve)
-would not fit, the round ends with an explicit "switch to a larger model"
-error rather than compressing in a loop.
+force. If the previous round's reported usage is already at the hard line, the next
+request yields to compaction before this estimate check as well (the local
+estimator can undercount); with no flight yet, `context.compress` fires with
+reason `preflight`. Over the line, `context.compress` fires before the request;
+if even a fully compacted transcript (non-transcript parts + `tailTokens` +
+reserve) would not fit, the round ends with an explicit "switch to a larger
+model" error rather than compressing in a loop.
 
-All four triggers funnel into one auditable path: each emits the
+All triggers funnel into one auditable path: each emits the
 `context.compress` convention event to this worker (a meta operation on its own
 state, registered under its own event type — never multiplexed into a single
 shared update event), so compaction is always reachable through the same bus
 event — never a bespoke side channel. The event's payload carries the **reason**
-it fired (`model` / `budget` / `preflight` / `overflow`), so the compaction can
-word its outcome and decide what should follow; the worker itself never keeps a
-"why" around.
+it fired (`model` / `budget` / `preflight` / `overflow` / `manual`), so the
+compaction can word its outcome and decide what should follow; the worker itself
+never keeps a "why" around.
 
 - ≥ soft line (0.85) → the system injects a reminder; the LLM decides and calls
   `context.compress`.
@@ -526,6 +530,9 @@ word its outcome and decide what should follow; the worker itself never keeps a
 - opening the stream hits `ErrorContextLength` → the round ends as
   `reason.end(compacting)` (not an error): the compaction takes over and its
   completion schedules the retry on the shrunk transcript.
+- a human/UI slash command sends `context.compress` with reason `manual` →
+  the worker compacts on the plain trigger path and does not start a model
+  round afterwards.
 
 Compaction is a **side operation**: fork → summarize the projected transcript
 off-lock → fold the stable prefix back in (`Fork` / `FoldHead`). The live
@@ -588,16 +595,23 @@ stale fires whose id no longer matches are discarded. A model-routed
 
 The model is expected to arm that timer itself (the tool appears as
 `provider__timeout`, and a `request` routed to event `timeout` arms it too). It
-may not — it can forget, or a narrowed tool list can hide the tool — and a peer
-that never answers would then leave the worker waiting with no event to wake it
-(nothing is pending locally, and `Resolved()` gates both the next round and
-schedule-mode input). So whenever a round dispatches work without a timeout
-already set, the mechanism arms one itself (`watchdogTimeout`, ten minutes —
-generous on purpose, longer than any tool's own default) under a synthesized
-call id. The round then resolves as a timeout exactly like a model-armed timer,
-instead of stalling silently. The watchdog shares the whole lifecycle above:
-cancelled once every request settles, parked (cause=timeout) when it fires, and
-stale fires whose id no longer matches the round are discarded.
+can also pass the optional `timeout_ms` field on a synchronous `request` tool
+call: the field is consumed by the reason worker (not forwarded in payload),
+and when one model round contains several synchronous `request` calls carrying
+`timeout_ms`, the longest value wins. The worker arms one transient mechanism
+timer for that duration; `async=true` calls are not awaited and ignore
+`timeout_ms`. It may still fail to arm any timeout — the model can forget, use
+only calls without `timeout_ms`, or a narrowed tool list can hide the timeout
+tool — and a peer that never answers would then leave the worker waiting with
+no event to wake it (nothing is pending locally, and `Resolved()` gates both
+the next round and schedule-mode input). So whenever a round dispatches work
+without a timeout already set, the mechanism arms one itself (`watchdogTimeout`,
+ten minutes — generous on purpose, longer than any tool's own default) under a
+synthesized call id. The round then resolves as a timeout exactly like a
+model-armed timer, instead of stalling silently. Both the watchdog and a
+`request.timeout_ms` timer share the whole lifecycle above: cancelled once
+every request settles, parked (cause=timeout) when it fires, and stale fires
+whose id no longer matches the round are discarded.
 
 ### Abort recall
 

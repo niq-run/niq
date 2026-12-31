@@ -128,8 +128,13 @@ func (w *Worker) Start(ctx context.Context) error {
 		log.Printf("[program] discovery warning: %v", err)
 	}
 
-	busCh, _ := w.Channel.Receive(runCtx)
-	go w.watch(runCtx, busCh)
+	inbox, err := w.OpenInbox(runCtx)
+	if err != nil {
+		cancelFn()
+		w.cancel = nil
+		return err
+	}
+	go w.watch(runCtx, inbox)
 	w.AnnounceReady()
 
 	w.started = true
@@ -251,8 +256,8 @@ func matchProgram(p *program.Program, query string) bool {
 
 // ── Event loop ──
 
-func (w *Worker) watch(ctx context.Context, busCh <-chan event.Event) {
-	w.ServeEvents(ctx, busCh, w.process)
+func (w *Worker) watch(ctx context.Context, inbox *baseworker.Inbox) {
+	w.ServeInbox(ctx, inbox, w.process)
 }
 
 func (w *Worker) process(ctx context.Context, evt event.Event) {

@@ -25,12 +25,13 @@ import (
 // reuse it — the worker suite drives it through /api/input, an ACP suite through
 // a session prompt.
 type CompactionStub struct {
-	srv        *httptest.Server
-	gate       chan struct{}
-	started    chan struct{}
-	once       sync.Once
-	double     bool
-	compressOn string
+	srv          *httptest.Server
+	gate         chan struct{}
+	started      chan struct{}
+	once         sync.Once
+	double       bool
+	compressOn   string
+	usageByRound map[int]roundUsage
 
 	mu           sync.Mutex
 	roundCalls   int
@@ -44,6 +45,12 @@ const CompactionDigest = "DIGEST OF OLD HISTORY"
 
 // CompactionToolName is the LLM-facing name of the compress tool.
 const CompactionToolName = "context_compress"
+
+// roundUsage is a synthetic OpenAI usage block for one reasoning round.
+type roundUsage struct {
+	prompt     int
+	completion int
+}
 
 // CompactionStubOption configures a CompactionStub.
 type CompactionStubOption func(*CompactionStub)
@@ -60,6 +67,18 @@ func WithCompressOn(marker string) CompactionStubOption {
 // assistant message, to exercise the "already compacting" join.
 func WithDoubleCompress() CompactionStubOption {
 	return func(s *CompactionStub) { s.double = true }
+}
+
+// WithUsageOnRound makes one non-summarizer reasoning round report synthetic
+// prompt/completion usage (1-based round index). It lets e2e tests drive soft/
+// hard budget thresholds without needing a real tokenizer.
+func WithUsageOnRound(round, promptTokens, completionTokens int) CompactionStubOption {
+	return func(s *CompactionStub) {
+		if s.usageByRound == nil {
+			s.usageByRound = make(map[int]roundUsage)
+		}
+		s.usageByRound[round] = roundUsage{prompt: promptTokens, completion: completionTokens}
+	}
 }
 
 // NewCompactionStub starts the server and stops it when the test ends.
@@ -107,7 +126,14 @@ func NewCompactionStub(t *testing.T, opts ...CompactionStubOption) *CompactionSt
 		s.mu.Lock()
 		s.roundCalls++
 		n := s.roundCalls
+		usage, hasUsage := s.usageByRound[n]
 		s.mu.Unlock()
+		writeUsage := func() {
+			if hasUsage {
+				write(fmt.Sprintf(`{"choices":[],"usage":{"prompt_tokens":%d,"completion_tokens":%d,"total_tokens":%d}}`,
+					usage.prompt, usage.completion, usage.prompt+usage.completion))
+			}
+		}
 
 		write(`{"choices":[{"delta":{"role":"assistant"},"finish_reason":null}]}`)
 		if s.compressOn != "" && RequestHasText(req, s.compressOn) {
@@ -118,11 +144,13 @@ func NewCompactionStub(t *testing.T, opts ...CompactionStubOption) *CompactionSt
 					CompactionToolName + `","arguments":"{}"}}]},"finish_reason":null}]}`)
 			}
 			write(`{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}`)
+			writeUsage()
 			write(`[DONE]`)
 			return
 		}
 		write(fmt.Sprintf(`{"choices":[{"delta":{"content":"round-%d"},"finish_reason":null}]}`, n))
 		write(`{"choices":[{"delta":{},"finish_reason":"stop"}]}`)
+		writeUsage()
 		write(`[DONE]`)
 	}))
 	t.Cleanup(s.srv.Close)
