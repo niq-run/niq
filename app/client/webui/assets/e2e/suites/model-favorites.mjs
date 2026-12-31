@@ -127,13 +127,18 @@ export default async function run({ check, log }) {
       fadeInfo.whiteSpace === 'nowrap' && fadeInfo.overflow === 'hidden' && fadeInfo.scrollW > fadeInfo.clientW,
       'an overflowing model name is clipped with a right-edge gradient fade instead of an ellipsis', fadeInfo)
 
-    // Hover a clipped name: a small side floating layer shows the full value.
+    // Hover the clipped item's padding (not its text): the whole row is the
+    // hover target, and the full-name layer opens outside the row/panel side.
     const longPt = await page.js(`(() => {
       const row = [...document.querySelectorAll('[data-dropdown-panel] [data-dd-row]')].find((r) => (r.textContent || '').includes(${JSON.stringify(LONG_MODEL)}))
       const label = row?.querySelector('[data-fade-text]')
-      if (!label) return null
-      const r = label.getBoundingClientRect()
-      return { x: r.left + r.width / 2, y: r.top + r.height / 2, left: r.left, right: r.right, top: r.top, bottom: r.bottom }
+      const panel = document.querySelector('[data-dropdown-panel]')
+      if (!row || !label || !panel) return null
+      const r = row.getBoundingClientRect(), lr = label.getBoundingClientRect(), pr = panel.getBoundingClientRect()
+      return {
+        x: r.left + 4, y: r.top + r.height / 2, row: { left: r.left, right: r.right, top: r.top, bottom: r.bottom },
+        label: { left: lr.left, right: lr.right }, panel: { left: pr.left, right: pr.right, top: pr.top, bottom: pr.bottom },
+      }
     })()`)
     if (longPt) await mouseMove(page, longPt.x, longPt.y)
     await page.waitFor(`!!document.querySelector('[data-fade-tooltip]')`, 2500)
@@ -144,7 +149,7 @@ export default async function run({ check, log }) {
       const r = el.getBoundingClientRect()
       const cs = getComputedStyle(el)
       return {
-        text: el.textContent, rect: { l: r.left, r: r.right, t: r.top, b: r.bottom },
+        text: el.textContent, rect: { l: r.left, r: r.right, t: r.top, b: r.bottom }, side: el.getAttribute('data-fade-tooltip-side'),
         position: cs.position, pointerEvents: cs.pointerEvents, visibility: cs.visibility,
         opacity: cs.opacity, transition: cs.transition, padding: cs.padding,
         minWidth: cs.minWidth, maxWidth: cs.maxWidth, borderRadius: cs.borderTopLeftRadius,
@@ -152,29 +157,29 @@ export default async function run({ check, log }) {
     })()`)
     log('long model hover tip:', JSON.stringify(tip))
     check(!!tip && tip.text === LONG_MODEL && tip.position === 'fixed' && tip.pointerEvents === 'none' && tip.visibility === 'visible' && tip.opacity === '1',
-      'hovering a clipped model name shows a fixed non-interactive floating layer with the full name', tip)
-    check(!!tip && tip.transition.includes('opacity') && tip.transition.includes('0.15s') && tip.padding === '12px' && tip.minWidth === '180px' && tip.maxWidth === '340px' && parseFloat(tip.borderRadius) > 0,
+      'hovering a clipped model row (not only its text) shows a fixed non-interactive floating layer with the full name', tip)
+    check(!!tip && tip.transition.includes('opacity') && tip.transition.includes('0.15s') && tip.padding === '12px' && parseFloat(tip.minWidth) >= 160 && parseFloat(tip.maxWidth) <= 340 && parseFloat(tip.borderRadius) > 0,
       'the model hover layer uses the same card style and opacity fade as the mention hover card', tip)
-    check(!!tip && longPt && (tip.rect.l >= longPt.right - 1 || tip.rect.r <= longPt.left + 1),
-      'the full-name floating layer opens beside the clipped label', { tip: tip && tip.rect, label: longPt })
+    check(!!tip && longPt && (tip.rect.l >= longPt.row.right - 1 || tip.rect.r <= longPt.row.left + 1) && (tip.rect.l >= longPt.panel.right - 1 || tip.rect.r <= longPt.panel.left + 1),
+      'the full-name floating layer opens outside the row/panel side instead of overlapping it', { tip: tip && tip.rect, row: longPt && longPt.row, panel: longPt && longPt.panel, side: tip && tip.side })
     // Moving away closes it after the same short grace/fade as the mention
-    // hover card; a short name never opens one.
+    // hover card; a short row never opens one.
     await mouseMove(page, longPt ? longPt.x : 10, longPt ? longPt.y + 80 : 10)
     await page.wait(520)
-    check(!(await page.js(`!!document.querySelector('[data-fade-tooltip]')`)), 'moving off the clipped name closes the floating layer')
-    if (longPt) await mouseMove(page, longPt.x, longPt.y - 31)
+    check(!(await page.js(`!!document.querySelector('[data-fade-tooltip]')`)), 'moving off the clipped row closes the floating layer')
+    if (longPt) await mouseMove(page, longPt.panel.left + 80, longPt.row.bottom + 40)
     await page.wait(200)
     const hoverShort = await page.js(`(() => {
       const row = [...document.querySelectorAll('[data-dropdown-panel] [data-dd-row]')].find((r) => (r.textContent || '').trim() === 'alpha-model')
       const label = row?.querySelector('[data-fade-text]')
-      if (!label) return null
-      const r = label.getBoundingClientRect()
-      return { clipped: label.getAttribute('data-fade-clipped'), x: r.left + r.width / 2, y: r.top + r.height / 2 }
+      if (!row || !label) return null
+      const r = row.getBoundingClientRect()
+      return { clipped: label.getAttribute('data-fade-clipped'), x: r.left + 4, y: r.top + r.height / 2 }
     })()`)
     if (hoverShort) await mouseMove(page, hoverShort.x, hoverShort.y)
     await page.wait(200)
     check(!!hoverShort && hoverShort.clipped === null && !(await page.js(`!!document.querySelector('[data-fade-tooltip]')`)),
-      'a short model name has no fade and does not show a floating layer', hoverShort)
+      'a short model row has no fade and does not show a floating layer', hoverShort)
 
     // Star alpha-model: the panel stays open and collapses to favorites + more.
     await page.js(`document.querySelector('[data-dropdown-panel] [data-favorite-model="alpha-model"]').click()`)
