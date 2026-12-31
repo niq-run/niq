@@ -1128,13 +1128,15 @@ function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, usage, in
 // real position in the timeline. It is intentionally separate from the
 // invocation ToolRow: the card can also fold progress via computeToolPartials,
 // but the chronological row preserves when the update arrived.
-function ProgressRowImpl({ evt, callEvt, alignRight, showBadge, segmented, divider, ctx }: {
+function ProgressRowImpl({ evt, callEvt, alignRight, showBadge, segmented, divider, open, toggleTool, ctx }: {
   evt: EventPayload
   callEvt?: EventPayload
   alignRight: boolean
   showBadge: boolean
   segmented?: boolean
   divider?: boolean
+  open: boolean
+  toggleTool: (key: string) => void
   ctx: RowCtx
 }) {
   const { colors, t, dark } = ctx
@@ -1163,7 +1165,7 @@ function ProgressRowImpl({ evt, callEvt, alignRight, showBadge, segmented, divid
     <div key={evt.id} data-evt-id={evt.id} style={outerStyle}>
       <RowBadge ctx={ctx} workerId={evt.worker_id} showBadge={showBadge} alignRight={alignRight} extraPad />
       <div data-block="" data-request-progress={evt.request_id || ''} style={cardStyle}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+        <div onClick={() => toggleTool(evt.id)} style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, cursor: 'pointer', userSelect: 'none' }}>
           <span style={{ width: 8, height: 8, borderRadius: 4, background: colors.accent, flexShrink: 0, opacity: 0.6 }} />
           <span style={{ color: colors.textDim, fontSize: ctx.tFontSize, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>
             {t('talk.progress')} {summary}{target}
@@ -1171,9 +1173,10 @@ function ProgressRowImpl({ evt, callEvt, alignRight, showBadge, segmented, divid
           <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
             <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, whiteSpace: 'nowrap' }}>{formatTime(evt.timestamp)}</span>
             <EventDetailLink evt={evt} ctx={ctx} />
+            <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, whiteSpace: 'nowrap' }}>{open ? '▾' : '▸'}</span>
           </span>
         </div>
-        {content && (
+        {open && content && (
           <div style={{ marginTop: 6, paddingTop: 6, borderTop: '1px solid ' + sepColor }}>
             <CollapsibleCode code={content} language="json" foldHeight={160} />
           </div>
@@ -1186,13 +1189,15 @@ function ProgressRowImpl({ evt, callEvt, alignRight, showBadge, segmented, divid
 // AsyncResultRow is the standalone terminal event for an async invocation,
 // rendered at the completion's real timestamp while the same event still pairs
 // into its invocation card through request_id.
-function AsyncResultRowImpl({ evt, callEvt, alignRight, showBadge, segmented, divider, ctx }: {
+function AsyncResultRowImpl({ evt, callEvt, alignRight, showBadge, segmented, divider, open, toggleTool, ctx }: {
   evt: EventPayload
   callEvt?: EventPayload
   alignRight: boolean
   showBadge: boolean
   segmented?: boolean
   divider?: boolean
+  open: boolean
+  toggleTool: (key: string) => void
   ctx: RowCtx
 }) {
   const { colors, t, dark } = ctx
@@ -1223,7 +1228,7 @@ function AsyncResultRowImpl({ evt, callEvt, alignRight, showBadge, segmented, di
     <div key={evt.id} data-evt-id={evt.id} style={outerStyle}>
       <RowBadge ctx={ctx} workerId={evt.worker_id} showBadge={showBadge} alignRight={alignRight} extraPad />
       <div data-block="" data-async-result={evt.request_id || ''} style={cardStyle}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+        <div onClick={() => toggleTool(evt.id)} style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, cursor: 'pointer', userSelect: 'none' }}>
           <span style={{ width: 8, height: 8, borderRadius: 4, background: statusColor, flexShrink: 0, opacity: 0.5 }} />
           <span style={{ color: colors.textDim, fontSize: ctx.tFontSize, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>
             {label} {summary}{target}
@@ -1234,9 +1239,10 @@ function AsyncResultRowImpl({ evt, callEvt, alignRight, showBadge, segmented, di
           <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
             <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, whiteSpace: 'nowrap' }}>{formatTime(evt.timestamp)}</span>
             <EventDetailLink evt={evt} ctx={ctx} />
+            <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, whiteSpace: 'nowrap' }}>{open ? '▾' : '▸'}</span>
           </span>
         </div>
-        {content && (
+        {open && content && (
           <div style={{ marginTop: 6, paddingTop: 6, borderTop: '1px solid ' + sepColor }}>
             <CollapsibleCode code={content} language="json" />
           </div>
@@ -1450,12 +1456,14 @@ const MemoToolRow = memo(ToolRowImpl,
 const MemoProgressRow = memo(ProgressRowImpl,
   (p, n) =>
     p.evt === n.evt && p.callEvt === n.callEvt && p.alignRight === n.alignRight &&
-    p.showBadge === n.showBadge && p.segmented === n.segmented && p.divider === n.divider && p.ctx === n.ctx,
+    p.showBadge === n.showBadge && p.segmented === n.segmented && p.divider === n.divider &&
+    p.open === n.open && p.toggleTool === n.toggleTool && p.ctx === n.ctx,
 )
 const MemoAsyncResultRow = memo(AsyncResultRowImpl,
   (p, n) =>
     p.evt === n.evt && p.callEvt === n.callEvt && p.alignRight === n.alignRight &&
-    p.showBadge === n.showBadge && p.segmented === n.segmented && p.divider === n.divider && p.ctx === n.ctx,
+    p.showBadge === n.showBadge && p.segmented === n.segmented && p.divider === n.divider &&
+    p.open === n.open && p.toggleTool === n.toggleTool && p.ctx === n.ctx,
 )
 const MemoInvalidToolCallRow = memo(InvalidToolCallRowImpl,
   (p, n) =>

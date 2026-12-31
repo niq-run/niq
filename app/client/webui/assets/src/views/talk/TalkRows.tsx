@@ -751,13 +751,13 @@ export default function TalkRows({ relevantEvents, resolvedQuotes, liveQuotes, r
         return <CancelRow key={evt.id} evt={evt} ctx={ctx} />
       case 'request.progressed':
         return (
-          <ProgressRow key={evt.id} evt={evt} callEvt={callByRequestId[toolCallId(evt)]} alignRight={alignRight} showBadge={showBadge} segmented={segmented} divider={divider} ctx={ctx} />
+          <ProgressRow key={evt.id} evt={evt} callEvt={callByRequestId[toolCallId(evt)]} alignRight={alignRight} showBadge={showBadge} segmented={segmented} divider={divider} open={openToolId === evt.id} toggleTool={toggleTool} ctx={ctx} />
         )
       case 'request.completed':
       case 'request.failed':
       case 'request.rejected':
         return (
-          <AsyncResultRow key={evt.id} evt={evt} callEvt={callByRequestId[toolCallId(evt)]} alignRight={alignRight} showBadge={showBadge} segmented={segmented} divider={divider} ctx={ctx} />
+          <AsyncResultRow key={evt.id} evt={evt} callEvt={callByRequestId[toolCallId(evt)]} alignRight={alignRight} showBadge={showBadge} segmented={segmented} divider={divider} open={openToolId === evt.id} toggleTool={toggleTool} ctx={ctx} />
         )
       case 'reason.interrupted':
         return <InterruptedRow key={evt.id} evt={evt} ctx={ctx} />
