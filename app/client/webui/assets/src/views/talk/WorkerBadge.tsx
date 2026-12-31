@@ -98,7 +98,9 @@ export default function WorkerBadge({ id, show, humanId, isReason, isPartner, on
       style={{
         cursor: mentionable || onOpenDetail ? 'pointer' : (hasMenu ? 'context-menu' : 'default'),
         fontSize: small ? fontSizes.sm : fontSizes.xxl,
-        color: colors.accent,
+        // Match the sidebar's active-row highlight so a split pane's avatar
+        // and its highlighted title read as one pair.
+        color: colors.sidebarAccent,
         fontWeight: 'bold',
         fontFamily: 'monospace',
         position: 'relative',
