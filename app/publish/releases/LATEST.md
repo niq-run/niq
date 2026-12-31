@@ -1,45 +1,51 @@
-# niq v0.27.0
+# niq v0.28.0
 
-53 commits since v0.26.0: reason worker compaction and transcript guards, a WebUI streaming/theme/mobile/PWA pass, role-grouped home files, desktop fixes, and CI rework.
+133 commits since v0.27.0: worker and bus control contracts converged with a mailbox runtime (plus the distributed skeleton), manual context compaction and tool-argument changes in the reason worker, split/file-preview/workspace views in the WebUI, and a bilingual architecture doc set.
+
+## core / standalone
+
+- Worker and bus control contracts converged: worker declaration/lifecycle controllers split, `workerctl` renamed to `lifecycle`, close-loop bus identity controller, `busctl` dual-write manager removed.
+- `WorkerManifest` and the creation identity seed unified; ACL seeding moved into the bus identity module; creation transaction folded into `ControlPlane`.
+- Mailbox runtime added for the local host; local worker controllers split into focused files.
+- Credentials converge in gateway auth; ephemeral worker credentials held in memory.
+- Gateway home layout settled: `gateway/inbound` (host role, incl. `auth/`), `gateway/outbound` (client role), with the existing migration moving old files over.
+
+## distributed
+
+- Mailbox-backed distributed runtime skeleton; `app/cluster` renamed to `app/distributed` (env prefixes, Helm naming, docs).
 
 ## reason worker
 
-- Budget-graded compaction: rune-safe projection ladder with `ErrorContextLength` degradation; summarizer instructions stay in the system prompt while the previous summary and transcript are framed user data and never truncated.
-- Structural transcript validation and repair (`ValidateAndRepair`) at restore, fold and send boundaries, plus shared provider wire guards for OpenAI / Anthropic / Responses.
-- Retryable failures: `worker.retry` control event (validated per `retry_source`), persisted `lastAttempt`, 429 backoff delivered by the timer as a retry, and `retryable` on error `reason.response` / `reason.end`.
-- Selectable context-window cap: `context_window` on provider switch, exposed as `context_window` / `context_window_cap` / `model_context_window` by `provider.current` and `provider.list` with a worker-detail slider.
-- `helper.TruncateRunes` for rune-safe previews (events, MCP SSE snippets, history payloads, ACP tool args).
+- Manual context compaction; compaction generation tags usage; preflight yields at the hard budget line; soft-budget reminder clarified and deduplicated.
+- `request` tool: optional `timeout_ms` (one transient round timer from the longest synchronous timeout; async calls ignore it); `arguments` field renamed to `payload`; arguments validated before dispatch with clearer schema and error hints.
+- Invalid tool calls emit a durable `reason.invalid_tool_call` event (rendered as failed cards in the WebUI).
+- Diagnostics for empty/malformed tool arguments logged before transcript normalization; argument-error results include bounded raw arguments.
+- `tracked_tools` (pending, parked/async, preempted) exposed in `worker.activity.status` / `worker.activity.changed`.
 
 ## webui
 
-- Retry button on failed rounds and 429 rate-limit notices; reason boundaries and origin-scoped approvals.
-- Streaming: smooth height growth and seamless completion, overlap fix, stable history paging, reveal deadlines/quotes/scroll pill; hide empty thinking blocks; italic hint for empty tool arguments; drop the reasoning-completed block.
-- Fullscreen: unified square corners, content peek, streaming fades, sticky block headers, shared modifier state, immediate open with restored fade, quick-send in every surface, split-pane fullscreen and a split-open jump button.
-- Diagrams: Pele renderer replaces Mermaid (lazy chunks, zoom/pan/reset, fullscreen, export menu for source/PNG/SVG/HTML) with KaTeX lazy-loaded; one 24px diagram toolbar.
-- Tables: header-drag resizing and PNG copy/export; unified hover dropdown menus and hover previews for attachments.
-- Themes: Hextech dark/light, Zaun, Piltover and VS Code 2026 schemes, per-scheme background images/textures and content transparency, independent sidebar accent, theme-manager drag reorder.
-- Notification sounds: Web Audio chime with a bright/mellow/electronic picker; worker in brackets on the first line, summary on the second.
-- Mobile: app shell sized from the visual viewport so the composer sits above the on-screen keyboard; touch-friendly dialogs; iOS standalone bottom gap fixed.
-- PWA: manifest with 192/512/maskable icons and Apple touch icon, app icon as favicon; immersive status bar (`theme-color` / `color-scheme` synced, `black-translucent`, safe-area padding).
-- ACL worker graph view (Cards/Graph, spring layout); saved views become editable presets with live edits; 40px Program rows and aligned detail header; immediate view switch with 150ms ghost fade.
-- Sidebar: live row/group drag reorder, resident/temporary folds, split accent and transitions, memoized rows and less polling churn.
-- SSE disconnect banner removed; chunks grouped by domain, Prism lazy-loaded, syntax themes cached.
+- Split layout: generic `SplitLayout`, worker detail as a pane view, per-pane back/forward history, view switching from pane header titles, split-open actions from context menus and the workspace header, other-pane fullscreen for replies/tables/diagrams/file preview.
+- File preview: preview view reading through the local gateway, tabs, markdown fullscreen reader with text-size control, markdown code wrap toggle.
+- Workspace view: mounts, branches, diff stats and child git repos; primary-mount marks; workspace branch in the sidebar header with click-to-copy.
+- Talk/composer: slash commands with keyboard-aware popup selection, composer triggers, uploaded-file placeholder tokens, per-project drafts, timing-start picker, image lightbox transitions, 125% reading-size preset, collapsible long user inputs and reply actions.
+- Timeline: per-delta re-render cuts, stream deltas kept out of the live-window trim, collapsed-timeline backfill with load-earlier control, history backfill on worker switch.
+- Sidebar/activity: double-line rows with configurable aux info, activity popover with tracked tools and event click-through, group separators, faster worker polling while active/after send.
+- Theme/controls: scheme preview from the theme manager, theme options with better inline-code contrast, unified context menus (native menu off on desktop), square corners and popup dismissal tweaks.
+
+## tui
+
+- Workspace tool cards (write/edit/read/bash/ls/grep/find/readImg/skills/mount/mode), restyled surfaces, brief digest and style submenu.
+- Thinking traces fold to five rows; bash command previews capped; flush answer-text alignment.
+- Theme palettes mirrored from the WebUI with matching ids and sidebar accents.
 
 ## desktop
 
-- Clipboard pasteboard read on the main thread.
-- Notification sounds played by the WebUI (native alert-sound command removed).
-- macOS compact chrome with native traffic-light positioning; restore all open windows on relaunch.
-- Development mode is an app-wide toggle synced across windows.
-- ACL fixes for the notification-sound and clipboard commands.
+- Development-mode checkmark syncs inside the View submenu; `about:srcdoc` iframes allowed for HTML preview; larger app icon mark (1.1x); native context menu disabled in favour of the WebUI's.
 
-## home layout / store
+## docs
 
-- Home files grouped by gateway role (`gateway/host/*`, `gateway/client/*`, `common/webui/*`, `logs/`, `cache/`) with a one-time, destination-wins migration (`store.EnsureHomeLayout`).
-- `origin_worker_id` event attribution stored/indexed and selectable via `role=origin`.
+- Bilingual architecture set under `doc/architecture/` (overview, core, standalone + gateway, distributed, reason compaction); help docs moved to `doc/help/`.
 
-## ci
+## testing
 
-- macOS desktop build moved to `macos-26-intel` (standard x86_64 image; the universal bundle still builds both slices) in its own `desktop-macos` job; the release workflow builds its macOS bundle on the same image.
-- macOS desktop now runs on push `main` and `workflow_dispatch` only — skipped on PRs, so a short hosted runner pool cannot redden a pull request.
-- `workflow_dispatch` added; job-level `if` no longer touches `matrix.*` (which had invalidated the workflow).
+- Credential device-flow test made deterministic (fixes the 10-minute CI timeout); conversation-stream e2e regression suites; e2e compaction budget paths; stub model context window raised.
