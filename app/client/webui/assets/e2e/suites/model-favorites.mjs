@@ -142,7 +142,7 @@ export default async function run({ check, log }) {
     })()`)
     if (longPt) await mouseMove(page, longPt.x, longPt.y)
     await page.waitFor(`!!document.querySelector('[data-fade-tooltip]')`, 2500)
-    await page.wait(350)
+    await page.wait(100)
     const tip = await page.js(`(() => {
       const el = document.querySelector('[data-fade-tooltip]')
       if (!el) return null
@@ -151,22 +151,21 @@ export default async function run({ check, log }) {
       return {
         text: el.textContent, rect: { l: r.left, r: r.right, t: r.top, b: r.bottom }, side: el.getAttribute('data-fade-tooltip-side'),
         position: cs.position, pointerEvents: cs.pointerEvents, visibility: cs.visibility,
-        opacity: cs.opacity, transition: cs.transition, padding: cs.padding,
-        minWidth: cs.minWidth, maxWidth: cs.maxWidth, borderRadius: cs.borderTopLeftRadius,
+        opacity: cs.opacity, transition: cs.transition, transitionDuration: cs.transitionDuration,
+        padding: cs.padding, width: cs.width, fontWeight: cs.fontWeight, borderRadius: cs.borderTopLeftRadius,
       }
     })()`)
     log('long model hover tip:', JSON.stringify(tip))
     check(!!tip && tip.text === LONG_MODEL && tip.position === 'fixed' && tip.pointerEvents === 'none' && tip.visibility === 'visible' && tip.opacity === '1',
-      'hovering a clipped model row (not only its text) shows a fixed non-interactive floating layer with the full name', tip)
-    check(!!tip && tip.transition.includes('opacity') && tip.transition.includes('0.15s') && tip.padding === '12px' && parseFloat(tip.minWidth) >= 160 && parseFloat(tip.maxWidth) <= 340 && parseFloat(tip.borderRadius) > 0,
-      'the model hover layer uses the same card style and opacity fade as the mention hover card', tip)
+      'hovering a clipped model row (not only its text) immediately shows a fixed non-interactive floating card with the full name', tip)
+    check(!!tip && tip.transitionDuration.split(',').every((d) => parseFloat(d) === 0) && tip.padding === '9px 11px' && tip.width === '280px' && parseFloat(tip.borderRadius) > 0,
+      'the side hover detail is immediate (no fade/delay) and uses the shared mention hint card chrome', tip)
     check(!!tip && longPt && (tip.rect.l >= longPt.row.right - 1 || tip.rect.r <= longPt.row.left + 1) && (tip.rect.l >= longPt.panel.right - 1 || tip.rect.r <= longPt.panel.left + 1),
-      'the full-name floating layer opens outside the row/panel side instead of overlapping it', { tip: tip && tip.rect, row: longPt && longPt.row, panel: longPt && longPt.panel, side: tip && tip.side })
-    // Moving away closes it after the same short grace/fade as the mention
-    // hover card; a short row never opens one.
+      'the full-name floating card opens outside the row/panel side instead of overlapping it', { tip: tip && tip.rect, row: longPt && longPt.row, panel: longPt && longPt.panel, side: tip && tip.side })
+    // Leaving closes it immediately; a short row never opens one.
     await mouseMove(page, longPt ? longPt.x : 10, longPt ? longPt.y + 80 : 10)
-    await page.wait(520)
-    check(!(await page.js(`!!document.querySelector('[data-fade-tooltip]')`)), 'moving off the clipped row closes the floating layer')
+    await page.wait(80)
+    check(!(await page.js(`!!document.querySelector('[data-fade-tooltip]')`)), 'moving off the clipped row closes the floating card immediately')
     if (longPt) await mouseMove(page, longPt.panel.left + 80, longPt.row.bottom + 40)
     await page.wait(200)
     const hoverShort = await page.js(`(() => {
