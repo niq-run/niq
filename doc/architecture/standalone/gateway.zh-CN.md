@@ -146,6 +146,7 @@ request → cors(...) → BasicAuthExempt(...) → mux.Handler
 | 模板 | `/api/templates...` | 模板列表/详情/创建/更新/删除/导入/预览；通过 `template` 写模板目录。 |
 | 项目 | `/api/projects...`、`/api/projects/dirs`、`/api/projects/link`、`/api/projects/{id}/start|stop|restart` | 列表视图、服务端目录选择器、创建并启动、链接项目、通过 `launcher` 做生命周期操作；绝不代管项目运行时。 |
 | Provider/vault | `/api/providers...`、`/api/vault...` | provider 配置读取/替换与实时模型发现；共享出站 vault 的列表/写入/删除。 |
+| 客户端凭据 | `/api/client-credentials...` | 列出客户端凭据、签发/轮换/吊销命名 API token、设置/删除操作者 Basic Auth（实时更新认证门）；明文只在签发时返回一次。 |
 | 入站 worker 凭据 | `/api/projects/{id}/worker-credentials...`（客户端）、`/internal/projects/{id}/worker-credentials...`（loopback 内部） | 凭据列表/签发/吊销；内部接口只允许 loopback 对端。 |
 | 项目 API 代理 | `/p/{id}/api/*` | 转发到项目 loopback WebUI/API 端口；SSE 立即 flush。 |
 | 项目 bus 代理 | `/p/{id}/bus/{events,publish}` | worker 凭据校验、项目绑定、注入可信身份头、SSE session 跟踪。 |
@@ -206,7 +207,13 @@ Gateway 拥有两个彼此隔离的凭据 realm，都由单一凭据模块 `app/
 
 凭据生命周期有两个控制入口：
 
-- **客户端控制 API**（受客户端 realm 认证门保护）：
+- **客户端凭据控制 API**（全局，受客户端 realm 认证门保护）：
+  - `GET /api/client-credentials` — 返回客户端凭据元数据（basic 与 token 记录；不含密码、摘要或明文）；
+  - `POST /api/client-credentials` — 签发/轮换命名 token（`{"name":"..."}`）；一次性明文通过 `credential` 返回；
+  - `DELETE /api/client-credentials/{name}` — 吊销命名 token；
+  - `PUT /api/client-credentials/basic` — 替换操作者 Basic Auth（`{user, pass}`），并立即应用到实时认证门（旧 Basic session 失效）；
+  - `DELETE /api/client-credentials/basic` — 清空操作者 Basic Auth 并关闭 Basic 认证门。
+- **项目 worker 凭据控制 API**（按项目绑定，受客户端 realm 认证门保护）：
   - `GET /api/projects/{id}/worker-credentials` — 返回凭据元数据（不含 secret）；
   - `POST /api/projects/{id}/worker-credentials` — 签发 `{worker_id, ttl_seconds?, ephemeral?, issued_by?}`；持久凭据默认 TTL 180 天；`ephemeral=true` 强制仅内存生命周期；响应含一次性 `credential`；
   - `DELETE /api/projects/{id}/worker-credentials/{credentialID}` — 吊销单条凭据；
@@ -256,6 +263,7 @@ Gateway 拥有两个彼此隔离的凭据 realm，都由单一凭据模块 `app/
 | `app/standalone/gateway/tokens.go` | 基于 `gateway/auth` 中 token 记录的 `TokenStore` 视图。 |
 | `app/standalone/gateway/session.go`、`login.go` | 浏览器 session cookie 签名、登录/登出、token cookie、安全跳转。 |
 | `app/standalone/gateway/proxy.go` | 项目 API 代理、bus 代理、worker 认证、身份头注入、SPA 回退、SSE flush。 |
+| `app/standalone/gateway/client_credentials.go` | 客户端凭据控制 API：操作者 Basic Auth 与命名 API token 的列表/签发/吊销。 |
 | `app/standalone/gateway/worker_credentials.go` | 入站 worker 凭据客户端/内部 API、活跃 session 跟踪与吊销关闭。 |
 | `app/standalone/gateway/auth/store.go` | `client.json` / `worker.json` 存储、签发/校验/吊销、ephemeral 内存记录。 |
 | `app/standalone/gateway/auth/client.go` | 项目进程使用的 loopback HTTP 客户端。 |

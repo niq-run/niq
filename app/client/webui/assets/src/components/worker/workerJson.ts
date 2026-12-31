@@ -22,7 +22,7 @@ export interface WorkerPrefill {
   command: string
   cwd: string
   envRows: { key: string; value: string }[]
-  tokenTtl: string
+  ephemeral: boolean
   niqConfig: string
   niqRecipient: string
   mcpServersText: string
@@ -126,9 +126,7 @@ export function buildWorkerPrefill(raw: Record<string, unknown>): WorkerPrefill 
     : typeof raw.command === 'string' ? raw.command : ''
   const cwd = typeof raw.cwd === 'string' ? raw.cwd : ''
 
-  const tokenTtl = typeof raw.token_ttl_seconds === 'number' && Number.isFinite(raw.token_ttl_seconds) && raw.token_ttl_seconds > 0
-    ? String(Math.round((raw.token_ttl_seconds / 86400) * 100) / 100)
-    : ''
+  const ephemeral = raw.ephemeral === true
 
   const importedPrograms: Record<string, Record<string, unknown>> = {}
   const programInfos: ProgramInfo[] = []
@@ -211,7 +209,7 @@ export function buildWorkerPrefill(raw: Record<string, unknown>): WorkerPrefill 
     command,
     cwd,
     envRows,
-    tokenTtl,
+    ephemeral,
     niqConfig: niqLines.join('\n'),
     niqRecipient: mode === 'managed' && type === 'niq' && typeof params.recipient === 'string' ? params.recipient : '',
     mcpServersText: mcpServers ? JSON.stringify(mcpServers, null, 2) : '',

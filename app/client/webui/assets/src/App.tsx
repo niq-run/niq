@@ -3508,6 +3508,7 @@ export default function App() {
               onRefresh={refreshWorkers}
               onOpenEvents={openWorkerEvents}
               busPort={context.bus_port}
+              projectId={projectName}
               fillHeight
             />
           )}
@@ -3881,6 +3882,7 @@ export default function App() {
                   onRefresh={refreshWorkers}
                   onOpenEvents={openWorkerEvents}
                   busPort={context.bus_port}
+                  projectId={projectName}
                 />
               </Modal>
             )}
@@ -4020,6 +4022,7 @@ export default function App() {
               onRefresh={refreshWorkers}
               onOpenEvents={openWorkerEvents}
               busPort={context.bus_port}
+              projectId={projectName}
             />
           </Modal>
         )

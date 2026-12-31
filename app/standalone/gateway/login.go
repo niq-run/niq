@@ -78,7 +78,8 @@ type loginPageData struct {
 // where it was heading.
 func (g *Gateway) handleLoginPage(w stdhttp.ResponseWriter, r *stdhttp.Request) {
 	next := safeNext(r.URL.Query().Get("next"))
-	basic := authEnabled(g.authUser, g.authPass)
+	user, pass := g.currentBasicAuth()
+	basic := authEnabled(user, pass)
 	hasTokens := g.tokens != nil && g.tokens.Len() > 0
 	if !basic && !hasTokens {
 		// No credential to check: a login page here would only loop. Say so.
@@ -86,7 +87,7 @@ func (g *Gateway) handleLoginPage(w stdhttp.ResponseWriter, r *stdhttp.Request) 
 		return
 	}
 	if basic {
-		if validSessionValue(g.authUser, g.authPass, cookieValue(r, sessionCookieName), time.Now()) {
+		if validSessionValue(user, pass, cookieValue(r, sessionCookieName), time.Now()) {
 			stdhttp.Redirect(w, r, next, stdhttp.StatusSeeOther)
 			return
 		}
@@ -129,9 +130,10 @@ func (g *Gateway) handleLoginSubmit(w stdhttp.ResponseWriter, r *stdhttp.Request
 		return
 	}
 
+	wantUser, wantPass := g.currentBasicAuth()
 	user, pass := r.PostForm.Get("u"), r.PostForm.Get("p")
-	if !authEnabled(g.authUser, g.authPass) ||
-		!secureEqual(user, g.authUser) || !secureEqual(pass, g.authPass) {
+	if !authEnabled(wantUser, wantPass) ||
+		!secureEqual(user, wantUser) || !secureEqual(pass, wantPass) {
 		stdhttp.Redirect(w, r,
 			"/login?error=1&next="+url.QueryEscape(next), stdhttp.StatusSeeOther)
 		return
@@ -139,7 +141,7 @@ func (g *Gateway) handleLoginSubmit(w stdhttp.ResponseWriter, r *stdhttp.Request
 
 	stdhttp.SetCookie(w, &stdhttp.Cookie{
 		Name:     sessionCookieName,
-		Value:    sessionValue(g.authUser, g.authPass, time.Now()),
+		Value:    sessionValue(wantUser, wantPass, time.Now()),
 		Path:     "/",
 		HttpOnly: true,
 		Secure:   isSecureRequest(r),

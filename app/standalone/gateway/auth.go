@@ -123,11 +123,19 @@ func BasicAuth(user, pass string, next http.Handler) http.Handler {
 // niq-acp): a named, individually revocable token instead of the operator's
 // shared password.
 func BasicAuthExempt(user, pass string, tokens *TokenStore, exempt func(*http.Request) bool, next http.Handler) http.Handler {
+	return BasicAuthFunc(func() (string, string) { return user, pass }, tokens, exempt, next)
+}
+
+// BasicAuthFunc is BasicAuthExempt with credentials read per request, so a
+// live credential update (for example from the client-credentials API) applies
+// without restarting the gateway.
+func BasicAuthFunc(creds func() (user, pass string), tokens *TokenStore, exempt func(*http.Request) bool, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if exempt != nil && exempt(r) {
 			next.ServeHTTP(w, r)
 			return
 		}
+		user, pass := creds()
 		if !authGate(w, r, user, pass, tokens) {
 			return
 		}

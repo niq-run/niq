@@ -259,6 +259,63 @@ export interface CreateWorkerResult {
   credential?: string
 }
 
+// ClientCredential is one gateway caller credential from client.json: either
+// the operator Basic Auth record (kind=basic) or a named API token
+// (kind=token). The list API never returns passwords, token hashes or secrets.
+export interface ClientCredential {
+  id: string
+  kind: 'basic' | 'token' | string
+  name: string
+  user?: string
+  created_at: string
+  expires_at?: string
+}
+
+// IssuedClientCredential is the one-time result of issuing/rotating a client
+// token. `credential` is the plaintext token and cannot be retrieved again.
+export interface IssuedClientCredential {
+  id: string
+  kind: 'token' | string
+  name: string
+  credential: string
+  created_at: string
+}
+
+// WorkerCredential is one inbound gateway worker credential record. The
+// gateway stores only a digest; the plaintext secret is never listed.
+export interface WorkerCredential {
+  id: string
+  project_id: string
+  worker_id: string
+  status: 'active' | 'revoked' | string
+  issued_by?: string
+  created_at: string
+  expires_at?: string
+  revoked_at?: string
+  last_used_at?: string
+}
+
+// IssuedWorkerCredential is the one-time issue response. `credential` is the
+// plaintext secret and is returned only here (never again from the list API).
+export interface IssuedWorkerCredential {
+  id: string
+  project_id: string
+  worker_id: string
+  credential: string
+  created_at: string
+  expires_at?: string
+}
+
+// IssueWorkerCredentialInput is the body of POST
+// /api/projects/{id}/worker-credentials. Omitting ttl_seconds uses the
+// gateway default; ephemeral ignores TTL and lasts for the connection.
+export interface IssueWorkerCredentialInput {
+  worker_id: string
+  ttl_seconds?: number
+  ephemeral?: boolean
+  issued_by?: string
+}
+
 // ProviderOption is one selectable LLM provider of a reason worker, as
 // reported by the worker itself via the provider.list event.
 export interface ProviderOption {

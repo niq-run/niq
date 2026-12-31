@@ -146,6 +146,7 @@ Main route groups:
 | Templates | `/api/templates...` | List/detail/create/update/delete/import/preview templates; writes template directories through `template`. |
 | Projects | `/api/projects...`, `/api/projects/dirs`, `/api/projects/link`, `/api/projects/{id}/start|stop|restart` | List views, server-side directory picker, link/create-and-start, lifecycle actions via `launcher`; never hosts project runtime. |
 | Providers/vault | `/api/providers...`, `/api/vault...` | Provider config read/replace and live model discovery; shared outbound vault list/put/delete. |
+| Client credentials | `/api/client-credentials...` | List client credentials, issue/rotate/revoke named API tokens, and set/delete operator Basic Auth (updates the live gate); secrets are returned once at issue only. |
 | Inbound worker credentials | `/api/projects/{id}/worker-credentials...` (client), `/internal/projects/{id}/worker-credentials...` (loopback internal) | List/issue/revoke worker credentials; internal routes are restricted to loopback peers. |
 | Project API proxy | `/p/{id}/api/*` | Forward to the project's loopback WebUI/API port; flush SSE immediately. |
 | Project bus proxy | `/p/{id}/bus/{events,publish}` | Worker credential auth, project binding check, trusted identity header injection, SSE session tracking. |
@@ -206,7 +207,13 @@ The project bus is a loopback-only **trusted** server (`httptrans.NewTrustedServ
 
 Credential lifecycle has two control surfaces:
 
-- **Client control API** (subject to the client realm gate):
+- **Client credential control API** (global, subject to the client realm gate):
+  - `GET /api/client-credentials` — list client credential metadata (basic and token entries; no passwords, hashes or secrets);
+  - `POST /api/client-credentials` — issue/rotate a named token (`{"name":"..."}`); the one-time plaintext is returned as `credential`;
+  - `DELETE /api/client-credentials/{name}` — revoke a named token;
+  - `PUT /api/client-credentials/basic` — replace the operator Basic Auth pair (`{user, pass}`) and apply it to the live gate immediately (old Basic sessions are invalidated);
+  - `DELETE /api/client-credentials/basic` — clear operator Basic Auth and disable the Basic gate.
+- **Project worker credential control API** (project-scoped, subject to the client realm gate):
   - `GET /api/projects/{id}/worker-credentials` — list metadata (no secret);
   - `POST /api/projects/{id}/worker-credentials` — issue `{worker_id, ttl_seconds?, ephemeral?, issued_by?}`; default persisted TTL is 180 days; `ephemeral=true` forces memory-only lifetime; response includes the one-time `credential`;
   - `DELETE /api/projects/{id}/worker-credentials/{credentialID}` — revoke one credential;
@@ -256,6 +263,7 @@ The **outbound** shared vault (`/api/vault`, `credentials.Store`) is a separate 
 | `app/standalone/gateway/tokens.go` | `TokenStore` view over client token records in `gateway/auth`. |
 | `app/standalone/gateway/session.go`, `login.go` | Signed browser session cookie, login/logout handlers, token cookie, safe redirect. |
 | `app/standalone/gateway/proxy.go` | Project API proxy, bus proxy, worker authentication, header injection, SPA fallback, SSE flush. |
+| `app/standalone/gateway/client_credentials.go` | Client credential control API: operator Basic Auth and named API token list/issue/revoke. |
 | `app/standalone/gateway/worker_credentials.go` | Worker credential client/internal APIs, session tracking/revocation closure. |
 | `app/standalone/gateway/auth/store.go` | `client.json` / `worker.json` storage, issue/verify/revoke, ephemeral memory records. |
 | `app/standalone/gateway/auth/client.go` | Loopback HTTP client used by project processes. |

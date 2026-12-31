@@ -6,6 +6,7 @@ import { downloadBlob } from '../services/download'
 import { createWorker, busURL, fetchPrograms, fetchProgramDetail, fetchProviders } from '../services/api'
 import { isReasonFamilyType, type CreateWorkerResult, type ProgramInfo, type ProviderOption, type WorkerInfo } from '../types'
 import PermissionPanel from '../components/security/PermissionPanel'
+import CheckBox from '../components/CheckBox'
 import Dropdown from '../components/ui/Dropdown'
 import { ModelPicker, providerOptionsFromConfig } from '../components/ui/ModelPicker'
 import Modal from '../components/ui/Modal'
@@ -114,7 +115,7 @@ export default function CreateWorkerDialog({ open, onClose, onCreated, busHost, 
   // MCP (managed worker): the remote servers as a JSON list.
   const [mcpServersText, setMcpServersText] = useState(prefill?.mcpServersText ?? '')
   const [mcpAllowedTools, setMcpAllowedTools] = useState(prefill?.mcpAllowedTools ?? '')
-  const [tokenTtl, setTokenTtl] = useState(prefill?.tokenTtl ?? '')
+  const [ephemeral, setEphemeral] = useState(prefill?.ephemeral ?? false)
   const [niqConfig, setNiqConfig] = useState(prefill?.niqConfig ?? '')
   const [niqRecipient, setNiqRecipient] = useState(prefill?.niqRecipient ?? '')
   const [workerLabel, setWorkerLabel] = useState(prefill?.label ?? '')
@@ -299,12 +300,11 @@ export default function CreateWorkerDialog({ open, onClose, onCreated, busHost, 
         return null
       }
     }
-    // token_ttl_seconds is only meaningful for a persisted remote credential;
-    // a managed-process credential is process-lifetime.
-    if (isRemote && tokenTtl.trim()) {
-      const d = Number(tokenTtl.trim())
-      if (Number.isFinite(d) && d > 0) body.token_ttl_seconds = Math.round(d * 86400)
-    }
+    // A remote worker may be session-only: ephemeral is a spawn option and the
+    // project asks the gateway for an in-memory credential bound to the
+    // connection. Persistent credentials use the gateway default TTL (180d)
+    // and are managed on the Credentials page.
+    if (isRemote && ephemeral) body.ephemeral = true
     if (Object.keys(params).length > 0) body.params = params
     const subs = subscriptions.filter((r) => r.type.trim() !== '')
     const pubs = publish.filter((r) => r.type.trim() !== '')
@@ -357,8 +357,9 @@ export default function CreateWorkerDialog({ open, onClose, onCreated, busHost, 
       onCreated(r)
       // Remote workers have no live lifecycle to direct the user to; instead
       // surface the connect configuration (bus URL + id + credential) so the
-      // third party can copy it and connect on its own.
-      if (r.remote && r.credential) {
+      // third party can copy it and connect on its own. The credential is
+      // returned once here and is no longer stored in the worker identity.
+      if (r.remote) {
         setConfigFormat('niw')
         setCopied(false)
         setResult(r)
@@ -764,12 +765,20 @@ export default function CreateWorkerDialog({ open, onClose, onCreated, busHost, 
           </>
         )}
 
-        {(isExternal || isRemote) && (
+        {isRemote && (
           <div style={field}>
-            <label style={fieldLabel}>{t('workers.create.tokenTtl')}</label>
-            <input style={input} value={tokenTtl} onChange={e => setTokenTtl(e.target.value)} placeholder="30 / 180" />
+            <div
+              onClick={() => setEphemeral((v) => !v)}
+              style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', userSelect: 'none' }}
+            >
+              <CheckBox active={ephemeral} />
+              <span style={{ fontSize: fontSizes.sm, color: colors.text }}>{t('workers.create.ephemeral')}</span>
+            </div>
             <div style={{ fontSize: fontSizes.xs, color: colors.textDimmed, marginTop: 4, lineHeight: 1.5 }}>
-              {t('workers.create.tokenTtlHint')}
+              {t('workers.create.ephemeralHint')}
+            </div>
+            <div style={{ fontSize: fontSizes.xs, color: colors.textDimmed, marginTop: 4, lineHeight: 1.5 }}>
+              {t('workers.create.credentialTtlNote')}
             </div>
           </div>
         )}
@@ -807,6 +816,9 @@ export default function CreateWorkerDialog({ open, onClose, onCreated, busHost, 
           <div style={{ marginBottom: 12, padding: '10px 12px', background: colors.detailBg, borderRadius: 4 }}>
             <div style={{ fontSize: fontSizes.sm, color: colors.textDim, marginBottom: 8, lineHeight: 1.5 }}>
               {t('workers.create.remoteConfig.desc')}
+            </div>
+            <div style={{ fontSize: fontSizes.xs, color: colors.warn, marginBottom: 8, lineHeight: 1.5 }}>
+              {t('workers.create.remoteOneTimeHint')}
             </div>
             {/* Copyable worker id + credential. */}
             <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8, flexWrap: 'wrap' }}>

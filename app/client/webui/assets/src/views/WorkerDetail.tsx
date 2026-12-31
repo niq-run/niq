@@ -3,7 +3,7 @@ import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { useTheme, fontSizes } from '../theme'
 import { useI18n } from '../i18n'
-import { isReasonFamilyType, REASONING_EFFORTS, type WorkerInfo, type WorkerDetailTab, type WorkerContextStatus, type ProviderOption, type ProviderSelection, type ModelCapability, type WatchEntry, type EventPayload } from '../types'
+import { isReasonFamilyType, REASONING_EFFORTS, type IssuedWorkerCredential, type WorkerInfo, type WorkerDetailTab, type WorkerContextStatus, type ProviderOption, type ProviderSelection, type ModelCapability, type WatchEntry, type EventPayload } from '../types'
 import { ContextWindowField } from '../components/ui/ModelPicker'
 import { formatCompact } from '../components/talk/talk-utils'
 import ContextUsageReport from '../components/talk/ContextUsageReport'
@@ -22,7 +22,7 @@ import { makeMdComponents } from '../components/talk/MarkdownComponents'
 import { workerDetailExtensionsFor } from '../workerDetailExtensions'
 import { PublishAllowRows, SubscribeAllowRows, type PublishRow, type SubscribeRow } from '../components/security/AllowEditors'
 import { buttonStyles, Field, TextInput, TextArea, SelectInput } from '../components/ui/Form'
-import { suspendWorker, resumeWorker, startWorker, stopWorker, restartWorker, deleteWorker, fetchWorkerProviders, switchWorkerProvider, fetchWorkerContext, fetchWorkerMounts, mutateWorkerMount, sendWorkerEvent, fetchEventsByRequest, updateWorkerAllow, updateWorkerMeta, updateWorkerParams, busURL } from '../services/api'
+import { suspendWorker, resumeWorker, startWorker, stopWorker, restartWorker, deleteWorker, fetchWorkerProviders, switchWorkerProvider, fetchWorkerContext, fetchWorkerMounts, mutateWorkerMount, sendWorkerEvent, fetchEventsByRequest, updateWorkerAllow, updateWorkerMeta, updateWorkerParams, issueWorkerCredential, busURL } from '../services/api'
 
 // The dialog sizes itself to the active tab. A pane still waiting on the bus
 // reports that here, so the dialog holds its height instead of easing down to a
@@ -62,6 +62,9 @@ interface WorkerDetailProps {
   onOpenEvents?: (id: string) => void
   // Event-bus port, used to render a remote worker's connect configuration.
   busPort?: number
+  // Attached project id, used to issue a fresh inbound credential for a
+  // remote worker from its detail panel.
+  projectId?: string
   // Tab to open on mount. Deep links (the talk badge's Readme entry) use it to
   // land directly on a tab; the caller keys the panel by this so a second
   // request for another tab remounts instead of being ignored by useState.
@@ -73,7 +76,7 @@ interface WorkerDetailProps {
   fillHeight?: boolean
 }
 
-export default function WorkerDetail({ worker, allWorkers, watch, watchResolved = true, onClose, headerAfter, viewSwitch, archived, onToggleArchived, onDeleted, onRefresh, onOpenEvents, busPort, initialTab, fillHeight = false }: WorkerDetailProps) {
+export default function WorkerDetail({ worker, allWorkers, watch, watchResolved = true, onClose, headerAfter, viewSwitch, archived, onToggleArchived, onDeleted, onRefresh, onOpenEvents, busPort, projectId, initialTab, fillHeight = false }: WorkerDetailProps) {
   const { colors } = useTheme()
   const { t } = useI18n()
   const suspended = worker.managed && worker.state === 'suspended'
@@ -147,6 +150,12 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
   const [confirmDel, setConfirmDel] = useState(false)
   const [delBusy, setDelBusy] = useState(false)
   const [configNote, setConfigNote] = useState('')
+  // Remote worker credentials are one-time secrets: a credential issued from
+  // this panel lives only in local state until the panel closes (the gateway
+  // list API never returns the plaintext).
+  const [issuedCred, setIssuedCred] = useState<IssuedWorkerCredential | null>(null)
+  const [credBusy, setCredBusy] = useState(false)
+  const [credError, setCredError] = useState('')
 
   // The action note (start/stop/restart feedback) states where the operation
   // stands: "restarting…" while the request is in flight, then a lasting
@@ -157,6 +166,10 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
     setUmNote('')
     setUmKind('')
     setUmBusy('')
+    setIssuedCred(null)
+    setCredBusy(false)
+    setCredError('')
+    setConfigNote('')
   }, [worker.id])
 
   const doDelete = async () => {
@@ -247,23 +260,43 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
   }
 
   // remoteConfig renders the env-var block a remote worker consumes to reach
-  // the bus on its own (same convention as supervisor-launched workers).
-  const remoteConfig = (): string => {
+  // the bus on its own (same convention as supervisor-launched workers). The
+  // credential is only available when it was just issued (or returned by an
+  // older backend): the new credential model never persists the secret in the
+  // worker identity.
+  const remoteConfig = (credential: string): string => {
     const busBase = busURL(busPort)
     return [
       `NIQ_BUS_URL=${busBase}`,
       `NIQ_WORKER_ID=${worker.id}`,
-      `NIQ_WORKER_CREDENTIAL=${worker.credential || ''}`,
+      `NIQ_WORKER_CREDENTIAL=${credential}`,
       `# type=${worker.type || ''}`,
     ].join('\n')
   }
 
+  const remoteCredential = issuedCred?.credential || worker.credential || ''
+
   const copyRemoteConfig = async () => {
     try {
-      await copyText(remoteConfig())
+      await copyText(remoteConfig(remoteCredential))
       setConfigNote(t('workers.create.copied'))
     } catch {
       setConfigNote(t('workers.create.copyFailed'))
+    }
+  }
+
+  const issueRemoteCredential = async () => {
+    if (!projectId || credBusy) return
+    setCredBusy(true)
+    setCredError('')
+    setConfigNote('')
+    try {
+      const res = await issueWorkerCredential(projectId, { worker_id: worker.id })
+      setIssuedCred(res)
+    } catch (e) {
+      setCredError((e as Error)?.message || 'issue credential failed')
+    } finally {
+      setCredBusy(false)
     }
   }
 
@@ -525,7 +558,11 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
                 <DetailRow label={t('wd.lifecycle')} value={lifecycle} colors={colors} />
                 <DetailRow label={t('wd.managed')} value={worker.managed ? t('wd.yes') : t('wd.no')} colors={colors} />
                 {worker.builtin && <DetailRow label={t('wd.builtin')} value={t('wd.yes')} colors={colors} />}
-                <DetailRow label={t('wd.credential')} value={worker.credential || '\u2014'} colors={colors} />
+                {worker.credential ? (
+                  <DetailRow label={t('wd.credential')} value={worker.credential} colors={colors} />
+                ) : worker.remote ? (
+                  <DetailRow label={t('wd.credential')} value={t('wd.credential.notStored')} colors={colors} dim />
+                ) : null}
                 {paramsSaved && (
                   <div style={{ fontSize: fontSizes.sm, color: colors.accent, marginTop: 8, lineHeight: 1.5 }}>{paramsSaved}</div>
                 )}
@@ -682,18 +719,50 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
             ) : worker.remote ? (
               <div>
                 <div style={{ fontSize: fontSizes.sm, color: colors.textDimmed, marginBottom: 6, lineHeight: 1.5 }}>
-                  {t('wd.remote.desc')}
+                  {remoteCredential ? t('wd.remote.desc') : t('wd.remote.credentialMissing')}
                 </div>
-                <pre style={{ margin: 0, padding: 8, background: colors.bg, border: '1px solid ' + colors.border, borderRadius: 4, fontSize: fontSizes.xs, color: colors.text, whiteSpace: 'pre-wrap', wordBreak: 'break-all', lineHeight: 1.6 }}>{remoteConfig()}</pre>
-                <span
-                  onClick={copyRemoteConfig}
-                  className="btn-hover"
-                  style={{ ...buttonStyles(colors).accent, marginTop: 8, height: 28, padding: '0 12px', fontSize: fontSizes.sm }}
-                >
-                  {t('workers.create.copyConfig')}
-                </span>
-                {configNote && (
-                  <div style={{ fontSize: fontSizes.sm, color: colors.textDimmed, marginTop: 6, lineHeight: 1.5 }}>{configNote}</div>
+                {credError && (
+                  <div style={{ fontSize: fontSizes.sm, color: colors.toolFailed, marginBottom: 8, lineHeight: 1.5, wordBreak: 'break-all' }}>{credError}</div>
+                )}
+                {!remoteCredential && projectId && (
+                  <span
+                    onClick={() => { if (!credBusy) void issueRemoteCredential() }}
+                    className={credBusy ? undefined : 'btn-hover'}
+                    style={{ ...buttonStyles(colors).accent, cursor: credBusy ? 'default' : 'pointer', opacity: credBusy ? 0.6 : 1, height: 28, padding: '0 12px', fontSize: fontSizes.sm }}
+                  >
+                    {credBusy ? t('wd.remote.issuing') : t('wd.remote.issueCredential')}
+                  </span>
+                )}
+                {remoteCredential && (
+                  <>
+                    {issuedCred && (
+                      <div style={{ fontSize: fontSizes.xs, color: colors.warn, marginBottom: 6, lineHeight: 1.5 }}>
+                        {t('wd.remote.oneTime')}
+                      </div>
+                    )}
+                    <pre style={{ margin: 0, padding: 8, background: colors.bg, border: '1px solid ' + colors.border, borderRadius: 4, fontSize: fontSizes.xs, color: colors.text, whiteSpace: 'pre-wrap', wordBreak: 'break-all', lineHeight: 1.6 }}>{remoteConfig(remoteCredential)}</pre>
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginTop: 8 }}>
+                      <span
+                        onClick={copyRemoteConfig}
+                        className="btn-hover"
+                        style={{ ...buttonStyles(colors).accent, height: 28, padding: '0 12px', fontSize: fontSizes.sm }}
+                      >
+                        {t('workers.create.copyConfig')}
+                      </span>
+                      {projectId && (
+                        <span
+                          onClick={() => { if (!credBusy) void issueRemoteCredential() }}
+                          className={credBusy ? undefined : 'btn-hover'}
+                          style={{ ...buttonStyles(colors).ghost, cursor: credBusy ? 'default' : 'pointer', opacity: credBusy ? 0.6 : 1, height: 28, padding: '0 12px', fontSize: fontSizes.sm }}
+                        >
+                          {credBusy ? t('wd.remote.issuing') : t('wd.remote.reissue')}
+                        </span>
+                      )}
+                    </div>
+                    {configNote && (
+                      <div style={{ fontSize: fontSizes.sm, color: colors.textDimmed, marginTop: 6, lineHeight: 1.5 }}>{configNote}</div>
+                    )}
+                  </>
                 )}
               </div>
             ) : worker.unmanaged ? (

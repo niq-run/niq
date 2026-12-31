@@ -1,6 +1,7 @@
 // API service — all backend HTTP calls
 import type {
   ApprovalListResult,
+  ClientCredential,
   ContextInfo,
   CreateWorkerResult,
   ElicitationAction,
@@ -8,6 +9,9 @@ import type {
   EventPayload,
   EventPattern,
   InputContent,
+  IssueWorkerCredentialInput,
+  IssuedClientCredential,
+  IssuedWorkerCredential,
   OnboardingState,
   ProgramContent,
   ProgramDetail,
@@ -18,6 +22,7 @@ import type {
   ProviderSwitchResult,
   PublishPattern,
   WorkerContextStatus,
+  WorkerCredential,
   WorkerInfo,
   WorkerSkillListResult,
 } from '../types'
@@ -280,6 +285,95 @@ export async function deleteVault(name: string): Promise<void> {
   if (!res.ok && res.status !== 404) {
     throw new Error((await res.text()) || 'delete credential failed: ' + res.status)
   }
+}
+
+// ── Gateway client credentials ──
+//
+// Client credentials are gateway caller credentials (client.json): the
+// operator Basic Auth record plus named API tokens presented as Bearer tokens.
+// These are global (not project-scoped); issuing an existing token name
+// rotates it, and a token's plaintext is returned only at issue time.
+
+export async function fetchClientCredentials(): Promise<ClientCredential[]> {
+  const res = await fetch(CONTROL + '/api/client-credentials')
+  if (!res.ok) throw new Error(await errText(res, 'fetch client credentials failed'))
+  const body = await res.json()
+  return Array.isArray(body?.credentials) ? body.credentials : []
+}
+
+export async function issueClientCredential(name: string): Promise<IssuedClientCredential> {
+  const res = await fetch(CONTROL + '/api/client-credentials', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name }),
+  })
+  if (!res.ok) throw new Error(await errText(res, 'issue client credential failed'))
+  return res.json()
+}
+
+export async function revokeClientCredential(name: string): Promise<string[]> {
+  const res = await fetch(CONTROL + `/api/client-credentials/${encodeURIComponent(name)}`, { method: 'DELETE' })
+  if (!res.ok) throw new Error(await errText(res, 'revoke client credential failed'))
+  const body = await res.json()
+  return Array.isArray(body?.revoked) ? body.revoked : []
+}
+
+export async function putBasicCredential(user: string, pass: string): Promise<void> {
+  const res = await fetch(CONTROL + '/api/client-credentials/basic', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ user, pass }),
+  })
+  if (!res.ok) throw new Error(await errText(res, 'save basic credential failed'))
+}
+
+export async function deleteBasicCredential(): Promise<void> {
+  const res = await fetch(CONTROL + '/api/client-credentials/basic', { method: 'DELETE' })
+  if (!res.ok && res.status !== 404) {
+    throw new Error(await errText(res, 'delete basic credential failed'))
+  }
+}
+
+// ── Inbound gateway worker credentials ──
+//
+// These endpoints live on the gateway control plane (origin root, unlike the
+// project-scoped ones under /p/<id>/api): the gateway owns the credential
+// store and the bus proxy that verifies the credentials. The list answer
+// carries metadata only; the plaintext secret is returned once by issue.
+
+export async function fetchWorkerCredentials(projectId: string): Promise<WorkerCredential[]> {
+  const res = await fetch(CONTROL + `/api/projects/${encodeURIComponent(projectId)}/worker-credentials`)
+  if (!res.ok) throw new Error(await errText(res, 'fetch worker credentials failed'))
+  const body = await res.json()
+  return Array.isArray(body?.credentials) ? body.credentials : []
+}
+
+export async function issueWorkerCredential(projectId: string, input: IssueWorkerCredentialInput): Promise<IssuedWorkerCredential> {
+  const res = await fetch(CONTROL + `/api/projects/${encodeURIComponent(projectId)}/worker-credentials`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  })
+  if (!res.ok) throw new Error(await errText(res, 'issue worker credential failed'))
+  return res.json()
+}
+
+export async function revokeWorkerCredential(projectId: string, credentialId: string): Promise<string[]> {
+  const res = await fetch(CONTROL + `/api/projects/${encodeURIComponent(projectId)}/worker-credentials/${encodeURIComponent(credentialId)}`, {
+    method: 'DELETE',
+  })
+  if (!res.ok) throw new Error(await errText(res, 'revoke worker credential failed'))
+  const body = await res.json()
+  return Array.isArray(body?.revoked) ? body.revoked : []
+}
+
+export async function revokeWorkerCredentialsForWorker(projectId: string, workerId: string): Promise<string[]> {
+  const res = await fetch(CONTROL + `/api/projects/${encodeURIComponent(projectId)}/worker-credentials?worker_id=${encodeURIComponent(workerId)}`, {
+    method: 'DELETE',
+  })
+  if (!res.ok) throw new Error(await errText(res, 'revoke worker credentials failed'))
+  const body = await res.json()
+  return Array.isArray(body?.revoked) ? body.revoked : []
 }
 
 // providersUsable mirrors provider.Configured on the backend: at least one

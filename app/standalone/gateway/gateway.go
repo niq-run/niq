@@ -142,7 +142,8 @@ type Gateway struct {
 	// body are kept here instead of recomputed on every request.
 	uiCache sync.Map
 
-	authUser string // basic-auth user for non-loopback access ("" = disabled)
+	authMu   sync.RWMutex // guards authUser/authPass for live credential updates
+	authUser string       // basic-auth user for non-loopback access ("" = disabled)
 	authPass string
 
 	// credAuth is the single credential module (client.json + worker.json).
@@ -187,7 +188,15 @@ func isBusRequest(r *stdhttp.Request) bool {
 // (local machine access stays password-free). Cleared when either user or pass
 // is empty.
 func (c *Gateway) SetBasicAuth(user, pass string) {
+	c.authMu.Lock()
 	c.authUser, c.authPass = user, pass
+	c.authMu.Unlock()
+}
+
+func (c *Gateway) currentBasicAuth() (user, pass string) {
+	c.authMu.RLock()
+	defer c.authMu.RUnlock()
+	return c.authUser, c.authPass
 }
 
 // SetTokenStore installs the API-token credentials a remote caller may present
@@ -313,9 +322,17 @@ func (c *Gateway) Start(ctx context.Context) error {
 	mux.HandleFunc("POST /api/projects/{id}/stop", c.handleStopProject)
 	mux.HandleFunc("POST /api/projects/{id}/restart", c.handleRestartProject)
 
-	// Credential control plane. The client API is authenticated by the outer
-	// gate (loopback bypass included); the internal API is loopback-only and
-	// exists for local project processes to provision worker credentials.
+	// Credential control plane. Client credentials (gateway caller tokens)
+	// live at the origin root; worker credentials are project-scoped. Both
+	// the client API and worker API are behind the outer gate (loopback bypass
+	// included); the internal worker API is loopback-only and exists for local
+	// project processes to provision worker credentials.
+	mux.HandleFunc("GET /api/client-credentials", c.handleListClientCredentials)
+	mux.HandleFunc("POST /api/client-credentials", c.handleIssueClientCredential)
+	mux.HandleFunc("DELETE /api/client-credentials/{name}", c.handleRevokeClientCredential)
+	mux.HandleFunc("PUT /api/client-credentials/basic", c.handlePutBasicCredential)
+	mux.HandleFunc("DELETE /api/client-credentials/basic", c.handleDeleteBasicCredential)
+
 	mux.HandleFunc("GET /api/projects/{id}/worker-credentials", c.handleListWorkerCredentials)
 	mux.HandleFunc("POST /api/projects/{id}/worker-credentials", c.handleIssueWorkerCredential)
 	mux.HandleFunc("DELETE /api/projects/{id}/worker-credentials/{credentialID}", c.handleRevokeWorkerCredential)
@@ -344,7 +361,7 @@ func (c *Gateway) Start(ctx context.Context) error {
 	mux.HandleFunc("/", c.handleUI)
 
 	exempt := func(r *stdhttp.Request) bool { return isBusRequest(r) || isAuthPath(r) }
-	c.server = &stdhttp.Server{Handler: cors(BasicAuthExempt(c.authUser, c.authPass, c.tokens, exempt, mux))}
+	c.server = &stdhttp.Server{Handler: cors(BasicAuthFunc(c.currentBasicAuth, c.tokens, exempt, mux))}
 	go func() {
 		<-ctx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

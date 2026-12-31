@@ -290,6 +290,67 @@ func randomSecret(prefix string, n int) (string, error) {
 	return prefix + base64.RawURLEncoding.EncodeToString(raw), nil
 }
 
+// ClientCredentialInfo is the public, secret-free metadata of one gateway
+// caller credential (basic or token).
+type ClientCredentialInfo struct {
+	ID        string     `json:"id"`
+	Kind      string     `json:"kind"`
+	Subject   string     `json:"subject,omitempty"`
+	User      string     `json:"user,omitempty"`
+	CreatedAt time.Time  `json:"created_at,omitempty"`
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+}
+
+// ListClientCredentials returns the metadata of every gateway caller credential
+// (basic and token) without passwords, hashes, or other secrets.
+func (s *Store) ListClientCredentials() ([]ClientCredentialInfo, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	creds, err := s.loadClientsLocked()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ClientCredentialInfo, 0, len(creds))
+	for _, c := range creds {
+		out = append(out, ClientCredentialInfo{
+			ID:        c.ID,
+			Kind:      c.Kind,
+			Subject:   c.Subject,
+			User:      c.User,
+			CreatedAt: c.CreatedAt,
+			ExpiresAt: c.ExpiresAt,
+		})
+	}
+	return out, nil
+}
+
+// ClearBasic removes the operator basic-auth record. It reports whether a
+// record was present.
+func (s *Store) ClearBasic() (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	creds, err := s.loadClientsLocked()
+	if err != nil {
+		return false, err
+	}
+	out := make([]ClientCredential, 0, len(creds))
+	found := false
+	for _, c := range creds {
+		if c.Kind == ClientKindBasic {
+			found = true
+			continue
+		}
+		out = append(out, c)
+	}
+	if !found {
+		return false, nil
+	}
+	if err := s.saveClientsLocked(out); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 // IssueToken mints or rotates a named token. The plaintext is returned once.
 func (s *Store) IssueToken(name string) (string, error) {
 	name = strings.TrimSpace(name)

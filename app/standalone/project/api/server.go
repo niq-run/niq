@@ -1823,6 +1823,7 @@ func (s *Server) handleWorkerCreate(w http.ResponseWriter, r *http.Request) {
 	// digest.
 	if created.Remote {
 		if s.workerCreds == nil {
+			_, _ = s.callHost(r.Context(), "destroy", map[string]any{"worker_id": created.ID})
 			http.Error(w, "worker credential service is not configured", http.StatusServiceUnavailable)
 			return
 		}
