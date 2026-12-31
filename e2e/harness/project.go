@@ -22,7 +22,7 @@ const providerJSON = `{
       "api_key": "sk-e2e-placeholder",
       "base_url": "http://127.0.0.1:9/v1",
       "model": "stub-model",
-      "models": [{"name": "stub-model", "context_window": 8192}]
+      "models": [{"name": "stub-model", "context_window": 200000}]
     }
   ]
 }
