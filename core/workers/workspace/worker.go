@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"sync"
+	"time"
 
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
@@ -58,7 +59,15 @@ type WorkspaceWorker struct {
 	handlers  map[string]worker.ToolFunc
 	started   bool
 	cancelRun context.CancelFunc
+	runCtx    context.Context
 	mu        sync.Mutex
+
+	// bashProgressWindow overrides the default 3s progress aggregation window
+	// in tests; zero means use the default.
+	bashProgressWindow time.Duration
+
+	activeCallsMu sync.Mutex
+	activeCalls   map[string]context.CancelFunc
 
 	// approver receives elicitation.request events for boundary expansion; it is
 	// reassignable at runtime (approver.set), so it is guarded by mu — tool
@@ -78,6 +87,7 @@ func New(cfg Config) *WorkspaceWorker {
 		mode:             cfg.Mode,
 		approver:         cfg.Approver,
 		pendingApprovals: make(map[string]*pendingApproval),
+		activeCalls:      make(map[string]context.CancelFunc),
 	}
 	// Durable-change signalling is the base's machinery (baseworker); the
 	// mechanism only decides when to raise it (see handleModeSet /
@@ -104,6 +114,7 @@ func (w *WorkspaceWorker) Start(ctx context.Context) error {
 	}
 	runCtx, cancelFn := context.WithCancel(ctx)
 	w.cancelRun = cancelFn
+	w.runCtx = runCtx
 
 	w.buildHandlers()
 	inbox, err := w.OpenInbox(runCtx)
@@ -128,6 +139,7 @@ func (w *WorkspaceWorker) Stop() error {
 	}
 	w.cancelRun()
 	w.cancelRun = nil
+	w.runCtx = nil
 	w.started = false
 	return nil
 }
@@ -210,7 +222,11 @@ func (w *WorkspaceWorker) process(ctx context.Context, evt event.Event) {
 	switch evt.Type {
 	case event.TypeRequestCancel:
 		callID := evt.RequestId
-		log.Printf("[workspace %s] cancel requested for %s (best-effort)", w.ID(), callID)
+		if w.cancelActiveCall(callID) {
+			log.Printf("[workspace %s] cancelled %s", w.ID(), callID)
+		} else {
+			log.Printf("[workspace %s] cancel requested for %s: no active call", w.ID(), callID)
+		}
 	default:
 		// elicitation.response arrives here too: it is a registered extension (the
 		// answering side of the protocol is a discoverable capability, so an

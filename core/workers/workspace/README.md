@@ -128,6 +128,22 @@ Event{Type: "read", TargetWorkerID: "ws-proj"}
 
 No prefix stripping. No string encoding of routing info in tool names.
 
+## Bash progress and cancellation
+
+Every tool call dispatch carries a cancellable context tracked by call id;
+`request.cancel` cancels the matching in-flight call. Tool calls inherit the
+worker's run context, so stopping the worker also cancels background command
+goroutines.
+
+For `bash`, the worker attaches a `wsbackend.WithOnUpdate` callback before
+calling the handler. When the backend streams output, the callback accumulates
+chunks and publishes one `request.progressed` event after a **3 second window
+starting at the first chunk**; a later chunk starts a new window. The event is
+directed to the caller with `RequestId = call id`, carries free-form `text`
+(no structured progress fields, capped at 4KB), and is `Transient=true`. A tail
+shorter than a full window is not sent separately because the final
+`request.completed` result carries the complete bounded output.
+
 ## EmbeddedBackend
 
 `EmbeddedBackend` is the built-in Backend implementation using Go standard library

@@ -13,7 +13,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"time"
 )
 
 // EmbeddedBackend implements FileOperator, BashOperator, and DirLister
@@ -453,10 +452,10 @@ func (b *EmbeddedBackend) Bash(ctx context.Context, command, cwd string, limits 
 	return b.runBash(ctx, command, cwd, nil, limits)
 }
 
-// BashStream executes a command and calls onLine for each batch of output
-// lines during execution. If onLine is nil, behaves identically to Bash.
-// Throttles callbacks to at most once per 10 lines or 2s, whichever comes
-// first, to avoid flooding the bus with per-line events.
+// BashStream executes a command and calls onLine for each output line as it
+// arrives (long lines are forwarded in pieces). If onLine is nil, behaves
+// identically to Bash. Callers that publish over the bus are responsible for
+// their own aggregation/throttling.
 func (b *EmbeddedBackend) BashStream(ctx context.Context, command, cwd string, onLine func(line string), limits BashLimits) (BashResult, error) {
 	return b.runBash(ctx, command, cwd, onLine, limits)
 }
@@ -583,6 +582,7 @@ func (b *EmbeddedBackend) runBash(ctx context.Context, command, cwd string, onLi
 	errOut := newBoundedWriter(limits)
 
 	lineCh := make(chan string, 256)
+	overflowCh := make(chan struct{}, 1)
 	var overflow atomic.Bool
 
 	var wg sync.WaitGroup
@@ -610,8 +610,11 @@ func (b *EmbeddedBackend) runBash(ctx context.Context, command, cwd string, onLi
 						}
 					})
 				}
-				if exceededLimits(out, errOut, limits) {
-					overflow.Store(true)
+				if exceededLimits(out, errOut, limits) && overflow.CompareAndSwap(false, true) {
+					select {
+					case overflowCh <- struct{}{}:
+					default:
+					}
 				}
 			}
 			if err != nil {
@@ -629,40 +632,26 @@ func (b *EmbeddedBackend) runBash(ctx context.Context, command, cwd string, onLi
 	go readStream(stdoutPipe, out, new([]byte))
 	go readStream(stderrPipe, errOut, new([]byte))
 
-	var batch []string
-	flush := func() {
-		if len(batch) == 0 {
-			return
+	forwardLine := func(c string) {
+		if onLine != nil && c != "" {
+			onLine(c)
 		}
-		if onLine != nil {
-			onLine(strings.Join(batch, "\n"))
-		}
-		batch = batch[:0]
 	}
 
-	ticker := time.NewTicker(2 * time.Second)
-	defer ticker.Stop()
-
-	const batchSize = 10
 	truncated := false
 loop:
 	for {
 		if overflow.Load() {
 			truncated = true
-			flush()
 			killGroup(cmd)
 			break loop
 		}
 		select {
 		case c := <-lineCh:
-			batch = append(batch, c)
-			if len(batch) >= batchSize {
-				flush()
-			}
-		case <-ticker.C:
-			flush()
+			forwardLine(c)
+		case <-overflowCh:
+			// checked at the top of the loop
 		case <-ctx.Done():
-			flush()
 			killGroup(cmd)
 			// The pipes close as the killed subprocesses exit; wait for the
 			// readers so the bounded writers hold the full partial output before
@@ -682,9 +671,8 @@ loop:
 			for {
 				select {
 				case c := <-lineCh:
-					batch = append(batch, c)
+					forwardLine(c)
 				default:
-					flush()
 					break loop
 				}
 			}

@@ -332,7 +332,6 @@ func (w *WorkspaceWorker) publishFailed(callerID, callID, toolName string, err e
 // AnnounceReady. Only tools whose handler is present (the mode/backend
 // supports them) are registered.
 func (w *WorkspaceWorker) registerExtensions() {
-	ctx := context.Background()
 	for name, sp := range toolSpecs {
 		if _, ok := w.handlers[name]; !ok {
 			continue
@@ -348,7 +347,7 @@ func (w *WorkspaceWorker) registerExtensions() {
 			// and backend are safe for concurrent calls (guarded by w.mu / the
 			// backend's per-path locks; replies go through a thread-safe channel
 			// send).
-			go w.dispatchHandler(ctx, tc)
+			go w.dispatchHandler(w.callContext(), tc)
 		})
 	}
 
@@ -402,7 +401,22 @@ func (w *WorkspaceWorker) dispatchHandler(ctx context.Context, tc baseworker.Too
 			"read-only mode: "+tc.Name+" is not allowed (switch back with mode.set)", tc.TraceID)
 		return
 	}
-	result, err := handler(ctx, tc.Args)
+	callCtx := ctx
+	if tc.CallID != "" {
+		var cancel context.CancelFunc
+		callCtx, cancel = context.WithCancel(ctx)
+		w.trackActiveCall(tc.CallID, cancel)
+		defer func() {
+			w.untrackActiveCall(tc.CallID)
+			cancel()
+		}()
+	}
+	if tc.Name == "bash" && tc.CallerID != "" {
+		reporter := newBashProgressReporter(w, tc, w.effectiveBashProgressWindow())
+		callCtx = backend.WithOnUpdate(callCtx, reporter.Add)
+		defer reporter.Close()
+	}
+	result, err := handler(callCtx, tc.Args)
 	if err != nil {
 		var esc *backend.EscapeError
 		if errors.As(err, &esc) {
