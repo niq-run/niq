@@ -3256,7 +3256,10 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
       style={{
         height: 1,
         flexShrink: 0,
-        margin: '2px 0',
+        // Sit flush on the boundary between the two group blocks so the line
+        // touches the selected row/header background edge instead of leaving
+        // a few pixels of sidebar canvas around it.
+        margin: 0,
         // Full-width line with a wider inset fade on each side: the solid
         // stretch recedes further toward the middle so the line melts into
         // the sidebar edges instead of starting at the text column.

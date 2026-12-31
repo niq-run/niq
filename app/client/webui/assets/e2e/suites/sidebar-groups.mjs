@@ -218,6 +218,10 @@ export default async function run({ check, log }) {
         }),
         firstBottom: wrappers[0]?.getBoundingClientRect().bottom,
         secondTop: wrappers[1]?.getBoundingClientRect().top,
+        wrapperBounds: wrappers.map((el) => {
+          const r = el.getBoundingClientRect()
+          return { top: r.top, bottom: r.bottom }
+        }),
       }
     })()`)
     log('group separators:', JSON.stringify(separators))
@@ -231,6 +235,11 @@ export default async function run({ check, log }) {
       'separator fades across a wider inset on each side, with the solid stretch pulled toward the middle', separators.seps)
     check(separators.seps.length > 0 && separators.seps[0].top >= separators.firstBottom && separators.seps[0].bottom <= separators.secondTop,
       'the separator sits between the neighbouring group blocks', separators)
+    check(separators.seps.every((sep, i) =>
+      separators.wrapperBounds[i] && separators.wrapperBounds[i + 1] &&
+      Math.abs(sep.top - separators.wrapperBounds[i].bottom) <= 0.5 &&
+      Math.abs(sep.bottom - separators.wrapperBounds[i + 1].top) <= 0.5),
+      'separator line sits flush against both neighbouring group edges (no pixel gap)', { seps: separators.seps, wrappers: separators.wrapperBounds })
 
     const singleCmd = await cmdHover()
     log('single-line Cmd hover:', JSON.stringify(singleCmd))
