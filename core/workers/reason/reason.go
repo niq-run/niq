@@ -1084,7 +1084,7 @@ func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.
 	// LLM) are failed immediately instead of broadcast — broadcasting confuses
 	// other workers that subscribe to those events.
 	dispatched := 0
-	maxRequestTimeoutMS := 0
+	maxRequestTimeoutSec := 0
 	for _, tc := range busCalls {
 		// A missing name is not a capability miss: there is nothing to resolve.
 		// Fail it explicitly so the tool_result explains the actual problem
@@ -1142,9 +1142,9 @@ func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.
 				w.failToolCall(tc, "request: "+payloadIssue+".\nRaw arguments: "+rawToolArgsForResult(tc.ToolArguments)+"\n"+requestToolShapeHint)
 				continue
 			}
-			timeoutMS, timeoutIssue, timeoutOK := requestTimeoutMS(reqArgs)
+			timeoutSec, timeoutIssue, timeoutOK := requestTimeoutSeconds(reqArgs)
 			if !timeoutOK {
-				log.Printf("[reason %s] request call %s has invalid timeout_ms: %s (raw=%s)",
+				log.Printf("[reason %s] request call %s has invalid timeout: %s (raw=%s)",
 					w.ID(), tc.ToolCallID, timeoutIssue, previewToolArgs(tc.ToolArguments))
 				w.failToolCall(tc, "request: "+timeoutIssue+".\nRaw arguments: "+rawToolArgsForResult(tc.ToolArguments)+"\n"+requestToolShapeHint)
 				continue
@@ -1186,8 +1186,8 @@ func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.
 			if event.EventType(eventType) == timeoutTool {
 				w.activeTimeout = timerTicket{id: tc.ToolCallID, provider: target}
 			}
-			if timeoutMS > maxRequestTimeoutMS {
-				maxRequestTimeoutMS = timeoutMS
+			if timeoutSec > maxRequestTimeoutSec {
+				maxRequestTimeoutSec = timeoutSec
 			}
 			w.invokeCapability(context.Background(), event.EventType(eventType), target, args, tc.ToolCallID, traceID)
 			dispatched++ // a request-routed call is dispatched too (never enters callsByTarget)
@@ -1236,11 +1236,11 @@ func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.
 		dispatched++
 	}
 
-	// The round is now waiting on at least one reply. Explicit request.timeout_ms
-	// values are folded into one round timer using the longest duration; otherwise
-	// keep the defensive watchdog when no timeout was armed by the model.
-	if dispatched > 0 && maxRequestTimeoutMS > 0 {
-		w.armRequestTimeout(traceID, maxRequestTimeoutMS)
+	// The round is now waiting on at least one reply. Explicit request.timeout
+	// values (seconds) are folded into one round timer using the longest duration;
+	// otherwise keep the defensive watchdog when no timeout was armed by the model.
+	if dispatched > 0 && maxRequestTimeoutSec > 0 {
+		w.armRequestTimeout(traceID, maxRequestTimeoutSec)
 	} else if dispatched > 0 && !w.activeTimeout.armed() {
 		w.armRoundWatchdog(traceID)
 	}

@@ -195,7 +195,7 @@ const (
 const watchdogTimeout = 10 * time.Minute
 
 // watchdogCallIDPrefix names the synthesized ids of mechanism-armed round
-// timers (both the no-reply watchdog and an explicit request timeout_ms timer).
+// timers (both the no-reply watchdog and an explicit request timeout timer).
 // It is a stable marker: the arm request, its reply and its cancellation all
 // carry it, so observers can recognise mechanism bookkeeping instead of
 // mistaking it for conversation. The WebUI filters live events by this prefix
@@ -282,11 +282,12 @@ func (w *BaseReasonWorker) armRoundWatchdog(traceID string) {
 	w.armRoundTimer(traceID, watchdogTimeout.Milliseconds(), "round watchdog: no reply from the dispatched request(s)")
 }
 
-// armRequestTimeout arms the round timer from an explicit request.timeout_ms.
-// Like the watchdog it is mechanism bookkeeping (transient), and uses the same
-// synthesized-id lifecycle so cancellation and stale-fire filtering are shared.
-func (w *BaseReasonWorker) armRequestTimeout(traceID string, timeoutMS int) {
-	w.armRoundTimer(traceID, int64(timeoutMS), "request timeout_ms")
+// armRequestTimeout arms the round timer from an explicit request.timeout
+// (seconds). Like the watchdog it is mechanism bookkeeping (transient), and uses
+// the same synthesized-id lifecycle so cancellation and stale-fire filtering
+// are shared.
+func (w *BaseReasonWorker) armRequestTimeout(traceID string, timeoutSeconds int) {
+	w.armRoundTimer(traceID, int64(timeoutSeconds)*1000, "request timeout")
 }
 
 // armRoundTimer sends one timeout capability invocation to the configured timer

@@ -917,7 +917,7 @@ type BaseReasonWorker struct {
 	compactionState
 
 	// activeTimeout is the current round's tool-call timeout (armed by the
-	// model, request.timeout_ms, or the watchdog): the timer id and the worker
+	// model, request.timeout, or the watchdog): the timer id and the worker
 	// that owns it, captured at arm time. Zero = none.
 	activeTimeout timerTicket
 

@@ -256,17 +256,17 @@ func TestPrepareReasoningNeutralParkCause(t *testing.T) {
 	}
 }
 
-// TestRequestTimeoutMSArmsRoundTimer verifies an optional request.timeout_ms
-// arms a transient round timer for that many milliseconds and is consumed by
+// TestRequestTimeoutArmsRoundTimer verifies an optional request.timeout
+// (seconds) arms a transient round timer for that duration and is consumed by
 // the reason worker rather than forwarded in the target payload.
-func TestRequestTimeoutMSArmsRoundTimer(t *testing.T) {
+func TestRequestTimeoutArmsRoundTimer(t *testing.T) {
 	ch := newTestChannel()
 	w := newTestWorker(nil, ch)
 	w.timerWorkerID = "timer"
 	w.Register(baseworker.Extension{Event: TypeRequest, Internal: true, Description: "forward a call"}, func(event.Event) {})
 
 	raw, _ := json.Marshal(map[string]any{
-		"target": "workspace", "event": "bash", "payload": map[string]any{"cmd": "ls"}, "timeout_ms": 2500,
+		"target": "workspace", "event": "bash", "payload": map[string]any{"cmd": "ls"}, "timeout": 3,
 	})
 	call := llm.ContentBlock{Type: llm.ContentToolCall, ToolCallID: "req-t1", ToolName: "request", ToolArguments: string(raw)}
 	w.mu.Lock()
@@ -285,29 +285,29 @@ func TestRequestTimeoutMSArmsRoundTimer(t *testing.T) {
 	if timeouts[0].RequestId != w.activeTimeout.id || !timeouts[0].Transient {
 		t.Fatalf("timeout event = %+v, want transient with active id %q", timeouts[0], w.activeTimeout.id)
 	}
-	if got := baseworker.ArgInt(timeouts[0].Payload, "duration_ms", 0); got != 2500 {
-		t.Fatalf("timeout duration_ms = %d, want 2500", got)
+	if got := baseworker.ArgInt(timeouts[0].Payload, "duration_ms", 0); got != 3000 {
+		t.Fatalf("timeout duration_ms = %d, want 3000", got)
 	}
 	bash := ch.eventsOf("bash")
 	if len(bash) != 1 {
 		t.Fatalf("forwarded bash events = %d, want 1", len(bash))
 	}
-	if _, leaked := bash[0].Payload["timeout_ms"]; leaked {
-		t.Fatalf("timeout_ms leaked into forwarded payload: %#v", bash[0].Payload)
+	if _, leaked := bash[0].Payload["timeout"]; leaked {
+		t.Fatalf("timeout leaked into forwarded payload: %#v", bash[0].Payload)
 	}
 }
 
-// TestRequestTimeoutMSUsesLongestSyncTimeout verifies one round with multiple
-// tool calls arms a single timer with the longest synchronous timeout_ms;
+// TestRequestTimeoutUsesLongestSyncTimeout verifies one round with multiple
+// tool calls arms a single timer with the longest synchronous timeout (seconds);
 // async calls are not awaited and do not participate.
-func TestRequestTimeoutMSUsesLongestSyncTimeout(t *testing.T) {
+func TestRequestTimeoutUsesLongestSyncTimeout(t *testing.T) {
 	ch := newTestChannel()
 	w := newTestWorker(nil, ch)
 	w.timerWorkerID = "timer"
 	w.Register(baseworker.Extension{Event: TypeRequest, Internal: true, Description: "forward a call"}, func(event.Event) {})
 
-	makeCall := func(id string, timeoutMS int, async bool) llm.ContentBlock {
-		args := map[string]any{"target": "workspace", "event": "bash", "payload": map[string]any{"cmd": id}, "timeout_ms": timeoutMS}
+	makeCall := func(id string, timeoutSec int, async bool) llm.ContentBlock {
+		args := map[string]any{"target": "workspace", "event": "bash", "payload": map[string]any{"cmd": id}, "timeout": timeoutSec}
 		if async {
 			args["async"] = true
 		}
@@ -315,9 +315,9 @@ func TestRequestTimeoutMSUsesLongestSyncTimeout(t *testing.T) {
 		return llm.ContentBlock{Type: llm.ContentToolCall, ToolCallID: id, ToolName: "request", ToolArguments: string(raw)}
 	}
 	calls := []llm.ContentBlock{
-		makeCall("t1", 1000, false),
-		makeCall("t2", 5000, false),
-		makeCall("t3", 9000, true),
+		makeCall("t1", 1, false),
+		makeCall("t2", 5, false),
+		makeCall("t3", 9, true),
 	}
 	w.transcript.Apply(transcript.ToolPlaceholdersPatch{Calls: calls})
 	w.mu.Lock()
@@ -332,9 +332,9 @@ func TestRequestTimeoutMSUsesLongestSyncTimeout(t *testing.T) {
 	}
 }
 
-// TestRequestTimeoutMSValidationFails verifies malformed timeout_ms values are
+// TestRequestTimeoutValidationFails verifies malformed timeout values are
 // rejected locally with an explanatory error and no dispatch or timer.
-func TestRequestTimeoutMSValidationFails(t *testing.T) {
+func TestRequestTimeoutValidationFails(t *testing.T) {
 	cases := map[string]any{"zero": 0, "negative": -1, "fractional": 1.5, "string": "1000"}
 	for name, bad := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -344,43 +344,43 @@ func TestRequestTimeoutMSValidationFails(t *testing.T) {
 			w.timerWorkerID = "timer"
 			w.Register(baseworker.Extension{Event: TypeRequest, Internal: true, Description: "forward a call"}, func(event.Event) {})
 
-			raw, _ := json.Marshal(map[string]any{"target": "workspace", "event": "bash", "payload": map[string]any{}, "timeout_ms": bad})
+			raw, _ := json.Marshal(map[string]any{"target": "workspace", "event": "bash", "payload": map[string]any{}, "timeout": bad})
 			call := llm.ContentBlock{Type: llm.ContentToolCall, ToolCallID: "bad-t", ToolName: "request", ToolArguments: string(raw)}
 			w.transcript.Apply(transcript.ToolPlaceholdersPatch{Calls: []llm.ContentBlock{call}})
 			w.mu.Lock()
 			w.handleToolCalls(context.Background(), []llm.ContentBlock{call}, "trace1")
 
 			if len(ch.eventsOf("bash")) != 0 || len(ch.eventsOf(event.EventType(timeoutTool))) != 0 {
-				t.Fatalf("malformed timeout_ms dispatched or armed a timer")
+				t.Fatalf("malformed timeout dispatched or armed a timer")
 			}
 			found := false
 			for _, m := range w.transcript.Render() {
-				if m.ToolCallID == "bad-t" && m.IsError && strings.Contains(m.Content[0].Text, "timeout_ms") {
+				if m.ToolCallID == "bad-t" && m.IsError && strings.Contains(m.Content[0].Text, "timeout") {
 					found = true
 				}
 			}
 			if !found {
-				t.Fatal("expected an error tool_result mentioning timeout_ms")
+				t.Fatal("expected an error tool_result mentioning timeout")
 			}
 		})
 	}
 }
 
-// TestRequestTimeoutMSWithMissingPayloadAllowed verifies timeout_ms is accepted
+// TestRequestTimeoutWithMissingPayloadAllowed verifies timeout is accepted
 // even when payload is omitted for a zero-argument capability.
-func TestRequestTimeoutMSWithMissingPayloadAllowed(t *testing.T) {
+func TestRequestTimeoutWithMissingPayloadAllowed(t *testing.T) {
 	ch := newTestChannel()
 	w := newTestWorker(nil, ch)
 	w.timerWorkerID = "timer"
 	w.Register(baseworker.Extension{Event: TypeRequest, Internal: true, Description: "forward a call"}, func(event.Event) {})
 
-	raw, _ := json.Marshal(map[string]any{"target": "workspace", "event": "bash", "timeout_ms": 1500})
+	raw, _ := json.Marshal(map[string]any{"target": "workspace", "event": "bash", "timeout": 2})
 	call := llm.ContentBlock{Type: llm.ContentToolCall, ToolCallID: "mt", ToolName: "request", ToolArguments: string(raw)}
 	w.mu.Lock()
 	w.handleToolCalls(context.Background(), []llm.ContentBlock{call}, "trace1")
 
 	if len(ch.eventsOf("bash")) != 1 || len(ch.eventsOf(event.EventType(timeoutTool))) != 1 {
-		t.Fatalf("missing-payload request with timeout_ms did not dispatch and arm timer")
+		t.Fatalf("missing-payload request with timeout did not dispatch and arm timer")
 	}
 }
 

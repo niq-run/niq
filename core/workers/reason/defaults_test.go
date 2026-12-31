@@ -229,26 +229,29 @@ func TestRequestToolSchemaShape(t *testing.T) {
 	if !strings.Contains(desc, "never a string") || !strings.Contains(desc, "request/params/arguments") {
 		t.Fatalf("payload description missing shape warning: %q", desc)
 	}
-	timeout, _ := props["timeout_ms"].(map[string]any)
+	if _, ok := props["timeout_ms"]; ok {
+		t.Fatalf("legacy timeout_ms property should be gone: %#v", props)
+	}
+	timeout, _ := props["timeout"].(map[string]any)
 	if timeout["type"] != "integer" {
-		t.Fatalf("timeout_ms schema type = %v, want integer", timeout["type"])
+		t.Fatalf("timeout schema type = %v, want integer", timeout["type"])
 	}
 	if _, ok := timeout["minimum"]; !ok {
-		t.Fatalf("timeout_ms schema missing minimum: %#v", timeout)
+		t.Fatalf("timeout schema missing minimum: %#v", timeout)
 	}
 	timeoutDesc, _ := timeout["description"].(string)
-	for _, want := range []string{"Optional", "milliseconds", "longest", "payload", "async=true"} {
+	for _, want := range []string{"Optional", "seconds", "longest", "payload", "async=true"} {
 		if !strings.Contains(timeoutDesc, want) {
-			t.Fatalf("timeout_ms description missing %q: %q", want, timeoutDesc)
+			t.Fatalf("timeout description missing %q: %q", want, timeoutDesc)
 		}
 	}
 	for _, r := range required {
-		if r == "timeout_ms" {
-			t.Fatalf("timeout_ms must be optional: %#v", required)
+		if r == "timeout" {
+			t.Fatalf("timeout must be optional: %#v", required)
 		}
 	}
-	if !strings.Contains(req.Description, "timeout_ms") {
-		t.Fatalf("request description missing timeout_ms: %q", req.Description)
+	if !strings.Contains(req.Description, "timeout") {
+		t.Fatalf("request description missing timeout: %q", req.Description)
 	}
 }
 

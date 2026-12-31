@@ -180,7 +180,7 @@ func requestPayload(reqArgs map[string]any) (map[string]any, string, bool) {
 		var unknown []string
 		for k := range reqArgs {
 			switch k {
-			case "target", "event", "async", "timeout_ms":
+			case "target", "event", "async", "timeout":
 			default:
 				unknown = append(unknown, k)
 			}
@@ -201,36 +201,36 @@ func requestPayload(reqArgs map[string]any) (map[string]any, string, bool) {
 	return args, "", true
 }
 
-// requestTimeoutMS validates the optional request.timeout_ms field: a positive
-// integer number of milliseconds. It is consumed by the reason worker to arm
-// the round timer and is never forwarded in the target payload.
-func requestTimeoutMS(reqArgs map[string]any) (int, string, bool) {
-	raw, present := reqArgs["timeout_ms"]
+// requestTimeoutSeconds validates the optional request.timeout field: a positive
+// integer number of seconds. It is consumed by the reason worker to arm the
+// round timer and is never forwarded in the target payload.
+func requestTimeoutSeconds(reqArgs map[string]any) (int, string, bool) {
+	raw, present := reqArgs["timeout"]
 	if !present {
 		return 0, "", true
 	}
 	switch v := raw.(type) {
 	case float64:
 		if math.IsNaN(v) || math.IsInf(v, 0) || v != math.Trunc(v) || v <= 0 || v > math.MaxInt32 {
-			return 0, fmt.Sprintf("timeout_ms must be a positive integer number of milliseconds, got %v", v), false
+			return 0, fmt.Sprintf("timeout must be a positive integer number of seconds, got %v", v), false
 		}
 		return int(v), "", true
 	case int:
 		if v <= 0 || v > math.MaxInt32 {
-			return 0, fmt.Sprintf("timeout_ms must be a positive integer number of milliseconds, got %d", v), false
+			return 0, fmt.Sprintf("timeout must be a positive integer number of seconds, got %d", v), false
 		}
 		return v, "", true
 	case int64:
 		if v <= 0 || v > math.MaxInt32 {
-			return 0, fmt.Sprintf("timeout_ms must be a positive integer number of milliseconds, got %d", v), false
+			return 0, fmt.Sprintf("timeout must be a positive integer number of seconds, got %d", v), false
 		}
 		return int(v), "", true
 	default:
-		return 0, "timeout_ms must be a positive integer number of milliseconds, got " + jsonValueTypeName(raw), false
+		return 0, "timeout must be a positive integer number of seconds, got " + jsonValueTypeName(raw), false
 	}
 }
 
-const requestToolShapeHint = `Expected shape: {"target":"<worker id>","event":"<capability event>","payload":{...}} with payload as a JSON object; optional fields: async (boolean), timeout_ms (positive integer milliseconds).`
+const requestToolShapeHint = `Expected shape: {"target":"<worker id>","event":"<capability event>","payload":{...}} with payload as a JSON object; optional fields: async (boolean), timeout (positive integer seconds).`
 
 // rawToolArgsForEvent is the form of raw tool arguments carried in the
 // invalid-tool-call observation event: a bounded plain string (the event
