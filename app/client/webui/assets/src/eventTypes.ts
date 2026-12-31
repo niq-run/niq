@@ -13,6 +13,7 @@ export const BUILTIN_EVENT_TYPES = [
   'request.completed',
   'request.failed',
   'request.rejected',
+  'request.canceled',
   'request.progressed',
   'request.cancel',
   'elicitation.request',

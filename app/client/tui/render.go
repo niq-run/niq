@@ -244,7 +244,7 @@ func describeState(ev contract.Event, width int, expanded map[string]bool) (rend
 	// Everything else is a tool invocation or a request result: a single labelled
 	// line so the stream reads as an event log without flooding the conversation.
 	kind := evOther
-	if ev.Type == "request.failed" || ev.Type == "request.rejected" {
+	if ev.Type == "request.failed" || ev.Type == "request.rejected" || ev.Type == "request.canceled" {
 		kind = evDanger
 	}
 	return eventLine(ev.Type, text.JSONOneLine(ev.Payload), kind, width), true
@@ -328,7 +328,7 @@ func cancelDetail(ev contract.Event) string {
 // request.cancel / request.progressed are lifecycle noise, not answers.
 func terminalAnswer(t string) bool {
 	switch t {
-	case "request.completed", "request.failed", "request.rejected":
+	case "request.completed", "request.failed", "request.rejected", "request.canceled":
 		return true
 	}
 	return false
@@ -362,6 +362,13 @@ func resultText(ev contract.Event) string {
 		}
 	case "request.rejected":
 		if s := text.StringField(ev.Payload, "reason"); s != "" {
+			return s
+		}
+	case "request.canceled":
+		if s := text.StringField(ev.Payload, "error"); s != "" {
+			return s
+		}
+		if s := text.StringField(ev.Payload, "status"); s != "" {
 			return s
 		}
 	}

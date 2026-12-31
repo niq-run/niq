@@ -248,7 +248,7 @@ export interface ParsedAttachment {
 // ── Type checks ──
 
 export function isToolEvent(type: string): boolean {
-  return type === 'request.completed' || type === 'request.failed' || type === 'request.rejected' || type === 'request.progressed' || type === 'request.cancel'
+  return type === 'request.completed' || type === 'request.failed' || type === 'request.rejected' || type === 'request.canceled' || type === 'request.progressed' || type === 'request.cancel'
 }
 
 // isToolResult reports whether a type is a terminal answer to an invocation —
@@ -256,7 +256,7 @@ export function isToolEvent(type: string): boolean {
 // pairing half of the request protocol: request.cancel / request.progressed
 // are lifecycle events, not answers.
 export function isToolResult(type: string): boolean {
-  return type === 'request.completed' || type === 'request.failed' || type === 'request.rejected'
+  return type === 'request.completed' || type === 'request.failed' || type === 'request.rejected' || type === 'request.canceled'
 }
 
 // isToolInvocation reports whether an event is a tool-call card: a domain-typed
@@ -278,6 +278,7 @@ export function isToolInvocation(type: string): boolean {
     case 'request.completed':
     case 'request.failed':
     case 'request.rejected':
+    case 'request.canceled':
     case 'reason.start':
     case 'reason.end':
     case 'reason.interrupted':
@@ -341,6 +342,17 @@ export function toolContent(evt: EventPayload, formatted: boolean): string {
   if (evt.type === 'request.failed') {
     const err = evt.payload?.error
     if (err) return String(err)
+    return ''
+  }
+  if (evt.type === 'request.canceled') {
+    const payload = evt.payload
+    if (payload?.result !== undefined) {
+      const result = payload.result
+      return typeof result === 'string' ? result : format(result)
+    }
+    if (typeof payload?.error === 'string' && payload.error) return payload.error
+    if (typeof payload?.status === 'string' && payload.status) return payload.status
+    if (typeof payload?.reason === 'string' && payload.reason) return payload.reason
     return ''
   }
   if (evt.type === 'request.rejected') {

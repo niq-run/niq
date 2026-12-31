@@ -262,7 +262,7 @@ func (w *Worker) watch(ctx context.Context, inbox *baseworker.Inbox) {
 
 func (w *Worker) process(ctx context.Context, evt event.Event) {
 	switch evt.Type {
-	case event.TypeRequestCompleted, event.TypeRequestFailed, event.TypeRequestRejected:
+	case event.TypeRequestCompleted, event.TypeRequestFailed, event.TypeRequestRejected, event.TypeRequestCanceled:
 		// A reply is never a request, so it is never answered. resolveReply
 		// consumes the ones that belong to a script call still waiting on its
 		// result; the rest are orphans — the call already timed out, or the

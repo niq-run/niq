@@ -60,6 +60,8 @@ export interface RowCtx {
   onFocusWorker?: (id: string) => void
   onTraceClick: (traceId: string) => void
   onDecide?: (id: string, approved: boolean, note?: string) => void
+  // Stops one active request by its call request_id (POST /api/requests/{id}/cancel).
+  onCancelRequest?: (requestId: string) => void
   scrollToEvent: (evtId: string, gap?: number, selector?: string) => void
   // Sends a message from the full-screen reader's quick input. Resolves false
   // when there is no addressee (or the send failed), so the box stays open.

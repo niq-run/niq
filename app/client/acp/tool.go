@@ -114,7 +114,7 @@ func (s *server) sendToolUpdate(sessionID string, ev contract.Event) {
 	case "request.completed":
 		update["status"] = "completed"
 		update["rawOutput"] = ev.Payload
-	case "request.failed", "request.rejected":
+	case "request.failed", "request.rejected", "request.canceled":
 		update["status"] = "failed"
 		update["rawOutput"] = ev.Payload
 	case "request.progressed":
@@ -194,7 +194,7 @@ func toolResultText(ev contract.Event) string {
 	if s := eventText(ev); s != "" {
 		return s
 	}
-	for _, key := range []string{"result", "error", "reason"} {
+	for _, key := range []string{"result", "error", "reason", "status"} {
 		if s, ok := ev.Payload[key].(string); ok && s != "" {
 			return s
 		}

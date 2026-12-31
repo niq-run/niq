@@ -402,10 +402,11 @@ func (w *WorkspaceWorker) dispatchHandler(ctx context.Context, tc baseworker.Too
 		return
 	}
 	callCtx := ctx
+	var active *activeToolCall
 	if tc.CallID != "" {
 		var cancel context.CancelFunc
 		callCtx, cancel = context.WithCancel(ctx)
-		w.trackActiveCall(tc.CallID, cancel)
+		active = w.trackActiveCall(tc.CallID, cancel, tc.CallerID, tc.TraceID, tc.Name)
 		defer func() {
 			w.untrackActiveCall(tc.CallID)
 			cancel()
@@ -417,6 +418,16 @@ func (w *WorkspaceWorker) dispatchHandler(ctx context.Context, tc baseworker.Too
 		defer reporter.Close()
 	}
 	result, err := handler(callCtx, tc.Args)
+	if active != nil && active.wasCanceled() {
+		payload := map[string]any{"status": "canceled"}
+		if err != nil {
+			payload["error"] = err.Error()
+		} else if result != nil {
+			payload["result"] = result
+		}
+		w.ReplyCanceled(tc.CallerID, tc.CallID, payload, tc.TraceID)
+		return
+	}
 	if err != nil {
 		var esc *backend.EscapeError
 		if errors.As(err, &esc) {

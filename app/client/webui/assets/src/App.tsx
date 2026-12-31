@@ -56,7 +56,7 @@ import { isDesktopShell, isMacDesktopApp, readDesktopClipboardText } from './ser
 import { openFilePreviewTab } from './filePreviewStore'
 import { useTimelineStream } from './views/talk/useTimelineStream'
 import { getProjectStorage, notifyProjectScopeChanged, setProjectStorage } from './services/projectStorage'
-import { sendInput, abortWorker, loadEventsBefore, fetchEventsByRequest, fetchContext, getApiBase, fetchArchived, setArchived as apiSetArchived, fetchElicitations, respondElicitation, submitCredentialPrompt, cancelCredentialPrompt, putVault, startProject, sendWorkerEvent, fetchProviders, fetchOnboarding, updateOnboarding, providersUsable, projectPath } from './services/api'
+import { sendInput, abortWorker, cancelRequest, loadEventsBefore, fetchEventsByRequest, fetchContext, getApiBase, fetchArchived, setArchived as apiSetArchived, fetchElicitations, respondElicitation, submitCredentialPrompt, cancelCredentialPrompt, putVault, startProject, sendWorkerEvent, fetchProviders, fetchOnboarding, updateOnboarding, providersUsable, projectPath } from './services/api'
 import CredentialPromptModal from './views/CredentialPromptModal'
 import { parseWorkerJson } from './components/worker/workerJson'
 import { approvalsFromElicitations } from './components/elicitation/utils'
@@ -1911,6 +1911,10 @@ export default function App() {
 
   // decide resolves one decision elicitation through the user worker and
   // refreshes immediately so the views reflect it without waiting for a poll.
+  const handleCancelRequest = useCallback(async (requestId: string) => {
+    try { await cancelRequest(requestId) } catch { /* the stream/state will show the outcome */ }
+  }, [])
+
   const handleDecide = useCallback(async (id: string, approved: boolean, note = '') => {
     try {
       await respondElicitation(id, { action: approved ? 'accept' : 'decline', note })
@@ -3432,6 +3436,7 @@ export default function App() {
         onFullscreenWidth={(n) => setFullscreenWidthFor(pi, n)}
         isMobile={isMobile}
         onDecide={handleDecide}
+        onCancelRequest={handleCancelRequest}
         pendingApprovals={approvals.filter(a => !a.decision)}
         onOpenApproval={openApprovalElicitation}
         onOpenApprovals={openAllApprovals}

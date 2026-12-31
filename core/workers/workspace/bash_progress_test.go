@@ -209,10 +209,36 @@ func TestRequestCancelCancelsBash(t *testing.T) {
 			reply = &ch.sent[i]
 		}
 	}
-	if reply == nil || reply.Type != event.TypeRequestCompleted {
-		t.Fatalf("cancelled bash reply = %+v", reply)
+	if reply == nil || reply.Type != event.TypeRequestCanceled {
+		t.Fatalf("cancelled bash reply = %+v, want request.canceled", reply)
+	}
+	if status, _ := reply.Payload["status"].(string); status != "canceled" {
+		t.Fatalf("cancelled bash status = %q, want canceled", status)
 	}
 	if result, _ := reply.Payload["result"].(string); !strings.Contains(result, "cancelled") {
 		t.Fatalf("cancelled bash result = %q", result)
+	}
+}
+
+func TestRequestCancelNoActiveRepliesOriginalCaller(t *testing.T) {
+	w, ch := newProgressWorker(t, &bashProgressBackend{}, time.Hour)
+	cancel := event.New(event.TypeRequestCancel, "user", map[string]any{
+		"caller_id": "reason-worker",
+		"trace_id":  "trace-cancel",
+	})
+	cancel.RequestId = "missing-call"
+	w.process(context.Background(), cancel)
+
+	ch.mu.Lock()
+	defer ch.mu.Unlock()
+	if len(ch.sent) != 1 {
+		t.Fatalf("no-active cancel sent %d events, want 1: %+v", len(ch.sent), ch.sent)
+	}
+	reply := ch.sent[0]
+	if reply.Type != event.TypeRequestCanceled || reply.RequestId != "missing-call" || reply.TraceID != "trace-cancel" {
+		t.Fatalf("no-active cancel reply = %+v", reply)
+	}
+	if status, _ := reply.Payload["status"].(string); status != "not_active" {
+		t.Fatalf("no-active cancel status = %q, want not_active", status)
 	}
 }

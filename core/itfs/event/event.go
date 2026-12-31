@@ -52,12 +52,14 @@ const (
 	// The request-response pairing convention: any invocation of a capability
 	// is answered with one of these, echoing the Event.RequestId of the
 	// request. request.completed carries the result; request.failed /
-	// request.rejected carry the error; request.progressed carries meaningful
-	// stage progress for a still-running request; request.cancel is sent by the
-	// caller to cancel a pending one.
+	// request.rejected carry the error; request.canceled is the terminal reply
+	// when the target stopped the call on request.cancel; request.progressed
+	// carries meaningful stage progress for a still-running request;
+	// request.cancel is sent by the caller/UI to cancel a pending one.
 	TypeRequestCompleted  EventType = "request.completed"
 	TypeRequestFailed     EventType = "request.failed"
 	TypeRequestRejected   EventType = "request.rejected"
+	TypeRequestCanceled   EventType = "request.canceled"
 	TypeRequestProgressed EventType = "request.progressed"
 	TypeRequestCancel     EventType = "request.cancel"
 

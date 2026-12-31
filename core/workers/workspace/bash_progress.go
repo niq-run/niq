@@ -41,16 +41,48 @@ func (w *WorkspaceWorker) callContext() context.Context {
 	return context.Background()
 }
 
-func (w *WorkspaceWorker) trackActiveCall(callID string, cancel context.CancelFunc) {
-	if callID == "" || cancel == nil {
-		return
+// activeToolCall is one in-flight workspace tool invocation. The original
+// caller/trace are kept here (not only a cancel func) so a request.cancel from
+// a third party (the WebUI) can still deliver the terminal request.canceled
+// reply to the ORIGINAL caller.
+type activeToolCall struct {
+	cancel   context.CancelFunc
+	callerID string
+	traceID  string
+	tool     string
+
+	mu       sync.Mutex
+	canceled bool
+}
+
+func (c *activeToolCall) markCanceled() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.canceled {
+		return false
 	}
+	c.canceled = true
+	return true
+}
+
+func (c *activeToolCall) wasCanceled() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.canceled
+}
+
+func (w *WorkspaceWorker) trackActiveCall(callID string, cancel context.CancelFunc, callerID, traceID, tool string) *activeToolCall {
+	if callID == "" || cancel == nil {
+		return nil
+	}
+	active := &activeToolCall{cancel: cancel, callerID: callerID, traceID: traceID, tool: tool}
 	w.activeCallsMu.Lock()
 	if w.activeCalls == nil {
-		w.activeCalls = make(map[string]context.CancelFunc)
+		w.activeCalls = make(map[string]*activeToolCall)
 	}
-	w.activeCalls[callID] = cancel
+	w.activeCalls[callID] = active
 	w.activeCallsMu.Unlock()
+	return active
 }
 
 func (w *WorkspaceWorker) untrackActiveCall(callID string) {
@@ -62,18 +94,19 @@ func (w *WorkspaceWorker) untrackActiveCall(callID string) {
 	w.activeCallsMu.Unlock()
 }
 
-func (w *WorkspaceWorker) cancelActiveCall(callID string) bool {
+func (w *WorkspaceWorker) cancelActiveCall(callID string) *activeToolCall {
 	if callID == "" {
-		return false
+		return nil
 	}
 	w.activeCallsMu.Lock()
-	cancel := w.activeCalls[callID]
+	active := w.activeCalls[callID]
 	w.activeCallsMu.Unlock()
-	if cancel == nil {
-		return false
+	if active == nil {
+		return nil
 	}
-	cancel()
-	return true
+	active.markCanceled()
+	active.cancel()
+	return active
 }
 
 // bashProgressReporter batches BashStream callbacks into one stage update per

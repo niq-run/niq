@@ -178,7 +178,7 @@ func (s *session) replayEvent(ev contract.Event) {
 			}
 		}
 		return
-	case "request.completed", "request.failed", "request.rejected":
+	case "request.completed", "request.failed", "request.rejected", "request.canceled":
 		if ev.TargetWorkerID == s.workerID {
 			s.srv.sendToolUpdate(s.id, ev)
 		}

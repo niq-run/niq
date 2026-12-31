@@ -24,7 +24,7 @@ event and a transport-decoded one reach a consumer in the same shape.
 `EventType` constants are the universal protocol: presence and lifecycle
 (`worker.ready`, `worker.gone`, `worker.health`, `worker.readme`, `worker.input`,
 `worker.abort`, `worker.discover`), the reply family (`request.completed`,
-`request.failed`, `request.rejected`, `request.progressed`, `request.cancel`), and
+`request.failed`, `request.rejected`, `request.canceled`, `request.progressed`, `request.cancel`), and
 `elicitation.request` / `elicitation.response` / `elicitation.dismiss` (legacy
 `approval.*` / `credential.prompt.*` names stay readable for old logs only).
 Worker-specific families such as

@@ -190,6 +190,12 @@ func (w *Worker) resolveReply(evt event.Event) bool {
 	case event.TypeRequestRejected:
 		reason, _ := evt.Payload["reason"].(string)
 		ch <- callResult{err: "rejected: " + reason}
+	case event.TypeRequestCanceled:
+		status, _ := evt.Payload["status"].(string)
+		if status == "" {
+			status = "canceled"
+		}
+		ch <- callResult{err: "canceled: " + status}
 	default:
 		return false
 	}

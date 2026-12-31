@@ -321,7 +321,7 @@ func (s *session) handleEvent(ev contract.Event) (stop string, done bool) {
 	// dispatches the capability type, and the owner answers with request.*.
 	if s.turnStarted && s.matches(ev) {
 		switch ev.Type {
-		case "request.completed", "request.failed", "request.rejected", "request.progressed":
+		case "request.completed", "request.failed", "request.rejected", "request.canceled", "request.progressed":
 			s.srv.sendToolUpdate(s.id, ev)
 			return "", false
 		}

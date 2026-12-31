@@ -75,7 +75,7 @@ func (w *BaseWorker) Request(ctx context.Context, target string, evt event.Event
 // here (a caller that wants them watches with OnEvent).
 func (w *BaseWorker) resolveReply(evt event.Event) bool {
 	switch evt.Type {
-	case event.TypeRequestCompleted, event.TypeRequestFailed, event.TypeRequestRejected:
+	case event.TypeRequestCompleted, event.TypeRequestFailed, event.TypeRequestRejected, event.TypeRequestCanceled:
 	default:
 		return false
 	}
@@ -112,6 +112,9 @@ func replyMessage(reply event.Event, requested event.EventType, target string) s
 		return msg
 	}
 	if msg, ok := reply.Payload["reason"].(string); ok && msg != "" {
+		return msg
+	}
+	if msg, ok := reply.Payload["status"].(string); ok && msg != "" {
 		return msg
 	}
 	return fmt.Sprintf("%s to %s was answered with %s", requested, target, reply.Type)

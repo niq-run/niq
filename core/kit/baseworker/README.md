@@ -18,7 +18,7 @@ broadcasts it, and `AnswerHealth` answers a directed `worker.health` request.
 
 Tool-serving is the bulk of it. `ParseToolCall(evt)` reads the common fields of
 an invocation (the event type IS the tool name, the payload IS the arguments).
-Replies go out through `ReplyCompleted` / `ReplyString` / `ReplyObject` /
+Replies go out through `ReplyCompleted` / `ReplyCanceled` / `ReplyString` / `ReplyObject` /
 `ReplyObjectTransient`, with `ReplyFailed`, `ReplyRejected` and `ReplyUnknownTool`
 for the error paths; every reply echoes the request id and trace. `ArgString`,
 `ArgInt` and `ArgStrings` read JSON-decoded arguments without per-call type

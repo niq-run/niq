@@ -527,6 +527,17 @@ export async function abortWorker(target: string): Promise<void> {
 
 // retryWorker asks a reason worker to re-run its last failed round with the
 // same transcript (the worker.retry control event). It writes no message.
+// cancelRequest stops one in-flight capability request from the UI. The server
+// resolves the invocation's target and sends request.cancel with the ORIGINAL
+// request_id so the target's request.canceled reply reaches the original caller.
+export async function cancelRequest(requestId: string): Promise<void> {
+  const res = await fetch(p(`/api/requests/${encodeURIComponent(requestId)}/cancel`), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+  })
+  if (!res.ok) throw new Error((await res.text()).trim() || 'cancel request failed: ' + res.status)
+}
+
 export async function retryWorker(id: string): Promise<void> {
   await sendWorkerEvent(id, 'worker.retry', { retry_source: 'user' })
 }

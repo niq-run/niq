@@ -447,7 +447,8 @@ func (w *BaseReasonWorker) cancelTimeout() {
 // isToolResultEvent reports whether the given event type is a tool
 // lifecycle event consumed by the LLM worker.
 func isToolResultEvent(typ event.EventType) bool {
-	return typ == event.TypeRequestCompleted || typ == event.TypeRequestFailed || typ == event.TypeRequestRejected
+	return typ == event.TypeRequestCompleted || typ == event.TypeRequestFailed ||
+		typ == event.TypeRequestRejected || typ == event.TypeRequestCanceled
 }
 
 // convertEvent routes an event through the registered EventConverters.
@@ -535,9 +536,7 @@ func eventFooter(evt event.Event) llm.ContentBlock {
 func resultOutcome(evt event.Event) ([]llm.ContentBlock, bool) {
 	isErr := false
 	switch evt.Type {
-	case event.TypeRequestFailed:
-		isErr = true
-	case event.TypeRequestRejected:
+	case event.TypeRequestFailed, event.TypeRequestRejected, event.TypeRequestCanceled:
 		isErr = true
 	}
 
@@ -560,6 +559,16 @@ func resultOutcome(evt event.Event) ([]llm.ContentBlock, bool) {
 	case event.TypeRequestRejected:
 		if r, ok := evt.Payload["reason"]; ok {
 			text = "Tool call rejected: " + fmt.Sprintf("%v", r)
+		}
+	case event.TypeRequestCanceled:
+		if _, ok := evt.Payload["result"]; ok {
+			text = "Tool call canceled: " + event.ReplyText(evt.Payload)
+		} else if e, ok := evt.Payload["error"]; ok {
+			text = "Tool call canceled: " + fmt.Sprintf("%v", e)
+		} else if st, ok := evt.Payload["status"].(string); ok && st != "" {
+			text = "Tool call canceled: " + st
+		} else {
+			text = "Tool call canceled"
 		}
 	default:
 		return nil, false

@@ -335,6 +335,24 @@ func jsonValue(v any) any {
 	return v
 }
 
+// ReplyCanceled answers a request caller with the terminal request.canceled
+// reply: the target accepted request.cancel for this call and stopped it. The
+// payload describes the terminal state (for example status/result/error) and
+// echoes the request id and trace id. The reply goes to the ORIGINAL caller;
+// the sender of request.cancel is not necessarily that caller (the WebUI may
+// issue the cancel on the caller's behalf).
+func (w *BaseWorker) ReplyCanceled(callerID, callID string, payload map[string]any, traceID string) {
+	if payload == nil {
+		payload = map[string]any{"status": "canceled"}
+	}
+	evt := event.New(event.TypeRequestCanceled, w.ID(), payload)
+	evt.RequestId = callID
+	evt.TraceID = traceID
+	log.Printf("[baseworker] reply EMIT type=request.canceled worker=%s caller=%s request_id=%s payload_keys=%d",
+		w.ID(), callerID, callID, len(payload))
+	_ = w.Channel.Send(context.Background(), evt, callerID)
+}
+
 // ReplyFailed answers a request caller with a request.failed error message,
 // echoing the request's id and propagating the trace ID.
 func (w *BaseWorker) ReplyFailed(callerID, callID, errMsg, traceID string) {

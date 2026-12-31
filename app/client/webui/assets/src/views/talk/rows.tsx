@@ -917,6 +917,29 @@ function ToolElapsed({ startedAt, endedAt, t, color, size, sep }: {
 
 function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, usage, interrupted, segmented, divider, open, toggleTool, ctx }: { evt: EventPayload; alignRight: boolean; showBadge: boolean; resultEvt?: EventPayload; partial: string; usage?: UsageParts; interrupted?: boolean; segmented?: boolean; divider?: boolean; open: boolean; toggleTool: (key: string) => void; ctx: RowCtx }) {
   const { colors, t, dark, isMobile } = ctx
+  const [cancelSent, setCancelSent] = useState(false)
+  useEffect(() => { if (resultEvt) setCancelSent(false) }, [resultEvt])
+  const canStop = !resultEvt && !interrupted && !!evt.request_id && !isToolResult(evt.type) && !!ctx.onCancelRequest
+  const stopButton = canStop ? (
+    <span
+      role="button"
+      title={t('talk.stop.tooltip')}
+      onClick={(e) => {
+        e.stopPropagation()
+        if (cancelSent) return
+        setCancelSent(true)
+        ctx.onCancelRequest!(evt.request_id!)
+      }}
+      style={{
+        cursor: cancelSent ? 'default' : 'pointer', userSelect: 'none', whiteSpace: 'nowrap',
+        color: cancelSent ? colors.textDimmed : colors.toolFailed,
+        border: '1px solid ' + colors.border, borderRadius: 'var(--niq-control-radius)',
+        padding: '0 6px', fontSize: fontSizes.xs,
+      }}
+    >
+      {cancelSent ? t('talk.stopping') : t('talk.stop')}
+    </span>
+  ) : null
   // Accordion state lives in TalkView and arrives as a per-row boolean: putting
   // it in ctx would replace the shared object on every toggle and re-render the
   // whole memoized timeline.
@@ -966,6 +989,7 @@ function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, usage, in
   const toolLabel = isToolResult(evt.type)
     ? evt.type === 'request.completed' ? t('talk.result')
     : evt.type === 'request.failed' ? t('talk.failed')
+    : evt.type === 'request.canceled' ? t('talk.canceled')
     : t('talk.rejected')
     : t('talk.call')
   const streamingPartial = !resultEvt ? partial : ''
@@ -1039,6 +1063,7 @@ function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, usage, in
                 {asyncBadge}
               </span>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, marginLeft: 'auto', flexShrink: 0 }}>
+                {stopButton}
                 {elapsedBadge()}
                 <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, whiteSpace: 'nowrap' }}>{isExpanded ? '\u25BE' : '\u25B8'}</span>
               </span>
@@ -1076,6 +1101,7 @@ function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, usage, in
                   </span>
                 )}
                 <span className="tool-head-right">
+                  {stopButton}
                   <span className="tool-opt tool-opt-time" style={{ color: colors.textDimmed, fontSize: fontSizes.xs }}>{formatTime(evt.timestamp)}</span>
                   <span className="tool-opt tool-opt-detail">
                     <EventDetailLink evt={evt} ctx={ctx} />
@@ -1128,7 +1154,7 @@ function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, usage, in
 // real position in the timeline. It is intentionally separate from the
 // invocation ToolRow: the card can also fold progress via computeToolPartials,
 // but the chronological row preserves when the update arrived.
-function ProgressRowImpl({ evt, callEvt, alignRight, showBadge, segmented, divider, open, toggleTool, ctx }: {
+function ProgressRowImpl({ evt, callEvt, alignRight, showBadge, segmented, divider, open, active = false, toggleTool, ctx }: {
   evt: EventPayload
   callEvt?: EventPayload
   alignRight: boolean
@@ -1136,10 +1162,34 @@ function ProgressRowImpl({ evt, callEvt, alignRight, showBadge, segmented, divid
   segmented?: boolean
   divider?: boolean
   open: boolean
+  active?: boolean
   toggleTool: (key: string) => void
   ctx: RowCtx
 }) {
   const { colors, t, dark } = ctx
+  const [cancelSent, setCancelSent] = useState(false)
+  useEffect(() => { if (!active) setCancelSent(false) }, [active])
+  const canStop = active && !!evt.request_id && !!ctx.onCancelRequest
+  const stopButton = canStop ? (
+    <span
+      role="button"
+      title={t('talk.stop.tooltip')}
+      onClick={(e) => {
+        e.stopPropagation()
+        if (cancelSent) return
+        setCancelSent(true)
+        ctx.onCancelRequest!(evt.request_id!)
+      }}
+      style={{
+        cursor: cancelSent ? 'default' : 'pointer', userSelect: 'none', whiteSpace: 'nowrap',
+        color: cancelSent ? colors.textDimmed : colors.toolFailed,
+        border: '1px solid ' + colors.border, borderRadius: 'var(--niq-control-radius)',
+        padding: '0 6px', fontSize: fontSizes.xs,
+      }}
+    >
+      {cancelSent ? t('talk.stopping') : t('talk.stop')}
+    </span>
+  ) : null
   const content = toolContent(evt, true)
   const summary = callEvt ? toolSummary(callEvt) : toolSummary(evt)
   const target = callEvt?.target_worker_id ? ' → ' + callEvt.target_worker_id : ''
@@ -1171,6 +1221,7 @@ function ProgressRowImpl({ evt, callEvt, alignRight, showBadge, segmented, divid
             {t('talk.progress')} {summary}{target}
           </span>
           <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+            {stopButton}
             <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, whiteSpace: 'nowrap' }}>{formatTime(evt.timestamp)}</span>
             <EventDetailLink evt={evt} ctx={ctx} />
             <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, whiteSpace: 'nowrap' }}>{open ? '▾' : '▸'}</span>
@@ -1202,7 +1253,10 @@ function AsyncResultRowImpl({ evt, callEvt, alignRight, showBadge, segmented, di
 }) {
   const { colors, t, dark } = ctx
   const content = toolContent(evt, true)
-  const label = evt.type === 'request.completed' ? t('talk.result') : evt.type === 'request.failed' ? t('talk.failed') : t('talk.rejected')
+  const label = evt.type === 'request.completed' ? t('talk.result')
+    : evt.type === 'request.failed' ? t('talk.failed')
+    : evt.type === 'request.canceled' ? t('talk.canceled')
+    : t('talk.rejected')
   const summary = callEvt ? toolSummary(callEvt) : toolSummary(evt)
   const target = callEvt?.target_worker_id ? ' → ' + callEvt.target_worker_id : ''
   const statusColor = evt.type === 'request.completed' ? colors.toolCompleted : evt.type === 'request.failed' ? colors.toolFailed : colors.textDim
@@ -1457,7 +1511,7 @@ const MemoProgressRow = memo(ProgressRowImpl,
   (p, n) =>
     p.evt === n.evt && p.callEvt === n.callEvt && p.alignRight === n.alignRight &&
     p.showBadge === n.showBadge && p.segmented === n.segmented && p.divider === n.divider &&
-    p.open === n.open && p.toggleTool === n.toggleTool && p.ctx === n.ctx,
+    p.open === n.open && p.active === n.active && p.toggleTool === n.toggleTool && p.ctx === n.ctx,
 )
 const MemoAsyncResultRow = memo(AsyncResultRowImpl,
   (p, n) =>

@@ -131,9 +131,14 @@ No prefix stripping. No string encoding of routing info in tool names.
 ## Bash progress and cancellation
 
 Every tool call dispatch carries a cancellable context tracked by call id;
-`request.cancel` cancels the matching in-flight call. Tool calls inherit the
-worker's run context, so stopping the worker also cancels background command
-goroutines.
+`request.cancel` cancels the matching in-flight call. The active-call record
+keeps the original caller and trace, so even a cancel sent by the WebUI is
+answered with a terminal `request.canceled` (`status: canceled`, optional
+`result`/`error`) to the ORIGINAL caller (normally the reason worker). A call
+parked on an approval is cancelled the same way; a cancel for no active call
+replies `request.canceled` with `status: not_active` to the `caller_id` carried
+in the cancel payload, when present. Tool calls inherit the worker's run
+context, so stopping the worker also cancels background command goroutines.
 
 For `bash`, the worker attaches a `wsbackend.WithOnUpdate` callback before
 calling the handler. When the backend streams output, the callback accumulates

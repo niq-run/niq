@@ -254,6 +254,11 @@ func New(el *eventbusapi.EventLog, engine *eventbus.Engine, catalog workerCatalo
 	// Events by request_id: one-shot lookup of a request → response pair.
 	mux.HandleFunc("GET /api/events/by-request/{requestId}", s.handleListByRequest)
 
+	// Per-request stop: send request.cancel to the invocation's target while
+	// preserving the original call's request_id so the target can reply
+	// request.canceled to the original caller.
+	mux.HandleFunc("POST /api/requests/{requestId}/cancel", s.handleCancelRequest)
+
 	// Abort: interrupt a worker's current reasoning.
 	mux.HandleFunc("POST /api/abort", s.handleAbort)
 
@@ -1915,6 +1920,90 @@ func (s *Server) handleDeleteWorker(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// handleCancelRequest stops one request from the WebUI. The UI knows the
+// call's request_id but is not the original caller: we look up the persisted
+// invocation to resolve target + original caller, then publish request.cancel
+// with the ORIGINAL request_id (so the target's request.canceled reply pairs
+// with the invocation and reaches the original caller, e.g. the reason worker).
+func (s *Server) handleCancelRequest(w http.ResponseWriter, r *http.Request) {
+	requestID := r.PathValue("requestId")
+	if requestID == "" {
+		http.Error(w, "request id is required", http.StatusBadRequest)
+		return
+	}
+	if s.eventLog == nil {
+		http.Error(w, "event log unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	events, err := s.eventLog.ListByRequest(r.Context(), requestID)
+	if err != nil {
+		http.Error(w, "load request: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	var inv *event.Event
+	for i := range events {
+		e := &events[i]
+		if e.RequestId != requestID {
+			continue
+		}
+		switch e.Type {
+		case event.TypeRequestCompleted, event.TypeRequestFailed, event.TypeRequestRejected, event.TypeRequestCanceled:
+			http.Error(w, "request is already finished", http.StatusConflict)
+			return
+		}
+		if len(string(e.Type)) >= len("request.") && string(e.Type)[:len("request.")] == "request." {
+			continue
+		}
+		if inv == nil {
+			inv = e
+		}
+	}
+	if inv == nil {
+		http.Error(w, "request invocation not found", http.StatusNotFound)
+		return
+	}
+	target := inv.TargetWorkerID
+	if target == "" {
+		for _, rid := range inv.Recipients {
+			if rid != "" && rid != inv.WorkerId {
+				target = rid
+				break
+			}
+		}
+	}
+	if target == "" {
+		http.Error(w, "request has no target worker", http.StatusBadRequest)
+		return
+	}
+	if s.engine == nil || s.engine.Channel(target) == nil {
+		http.Error(w, "worker "+target+" is offline", http.StatusServiceUnavailable)
+		return
+	}
+	h, err := s.busHandler()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusServiceUnavailable)
+		return
+	}
+	payload := map[string]any{
+		"caller_id": inv.WorkerId,
+		"trace_id":  inv.TraceID,
+	}
+	evt := event.New(event.TypeRequestCancel, h.ID(), payload)
+	evt.RequestId = requestID
+	evt.TraceID = inv.TraceID
+	if err := h.Send(r.Context(), evt, target); err != nil {
+		http.Error(w, "send cancel: "+err.Error(), http.StatusBadGateway)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"ok":         true,
+		"request_id": requestID,
+		"target":     target,
+		"caller_id":  inv.WorkerId,
+	})
 }
 
 func (s *Server) handleAbort(w http.ResponseWriter, r *http.Request) {

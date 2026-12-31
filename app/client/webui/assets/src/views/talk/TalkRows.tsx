@@ -749,13 +749,16 @@ export default function TalkRows({ relevantEvents, resolvedQuotes, liveQuotes, r
         return <TimeoutRow key={evt.id} evt={evt} alignRight={alignRight} showBadge={showBadge} ctx={ctx} />
       case 'request.cancel':
         return <CancelRow key={evt.id} evt={evt} ctx={ctx} />
-      case 'request.progressed':
+      case 'request.progressed': {
+        const active = !resultsForRows[toolCallId(evt)]
         return (
-          <ProgressRow key={evt.id} evt={evt} callEvt={callByRequestId[toolCallId(evt)]} alignRight={alignRight} showBadge={showBadge} segmented={segmented} divider={divider} open={openToolId === evt.id} toggleTool={toggleTool} ctx={ctx} />
+          <ProgressRow key={evt.id} evt={evt} callEvt={callByRequestId[toolCallId(evt)]} alignRight={alignRight} showBadge={showBadge} segmented={segmented} divider={divider} open={openToolId === evt.id} active={active} toggleTool={toggleTool} ctx={ctx} />
         )
+      }
       case 'request.completed':
       case 'request.failed':
       case 'request.rejected':
+      case 'request.canceled':
         return (
           <AsyncResultRow key={evt.id} evt={evt} callEvt={callByRequestId[toolCallId(evt)]} alignRight={alignRight} showBadge={showBadge} segmented={segmented} divider={divider} open={openToolId === evt.id} toggleTool={toggleTool} ctx={ctx} />
         )

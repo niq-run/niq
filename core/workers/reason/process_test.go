@@ -66,6 +66,8 @@ func TestResultOutcome(t *testing.T) {
 		{"completed", event.TypeRequestCompleted, map[string]any{"result": "ok"}, "ok", false},
 		{"failed", event.TypeRequestFailed, map[string]any{"error": "boom"}, "Tool call failed: boom", true},
 		{"rejected", event.TypeRequestRejected, map[string]any{"reason": "no"}, "Tool call rejected: no", true},
+		{"canceled", event.TypeRequestCanceled, map[string]any{"status": "canceled"}, "Tool call canceled: canceled", true},
+		{"canceled_result", event.TypeRequestCanceled, map[string]any{"status": "canceled", "result": "partial"}, "Tool call canceled: partial", true},
 		{"missing", event.TypeRequestCompleted, map[string]any{}, "", false},
 	}
 	for _, c := range cases {

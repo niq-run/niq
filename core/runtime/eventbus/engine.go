@@ -588,7 +588,8 @@ func (e *Engine) delegationForPersisted(ctx context.Context, reqID string) (dele
 func isReplyType(t event.EventType) bool {
 	return t == event.TypeRequestCompleted ||
 		t == event.TypeRequestFailed ||
-		t == event.TypeRequestRejected
+		t == event.TypeRequestRejected ||
+		t == event.TypeRequestCanceled
 }
 
 // Channel returns the BusSideChannel for a connected worker, or nil.

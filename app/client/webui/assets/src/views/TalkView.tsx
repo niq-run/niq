@@ -94,6 +94,7 @@ interface TalkViewProps {
   // Inline quick-approve for approval.request cards: forwards the human's
   // verdict to the HIW (App wires it to the decisions API).
   onDecide?: (id: string, approved: boolean, note?: string) => void
+  onCancelRequest?: (requestId: string) => void
   // Pending approval requests, shown as a pill in the header. Clicking it
   // opens a compact list; each item can jump to the full approvals view
   // focused on that request, and onOpenApprovals opens the whole inbox.
@@ -153,7 +154,7 @@ interface TalkViewProps {
   scopeSeq?: number
 }
 
-export default function TalkView({ events, talkWorkers, onTraceClick, onShowEvent, onLoadMore, hasOlder = true, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = USER_WORKER_ID, workerTypes = {}, workerLabels, workers = [], thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onTalkWidth, onFullscreenFontScale, onFullscreenWidth, isMobile, onDecide, scrollToBottomSignal, pinToLatestSignal, restoreScroll, onOpenInSplit, onFollowChange, workingWorkers, pendingApprovals = [], onOpenApproval, onOpenApprovals, fetchOlder, fetchTrigger, split, onToggleSplit, onSplitWithView, onQuickSend, hideSidebarReveal = false, active = true, visible = true, paneIndex = 0, paneNav, viewSwitch, awaitingWorker = false, loading = false, scopeSeq = 0 }: TalkViewProps) {
+export default function TalkView({ events, talkWorkers, onTraceClick, onShowEvent, onLoadMore, hasOlder = true, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = USER_WORKER_ID, workerTypes = {}, workerLabels, workers = [], thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onTalkWidth, onFullscreenFontScale, onFullscreenWidth, isMobile, onDecide, onCancelRequest, scrollToBottomSignal, pinToLatestSignal, restoreScroll, onOpenInSplit, onFollowChange, workingWorkers, pendingApprovals = [], onOpenApproval, onOpenApprovals, fetchOlder, fetchTrigger, split, onToggleSplit, onSplitWithView, onQuickSend, hideSidebarReveal = false, active = true, visible = true, paneIndex = 0, paneNav, viewSwitch, awaitingWorker = false, loading = false, scopeSeq = 0 }: TalkViewProps) {
   const [splitMenu, setSplitMenu] = useState<{ x: number; y: number } | null>(null)
   const [splitPickingWorkspace, setSplitPickingWorkspace] = useState(false)
   const { dark, colors, contentBg, contentInputBg } = useTheme()
@@ -475,12 +476,12 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
   const ctx = useMemo<RowCtx>(() => ({
     dark, colors, contentBg, contentInputBg, t, isMobile, collapseEvents, thinkingExpanded, columnMax,
     tPad, tFontSize, fontScale, centered, itemSep, humanId, displayName, mentionSpellings: mentionSpellingList, isReason, isPartner, isVisible, directionOf, addressee,
-    onMention, onOpenDetail, onAddFilter, onFocusWorker, onTraceClick, onDecide, onShowEvent,
+    onMention, onOpenDetail, onAddFilter, onFocusWorker, onTraceClick, onDecide, onCancelRequest, onShowEvent,
     scrollToEvent, deactivateFollow, onQuickSend, viewShown: visible,
   }), [
     dark, colors, contentBg, contentInputBg, t, isMobile, collapseEvents, thinkingExpanded, columnMax,
     tPad, tFontSize, fontScale, centered, itemSep, humanId, displayName, mentionSpellingList, isReason, isPartner, isVisible, directionOf, addressee,
-    onMention, onOpenDetail, onAddFilter, onFocusWorker, onTraceClick, onDecide, onShowEvent,
+    onMention, onOpenDetail, onAddFilter, onFocusWorker, onTraceClick, onDecide, onCancelRequest, onShowEvent,
     scrollToEvent, deactivateFollow, onQuickSend, visible,
   ])
 

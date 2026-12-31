@@ -67,7 +67,7 @@ type WorkspaceWorker struct {
 	bashProgressWindow time.Duration
 
 	activeCallsMu sync.Mutex
-	activeCalls   map[string]context.CancelFunc
+	activeCalls   map[string]*activeToolCall
 
 	// approver receives elicitation.request events for boundary expansion; it is
 	// reassignable at runtime (approver.set), so it is guarded by mu — tool
@@ -87,7 +87,7 @@ func New(cfg Config) *WorkspaceWorker {
 		mode:             cfg.Mode,
 		approver:         cfg.Approver,
 		pendingApprovals: make(map[string]*pendingApproval),
-		activeCalls:      make(map[string]context.CancelFunc),
+		activeCalls:      make(map[string]*activeToolCall),
 	}
 	// Durable-change signalling is the base's machinery (baseworker); the
 	// mechanism only decides when to raise it (see handleModeSet /
@@ -222,10 +222,35 @@ func (w *WorkspaceWorker) process(ctx context.Context, evt event.Event) {
 	switch evt.Type {
 	case event.TypeRequestCancel:
 		callID := evt.RequestId
-		if w.cancelActiveCall(callID) {
+		if active := w.cancelActiveCall(callID); active != nil {
 			log.Printf("[workspace %s] cancelled %s", w.ID(), callID)
-		} else {
-			log.Printf("[workspace %s] cancel requested for %s: no active call", w.ID(), callID)
+			return
+		}
+		// A call parked on an approval has left the handler goroutine but is still
+		// owned by this worker; stop it and tell its original caller.
+		w.pendingMu.Lock()
+		var pending *pendingApproval
+		for id, p := range w.pendingApprovals {
+			if p.CallID == callID {
+				pending = p
+				delete(w.pendingApprovals, id)
+				break
+			}
+		}
+		w.pendingMu.Unlock()
+		if pending != nil {
+			w.NotifyDurableChange()
+			w.ReplyCanceled(pending.CallerID, callID, map[string]any{"status": "canceled"}, pending.TraceID)
+			log.Printf("[workspace %s] cancelled parked approval call %s", w.ID(), callID)
+			return
+		}
+		log.Printf("[workspace %s] cancel requested for %s: no active call", w.ID(), callID)
+		// The cancel may have come from the WebUI rather than the original
+		// caller. If the UI supplied the original caller, report the terminal
+		// state there so that caller does not hang forever on a lost call.
+		if callerID := baseworker.ArgString(evt.Payload, "caller_id"); callerID != "" {
+			traceID := baseworker.ArgString(evt.Payload, "trace_id")
+			w.ReplyCanceled(callerID, callID, map[string]any{"status": "not_active"}, traceID)
 		}
 	default:
 		// elicitation.response arrives here too: it is a registered extension (the

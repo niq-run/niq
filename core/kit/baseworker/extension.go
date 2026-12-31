@@ -197,7 +197,7 @@ func (w *BaseWorker) handleProtocol(evt event.Event) bool {
 func isReplyEvent(t event.EventType) bool {
 	switch t {
 	case event.TypeRequestCompleted, event.TypeRequestFailed,
-		event.TypeRequestRejected, event.TypeRequestProgressed:
+		event.TypeRequestRejected, event.TypeRequestCanceled, event.TypeRequestProgressed:
 		return true
 	}
 	return false
