@@ -60,7 +60,7 @@ already a `--addr` argument.
 
 **Auth is a precondition for a remote bind.** `--remote` fails outright without
 credentials. A remembered or prompted non-loopback address is ignored instead
-(loopback is used, with an explanation) when `gateway/host/auth.json` has no
+(loopback is used, with an explanation) when `gateway/host/auth/client.json` has no
 credentials — credentials can be deleted after the fact, and a silent
 unauthenticated exposure is worse than a local-only start the operator can see.
 An explicit `--addr` still binds regardless, which is what the docs promise;

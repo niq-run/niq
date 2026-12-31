@@ -53,7 +53,7 @@ unbuffered. An unknown id is a 404; no assigned port is a 502.
 ## Credentials and where they live
 
 The credential module (`app/standalone/gateway/auth`) owns two files under
-`<niq root>/gateway/auth/`:
+`<niq root>/gateway/host/auth/`:
 
 - `client.json` — gateway callers: `kind="basic"` (operator Basic Auth,
   configured by `StartupAuth`/`Options.Auth`) and `kind="token"` (global API

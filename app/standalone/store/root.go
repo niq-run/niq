@@ -78,11 +78,12 @@ func GatewayClientDir() string { return filepath.Join(Root(), "gateway", "client
 func GatewayHostDir() string { return filepath.Join(Root(), "gateway", "host") }
 
 // GatewayAuthDir returns the gateway credential module directory:
-// <root>/gateway/auth. It holds client.json (gateway callers) and worker.json
-// (external worker credentials).
-func GatewayAuthDir() string { return filepath.Join(Root(), "gateway", "auth") }
+// <root>/gateway/host/auth. It holds client.json (gateway callers) and
+// worker.json (external worker credentials); both are credentials issued by us
+// in the host role.
+func GatewayAuthDir() string { return filepath.Join(GatewayHostDir(), "auth") }
 
-// ClientCredentialsPath returns <root>/gateway/auth/client.json (or the
+// ClientCredentialsPath returns <root>/gateway/host/auth/client.json (or the
 // NIQ_CLIENT_CREDENTIALS_CONFIG override). It stores both basic-auth and token
 // records, discriminated by kind.
 func ClientCredentialsPath() string {
@@ -92,7 +93,7 @@ func ClientCredentialsPath() string {
 	return filepath.Join(GatewayAuthDir(), "client.json")
 }
 
-// WorkerCredentialsPath returns <root>/gateway/auth/worker.json (or the
+// WorkerCredentialsPath returns <root>/gateway/host/auth/worker.json (or the
 // NIQ_WORKER_CREDENTIALS_CONFIG override). Every worker credential is
 // project-scoped; only digests are persisted.
 func WorkerCredentialsPath() string {

@@ -135,7 +135,7 @@ func runShell(args []string, openBrowser bool) error {
 	}
 	fs := flag.NewFlagSet("niq", flag.ContinueOnError)
 	addr := fs.String("addr", defaultAddr, "Control-plane listen address (a non-loopback bind is unauthenticated unless --auth is set)")
-	auth := fs.String("auth", "", "Basic auth 'user:pass' for non-localhost access; persists to ~/.niq/gateway/auth/client.json (empty = read that file)")
+	auth := fs.String("auth", "", "Basic auth 'user:pass' for non-localhost access; persists to ~/.niq/gateway/host/auth/client.json (empty = read that file)")
 	remote := fs.Bool("remote", false, "Listen on all interfaces for this run (requires --auth or saved credentials)")
 	local := fs.Bool("local", false, "Listen on loopback only for this run, ignoring a remembered remote address")
 	foreground := fs.Bool("foreground", false, "Run attached to this terminal instead of in the background")
@@ -163,7 +163,7 @@ func runShell(args []string, openBrowser bool) error {
 		return err
 	}
 	// --auth on this invocation counts as configured even before the daemon
-	// writes it to gateway/auth/client.json (StartupAuth does that on startup).
+	// writes it to gateway/host/auth/client.json (StartupAuth does that on startup).
 	authReady := *auth != "" || authConfigured()
 	running := gatewayRunning()
 

@@ -89,6 +89,15 @@ func TestLayoutHonorsNIQHome(t *testing.T) {
 	if got, want := AuthConfigPath(), filepath.Join(root, "gateway", "host", "auth.json"); got != want {
 		t.Fatalf("AuthConfigPath = %q, want %q", got, want)
 	}
+	if got, want := GatewayAuthDir(), filepath.Join(root, "gateway", "host", "auth"); got != want {
+		t.Fatalf("GatewayAuthDir = %q, want %q", got, want)
+	}
+	if got, want := ClientCredentialsPath(), filepath.Join(root, "gateway", "host", "auth", "client.json"); got != want {
+		t.Fatalf("ClientCredentialsPath = %q, want %q", got, want)
+	}
+	if got, want := WorkerCredentialsPath(), filepath.Join(root, "gateway", "host", "auth", "worker.json"); got != want {
+		t.Fatalf("WorkerCredentialsPath = %q, want %q", got, want)
+	}
 	if got, want := ProviderConfigPath(), filepath.Join(root, "common", "providers", "provider.json"); got != want {
 		t.Fatalf("ProviderConfigPath = %q, want %q", got, want)
 	}

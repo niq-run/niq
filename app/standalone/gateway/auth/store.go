@@ -1,6 +1,6 @@
 // Package auth is the standalone gateway's single credential module.
 //
-// It owns two durable files under gateway/auth:
+// It owns two durable files under gateway/host/auth:
 //
 //   - client.json: gateway caller credentials, discriminated by kind
 //     ("basic" and "token").

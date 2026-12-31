@@ -53,7 +53,7 @@ flowchart TB
   end
 
   launcher["启动/停止/重启/列出项目实例<br/>app/standalone/launcher"]
-  disk[("持久化 host 与项目文件<br/>niq home: gateway/auth · common · projects/<id>/...")]
+  disk[("持久化 host 与项目文件<br/>niq home: gateway/host/auth · common · projects/<id>/...")]
 
   browser -->|"HTTP / SSE · /login · /p/{id}/..."| gate
   extworker -->|"/p/{id}/bus/{events,publish}"| gate
@@ -166,7 +166,7 @@ Gateway 拥有两个彼此隔离的凭据 realm，都由单一凭据模块 `app/
 
 ### 6.1 存储模型
 
-位于 `<niq home>/gateway/auth/`：
+位于 `<niq home>/gateway/host/auth/`：
 
 - `client.json` — gateway 调用方凭据，按 `kind` 区分：
   - `kind="basic"`：操作者 Basic Auth 用户名/密码，修改时替换；

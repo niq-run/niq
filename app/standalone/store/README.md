@@ -40,8 +40,8 @@ Every path in this table derives from one root: `NIQ_HOME` when set, otherwise
 | `…/programs` | the project's default program mount |
 | `…/root_secret` | the project's token-signing secret |
 | `…/logs/niq-YYYY-MM-DD.log` | the project log; the date is the rotation |
-| `<root>/gateway/host/auth.json` | basic-auth file (`NIQ_AUTH_CONFIG` overrides it) |
-| `<root>/gateway/host/tokens.json` | gateway API token digests (`NIQ_TOKENS_CONFIG` overrides it) |
+| `<root>/gateway/host/auth/client.json` | gateway caller credentials: `kind=basic` + `kind=token` digests (`NIQ_CLIENT_CREDENTIALS_CONFIG` overrides it) |
+| `<root>/gateway/host/auth/worker.json` | project-scoped inbound worker credential digests (`NIQ_WORKER_CREDENTIALS_CONFIG` overrides it) |
 | `<root>/gateway/host/config.json` | remembered listen-address preference |
 | `<root>/gateway/host/runtime.json` | local gateway daemon runtime record |
 | `<root>/gateway/client/gateways.json` | client gateway list (`NIQ_GATEWAYS_CONFIG` overrides it) |

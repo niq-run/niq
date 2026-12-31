@@ -46,7 +46,7 @@ flowchart TB
   end
 
   subgraph GW["gateway 进程（单机 HTTP 控制平面）"]
-    gateway["提供唯一 HTTP 入口与控制面 API<br/>gateway：projects · templates · providers · vault · storage · onboarding<br/>客户端认证（Basic / token / session）· worker 凭据认证 · UI 挂载<br/>/p/{id}/api 代理 · /p/{id}/bus 代理 · gateway/auth（client.json / worker.json）"]
+    gateway["提供唯一 HTTP 入口与控制面 API<br/>gateway：projects · templates · providers · vault · storage · onboarding<br/>客户端认证（Basic / token / session）· worker 凭据认证 · UI 挂载<br/>/p/{id}/api 代理 · /p/{id}/bus 代理 · gateway/host/auth（client.json / worker.json）"]
     launcher["管理项目实例进程与运行状态<br/>launcher：list / start / stop / restart（按 project.json 持久端口）"]
   end
 
@@ -76,14 +76,14 @@ flowchart TB
   end
 
   subgraph STORE["本地磁盘"]
-    hostDisk[("持久化 gateway 管理的主机配置<br/>niq home：templates · providers · vault · WebUI 存储 · gateway/auth（client.json · worker.json）")]
+    hostDisk[("持久化 gateway 管理的主机配置<br/>niq home：templates · providers · vault · WebUI 存储 · gateway/host/auth（client.json · worker.json）")]
     disk[("持久化项目实例运行状态<br/>项目目录：project.json · workers.json · identities.json<br/>state/ · events.db")]
   end
 
   human -->|"HTTP / SSE · /login · /p/{id}/..."| gateway
   gateway -->|"项目操作：list / create / link / start / stop / restart"| launcher
   gateway -->|"/p/{id}/api/* 反向代理（逐请求解析端口 · SSE 不缓冲）"| api
-  gateway -->|"host 资源：templates · providers · vault · WebUI 存储 · gateway/auth"| hostDisk
+  gateway -->|"host 资源：templates · providers · vault · WebUI 存储 · gateway/host/auth"| hostDisk
   launcher -->|"读写 project.json / 持久端口"| disk
   launcher -->|"exec / stop / restart 项目进程"| api
 
@@ -151,7 +151,7 @@ flowchart TB
 | `mailbox + baseworker Inbox` | Worker 运行层 | 每次激活的收件箱：有界 FIFO、窗口 1、过期过滤、满队列拒绝、Ack 推进 |
 | `host worker` / `user worker` | Worker 运行层（内建 / app-hosted） | 控制协议入口 / 人类声音句柄，本身都是总线上的 worker |
 | 其他 `core/workers/*` | Worker 运行层 | 内建成品 worker：directory、history、timer、program、reason、workspace、mcp、niq、credential 等 |
-| `niq home` | 持久化 | gateway 管理的模板、provider 配置、共享 vault、WebUI 存储与 `gateway/auth`（client.json / worker.json） |
+| `niq home` | 持久化 | gateway 管理的模板、provider 配置、共享 vault、WebUI 存储与 `gateway/host/auth`（client.json / worker.json） |
 | 项目目录 | 持久化 | 项目实例状态：`project.json`、声明、身份、状态快照、事件 |
 
 ### 主要运行链路
@@ -302,7 +302,7 @@ core worker 并不感知 placement。
 
 `store` 负责路径与布局，`migrate` 负责旧版 schema/字段迁移；core 不感知这些路径。
 
-Gateway 凭据位于项目目录之外的 `<niq home>/gateway/auth/`：`client.json`（`kind=basic` / `kind=token`）与 `worker.json`（按项目绑定的 worker 凭据，只存 SHA-256 摘要；ephemeral 记录只在 gateway 内存）。gateway 的内部凭据 API 仅允许 loopback，项目进程通过 `project/credentials.go`（`gateway/auth.Client`）调用。旧版 `gateway/host/auth.json` + `tokens.json` 以及旧项目中的 worker credential 不做迁移，需要重新配置/签发。完整 HTTP/认证/代理架构见 [gateway.zh-CN.md](gateway.zh-CN.md)。
+Gateway 凭据位于项目目录之外的 `<niq home>/gateway/host/auth/`：`client.json`（`kind=basic` / `kind=token`）与 `worker.json`（按项目绑定的 worker 凭据，只存 SHA-256 摘要；ephemeral 记录只在 gateway 内存）。gateway 的内部凭据 API 仅允许 loopback，项目进程通过 `project/credentials.go`（`gateway/auth.Client`）调用。旧版 `gateway/host/auth.json` + `tokens.json` 以及旧项目中的 worker credential 不做迁移，需要重新配置/签发。完整 HTTP/认证/代理架构见 [gateway.zh-CN.md](gateway.zh-CN.md)。
 
 ---
 

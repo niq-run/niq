@@ -53,7 +53,7 @@ flowchart TB
   end
 
   launcher["Start, stop, restart and list project instances<br/>app/standalone/launcher"]
-  disk[("Persist host and project files<br/>niq home: gateway/auth · common · projects/<id>/...")]
+  disk[("Persist host and project files<br/>niq home: gateway/host/auth · common · projects/<id>/...")]
 
   browser -->|"HTTP / SSE · /login · /p/{id}/..."| gate
   extworker -->|"/p/{id}/bus/{events,publish}"| gate
@@ -166,7 +166,7 @@ The gateway owns two credential realms and keeps them separate. Both are backed 
 
 ### 6.1 Storage model
 
-Under `<niq home>/gateway/auth/`:
+Under `<niq home>/gateway/host/auth/`:
 
 - `client.json` — gateway caller credentials with `kind`:
   - `kind="basic"`: operator Basic Auth pair (`user`, `pass`); replaced on change.

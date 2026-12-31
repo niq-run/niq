@@ -5,7 +5,7 @@ shape of the `bus.Identity` records inside it: worker id, type, remote flag,
 publish and subscribe grants. It implements the store used by the bus control
 plane and adds `Merge` so `store/migrate` can seed identities out of legacy
 inline ACLs without knowing the file format. Credentials are never stored here;
-they live in the gateway auth module (`gateway/auth/worker.json`).
+they live in the gateway auth module (`gateway/host/auth/worker.json`).
 
 The file is the durable source and there is no second copy. `New` reads it once
 into memory; every mutation rewrites the whole file through a temp file and a
