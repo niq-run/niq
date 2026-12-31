@@ -204,9 +204,9 @@ function InputRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; alig
   // The rendered message body comes from the structured "content" array.
   const parsed = inputContent(evt)
   const { reminder, content } = splitSystemReminder(parsed.text)
-  // Long human messages keep one-line bubbles: the body clamps to a single
-  // line with a soft right fade and offers an explicit expand/collapse toggle
-  // only when the content actually overflows the line.
+  // Long human messages clamp to a few lines (four) with a soft right fade and
+  // offer an explicit expand/collapse toggle only when the content overflows
+  // that preview.
   const [expanded, setExpanded] = useState(false)
   const [overflowing, setOverflowing] = useState(false)
   const bodyRef = useRef<HTMLDivElement>(null)
@@ -214,15 +214,19 @@ function InputRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; alig
     if (expanded) return
     const el = bodyRef.current
     if (!el) return
-    // One wrapped line can be a couple of px taller than the clamped box (an
-    // inline chip's lift/border), while a second text line roughly doubles it.
-    const measure = () => setOverflowing(el.scrollHeight > el.clientHeight * 1.5)
+    // A line can be a couple of px taller than the clamped box (an inline
+    // chip's lift/border); require at least half a line of overflow so an
+    // exactly-four-line message never shows a pointless toggle.
+    const measure = () => {
+      const lineHeight = parseFloat(getComputedStyle(el).lineHeight) || 21
+      setOverflowing(el.scrollHeight > el.clientHeight + Math.max(4, lineHeight * 0.5))
+    }
     measure()
     const ro = new ResizeObserver(measure)
     ro.observe(el)
     // The clamp keeps el's own height fixed while collapsed, so observe the
-    // full body too: a width change that rewraps the message to/from one line
-    // must still re-measure even though el stays 1.5em tall.
+    // full body too: a width change that rewraps the message across the clamp
+    // must still re-measure even though el keeps its preview height.
     if (el.firstElementChild) ro.observe(el.firstElementChild)
     return () => ro.disconnect()
   }, [content, expanded, ctx.fontScale])
@@ -335,8 +339,15 @@ function InputRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; alig
                 data-input-message-body=""
                 data-collapsed={!expanded && overflowing ? '' : undefined}
                 style={{
-                  maxHeight: expanded ? undefined : '1.5em',
-                  overflow: 'hidden',
+                  // line-clamp clips at complete line boundaries, so paragraph
+                  // margins cannot leave a half-visible trailing line in the
+                  // four-line preview.
+                  ...(!expanded ? {
+                    display: '-webkit-box',
+                    WebkitBoxOrient: 'vertical',
+                    WebkitLineClamp: 4,
+                    overflow: 'hidden',
+                  } : {}),
                   ...(!expanded && overflowing ? {
                     WebkitMaskImage: 'linear-gradient(to right, #000 calc(100% - 28px), transparent)',
                     maskImage: 'linear-gradient(to right, #000 calc(100% - 28px), transparent)',
@@ -351,6 +362,10 @@ function InputRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; alig
                     size="xs"
                     tone="dim"
                     title={expanded ? t('talk.inputMessage.collapse') : t('talk.inputMessage.expand')}
+                    // Cancel the button's horizontal padding on the left so the
+                    // label stays flush with the message text; the hover band
+                    // still extends into the padding when hovered.
+                    style={{ marginLeft: -6 }}
                     onClick={(e) => {
                       e.stopPropagation()
                       setExpanded((v) => !v)

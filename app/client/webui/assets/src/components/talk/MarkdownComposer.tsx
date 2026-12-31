@@ -18,6 +18,7 @@ import {
   type ChipParts, type HoverCardContent, type Translate,
 } from './placeholderChipStyle'
 import type { MentionSpelling } from './talk-utils'
+import type { ComposerEdit } from './composerTriggers'
 import type { StagedAttachment } from '../../types'
 
 // MarkdownComposer is the talk view's input: a CodeMirror 6 editor configured
@@ -49,7 +50,7 @@ export interface MarkdownComposerHandle {
 
 interface MarkdownComposerProps {
   value: string
-  onChange: (value: string, caret: number) => void
+  onChange: (value: string, caret: number, edit: ComposerEdit) => void
   // Returns true when the key was consumed. Called before CodeMirror's own
   // handlers, so Enter can send without the editor inserting a newline.
   onKeyDown: (e: KeyboardEvent) => boolean
@@ -387,9 +388,14 @@ const MarkdownComposer = forwardRef<MarkdownComposerHandle, MarkdownComposerProp
             themeSlot.of(composerTheme(colors, rightInset, fontSize)),
             EditorView.updateListener.of((update) => {
               if (update.docChanged && !syncingRef.current) {
+                let insertedText = ''
+                update.changes.iterChanges((_fromA, _toA, _fromB, _toB, inserted) => {
+                  insertedText += inserted.toString()
+                })
                 onChangeRef.current(
                   update.state.doc.toString(),
                   update.state.selection.main.head,
+                  { insertedText },
                 )
               }
               if (update.focusChanged && update.view.hasFocus) onFocusRef.current?.()

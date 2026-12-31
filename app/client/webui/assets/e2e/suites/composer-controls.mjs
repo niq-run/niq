@@ -1,5 +1,5 @@
 // Composer (input box): its controls share the global --niq-control-radius
-// corner — target chip, mention button, stop, the split send + mode arrow and
+// corner — target chip, mention/command buttons, the split send + mode arrow and
 // the expand chevron. Popup panels keep their own larger radius.
 import { openBrowserPage, openTalk, clickAt, pressEscape, mouseMove } from '../lib/harness.mjs'
 
@@ -37,7 +37,7 @@ export default async function run({ check, log }) {
     check(/^\d+(\.\d+)?px$/.test(radius) && parseFloat(radius) > 0, 'global control radius variable is defined', radius)
 
     const byId = (id) => info.row.find((r) => r.ident === id)
-    for (const id of ['chip', 'mention', 'stop']) {
+    for (const id of ['chip', 'mention', 'command']) {
       const c = byId(id)
       check(!!c && c.radius === radius, `${id} control uses the global control radius`, c)
     }
@@ -46,7 +46,7 @@ export default async function run({ check, log }) {
     check(!!sendMain && sendMain.tl === radius && sendMain.bl === radius && sendMain.tr === '0px' && sendMain.br === '0px', 'send half rounds only its outer corners', sendMain)
     check(!!sendArrow && sendArrow.tr === radius && sendArrow.br === radius && sendArrow.tl === '0px' && sendArrow.bl === '0px', 'mode arrow rounds only its outer corners', sendArrow)
     const otherButtons = info.row.filter((r) => r.tag === 'BUTTON' && !r.cls.includes('btn-send-split'))
-    check(otherButtons.length > 0 && otherButtons.every((r) => r.radius === radius), 'every other real button in the composer (stop, expand chevron) uses the global control radius', otherButtons)
+    check(otherButtons.length > 0 && otherButtons.every((r) => r.radius === radius), 'every other real button in the composer (command, expand chevron) uses the global control radius', otherButtons)
     const expand = otherButtons.find((r) => r.ident === '展开输入框' || r.ident === '折叠输入框')
     check(!!expand && expand.radius === radius, 'expand/collapse input button uses the global control radius', expand)
 
