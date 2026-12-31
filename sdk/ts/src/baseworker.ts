@@ -13,6 +13,7 @@ import { readStateDir } from "./env.js";
 import { newId } from "./id.js";
 import { ReplyError } from "./reply.js";
 import { readmeText } from "./readme.js";
+import { ConfigUnavailableError, Mailbox, type Delivery } from "./mailbox.js";
 import { s, toJsonSchema } from "./schema.js";
 
 /**
@@ -24,17 +25,7 @@ import { s, toJsonSchema } from "./schema.js";
  */
 export type ConfigPatch = Record<string, unknown>;
 
-/**
- * Thrown by {@link BaseWorker.patchConfig} when the composing layer injected no
- * declaration writer. Callers that can degrade (keep the change in memory for
- * this process) test for it with `instanceof`.
- */
-export class ConfigUnavailableError extends Error {
-  constructor(id: string) {
-    super(`config updates are not available for this worker: ${id}`);
-    this.name = "ConfigUnavailableError";
-  }
-}
+export { ConfigUnavailableError } from "./mailbox.js";
 
 /**
  * Thrown by {@link BaseWorker.saveState} when no durable store was configured.
@@ -122,6 +113,11 @@ export class BaseWorker {
   /** Where this worker's own state lives. `null` means "not persisted". */
   private durableStore: DurableStore | null = null;
 
+  /** The activation's local mailbox, created by startServing(). */
+  private mailbox?: Mailbox;
+  private readonly mailboxCapacity?: number;
+  private readonly mailboxRejectTimeoutMs?: number;
+
   constructor(opts: {
     id: string;
     subscriptions?: EventPattern[];
@@ -136,6 +132,10 @@ export class BaseWorker {
      * worker persists nothing: the SDK does not invent a location on disk.
      */
     durableDir?: string;
+    /** Local mailbox capacity including the in-flight delivery. Default 64. */
+    mailboxCapacity?: number;
+    /** Timeout for best-effort request.rejected on a full mailbox. Default 2000ms. */
+    mailboxRejectTimeoutMs?: number;
   }) {
     this.id = opts.id;
     this.subscriptions = opts.subscriptions ?? [];
@@ -143,6 +143,8 @@ export class BaseWorker {
     const dir = opts.durableDir?.trim() || readStateDir();
     this.durableStore =
       opts.durable ?? (dir ? new FileDurableStore(dir) : null);
+    this.mailboxCapacity = opts.mailboxCapacity;
+    this.mailboxRejectTimeoutMs = opts.mailboxRejectTimeoutMs;
   }
 
   // ── Config: the worker asks, the owner writes ──
@@ -680,11 +682,25 @@ export class BaseWorker {
     await this.channel.connect();
   }
 
-  /** Announce presence and start the read loop in the background. */
+  /**
+   * Open the activation mailbox, announce presence and start the delivery
+   * loop in the background. Every inbound event goes through the same
+   * worker-side mailbox semantics as an in-process worker: bounded FIFO,
+   * expiry filtering, window 1 and Ack after step() returns.
+   */
   async startServing(): Promise<void> {
     this.stopped = false;
+    const mailbox = new Mailbox({
+      workerID: this.id,
+      channel: this.channel,
+      capacity: this.mailboxCapacity,
+      rejectTimeoutMs: this.mailboxRejectTimeoutMs,
+      patcher: (patch) => this.patchConfig(patch),
+    });
+    this.mailbox = mailbox;
+    const deliveries = mailbox.receive();
     await this.announceReady();
-    this.loop = this.serveLoop();
+    this.loop = this.serveLoop(mailbox, deliveries);
   }
 
   /**
@@ -704,11 +720,31 @@ export class BaseWorker {
     await this.loop;
   }
 
-  private async serveLoop(): Promise<void> {
-    for await (const evt of this.channel.events()) {
-      if (this.stopped) return;
-      this.step(evt);
+  private async serveLoop(
+    mailbox: Mailbox,
+    deliveries: AsyncIterable<Delivery>,
+  ): Promise<void> {
+    try {
+      for await (const delivery of deliveries) {
+        if (this.stopped) break;
+        this.step(delivery.event);
+        mailbox.ack(delivery.seq);
+      }
+      if (mailbox.error !== undefined) throw mailbox.error;
+    } finally {
+      if (this.mailbox === mailbox) this.mailbox = undefined;
     }
+  }
+
+  /**
+   * Replace this worker's runtime subscription list through the active
+   * mailbox's config patcher. Throws ConfigUnavailableError when the worker is
+   * not serving or has no config patcher.
+   */
+  async subscribe(patterns: EventPattern[]): Promise<void> {
+    const mailbox = this.mailbox;
+    if (!mailbox) throw new ConfigUnavailableError(this.id);
+    await mailbox.subscribe(patterns);
   }
 
   /**
@@ -743,7 +779,13 @@ export class BaseWorker {
     this.pending.clear();
     for (const sub of this.subs) sub.active = false;
     this.subs.clear();
-    await this.channel.close();
+    const mailbox = this.mailbox;
+    this.mailbox = undefined;
+    if (mailbox) {
+      await mailbox.close();
+    } else {
+      await this.channel.close();
+    }
   }
 
   /** Deliver a reply to the request it answers, if any. */

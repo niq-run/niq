@@ -42,7 +42,9 @@ import (
 
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
+	coreworker "github.com/niq-run/niq/core/itfs/worker"
 	"github.com/niq-run/niq/core/kit/baseworker"
+	"github.com/niq-run/niq/core/runtime/mailbox"
 	"github.com/niq-run/niq/core/runtime/transport/httptrans"
 )
 
@@ -82,6 +84,9 @@ type Options struct {
 	Publishes []map[string]any
 	// Channel overrides the transport. Nil dials BusURL over HTTP/SSE.
 	Channel corebus.WorkerSideChannel
+	// MailboxCapacity bounds the events held by this worker's local mailbox,
+	// including the in-flight delivery. Zero uses mailbox.DefaultCapacity.
+	MailboxCapacity int
 }
 
 // Worker is a remote niq worker. It embeds baseworker.BaseWorker, so
@@ -111,6 +116,18 @@ func New(opts Options) (*Worker, error) {
 		ch = remote
 	}
 	base := baseworker.NewBaseWorker(opts.WorkerID, ch)
+	base.SetMailboxOpener(func(_ context.Context, workerID string, channel corebus.WorkerSideChannel, patcher coreworker.ConfigPatcher) (baseworker.Mailbox, error) {
+		mb, err := mailbox.New(mailbox.Config{
+			WorkerID: workerID,
+			Channel:  channel,
+			Capacity: opts.MailboxCapacity,
+			Patcher:  patcher,
+		})
+		if err != nil {
+			return nil, err
+		}
+		return mb, nil
+	})
 	w := &Worker{
 		BaseWorker: &base,
 		remote:     remote,
@@ -124,11 +141,13 @@ func New(opts Options) (*Worker, error) {
 	return w, nil
 }
 
-// Run connects to the bus, announces presence, then serves: every event
-// routed to this identity goes through DispatchExtension, which answers the
-// protocol events (worker.discover, worker.health) and dispatches the
-// registered capabilities. It returns when the bus closes the stream or ctx
-// is cancelled; a caller that wants a graceful exit cancels ctx.
+// Run connects to the bus, announces presence, then serves through the
+// local mailbox owned by this worker: bounded FIFO buffering, expiry
+// filtering, one in-flight delivery at a time, and Ack after each handler
+// returns. The mailbox wraps this worker's WorkerSideChannel on the worker
+// side; the bus only transports events and does not manage it. It returns
+// when the bus closes the stream or ctx is cancelled; a caller that wants a
+// graceful exit cancels ctx.
 func (w *Worker) Run(ctx context.Context) error {
 	if w.remote != nil {
 		if err := w.remote.Connect(ctx, w.busURL); err != nil {
@@ -136,22 +155,10 @@ func (w *Worker) Run(ctx context.Context) error {
 		}
 	}
 	w.AnnounceReady()
-
-	ch, err := w.Channel.Receive(ctx)
-	if err != nil {
-		return fmt.Errorf("worker %s: receive: %w", w.ID(), err)
+	if err := w.Serve(ctx); err != nil {
+		return fmt.Errorf("worker %s: serve: %w", w.ID(), err)
 	}
-	for {
-		select {
-		case evt, ok := <-ch:
-			if !ok {
-				return nil // the bus closed the stream
-			}
-			w.DispatchExtension(evt)
-		case <-ctx.Done():
-			return nil
-		}
-	}
+	return nil
 }
 
 // Close leaves the bus. A run ended by ctx cancellation should still call

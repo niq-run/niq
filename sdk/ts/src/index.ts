@@ -3,7 +3,6 @@ export type { HTTPWorkerClientOptions } from "./client.js";
 
 export {
   BaseWorker,
-  ConfigUnavailableError,
   StateUnavailableError,
   DEFAULT_REQUEST_TIMEOUT_MS,
   parseToolCall,
@@ -23,6 +22,14 @@ export { FileDurableStore, MemoryDurableStore } from "./durable.js";
 export type { DurableStore } from "./durable.js";
 
 export { ReplyError } from "./reply.js";
+
+export {
+  Mailbox,
+  ConfigUnavailableError,
+  DEFAULT_MAILBOX_CAPACITY,
+  DEFAULT_REJECT_TIMEOUT_MS,
+} from "./mailbox.js";
+export type { Delivery, MailboxOptions } from "./mailbox.js";
 
 export {
   InterfaceSession,

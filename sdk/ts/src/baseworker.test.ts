@@ -754,3 +754,29 @@ describe("bus participation", () => {
     await expect(done).rejects.toThrow(/stopped/);
   });
 });
+
+describe("mailbox integration", () => {
+  it("filters expired inbound events through the worker mailbox", async () => {
+    const ch = new LoopChannel();
+    const w = new BaseWorker({ id: "echo.0", channel: ch });
+    const seen: Event[] = [];
+    w.register({ event: "tool.invoke" }, (evt) => {
+      seen.push(evt);
+    });
+    await w.start();
+
+    ch.push(
+      makeEvent({
+        type: "tool.invoke",
+        expires_at: Date.now() - 1000,
+        payload: { which: "old" },
+      }),
+    );
+    ch.push(makeEvent({ type: "tool.invoke", payload: { which: "new" } }));
+
+    const got = await waitFor("the fresh event", () => seen[0]);
+    expect(got.payload["which"]).toBe("new");
+    await w.stop();
+    expect(seen).toHaveLength(1);
+  });
+});

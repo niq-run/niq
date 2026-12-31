@@ -298,6 +298,7 @@ A worker does not care whether the transport underneath is an in-process channel
   - a failed patch leaves the local subscription snapshot untouched;
   - only after success is the local snapshot updated (hot application is composed by the upper layer).
 - The mailbox **does not** route, enforce ACLs, or match subscriptions: it receives events that have already been routed by the bus.
+- The worker-side SDKs (`sdk/go/worker`, `sdk/ts` `Mailbox`) provide the same mailbox semantics locally around their `WorkerSideChannel`; the server does not manage a remote worker's mailbox.
 
 ### 3.2 BaseWorker and Inbox
 

@@ -57,4 +57,10 @@ export interface Event {
    * Mirrors `Event.Transient`.
    */
   transient?: boolean;
+  /**
+   * Freshness deadline in Unix milliseconds; 0/undefined means never expires.
+   * Events past this time are dropped by the worker's mailbox before dispatch.
+   * Mirrors `Event.ExpiresAt`.
+   */
+  expires_at?: number;
 }

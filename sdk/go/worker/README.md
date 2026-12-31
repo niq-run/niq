@@ -8,7 +8,9 @@ the capabilities are yours.
 The in-process workers in this repository embed `baseworker` directly and let
 the host wire their transport. This package is for a worker that dials in from
 its own process — the Go counterpart of the TypeScript SDK's `BaseWorker` +
-`HTTPWorkerClient`.
+`HTTPWorkerClient`. Like the built-in workers, the remote worker manages its
+own receive-side mailbox locally around its `WorkerSideChannel`; the bus only
+transports events and does not manage it.
 
 ## Write a worker
 
@@ -56,6 +58,12 @@ until the stream closes or ctx is cancelled; `Close` releases the transport.
   request id and trace id.
 - **Presence**: `SetPresence` / `SetDescription` / `AnnounceReady`; transient,
   live-only.
+- **Mailbox**: `Run` serves through `core/runtime/mailbox` on the worker side —
+  bounded FIFO (default 64, including the in-flight delivery), one delivery at
+  a time, `Ack` after each handler returns, expiry filtering for `expires_at`,
+  and best-effort `request.rejected` when a dropped event is a request.
+  `Options.MailboxCapacity` overrides the capacity; `BaseWorker.Subscribe`
+  uses the mailbox config-patcher path when one is installed.
 
 ## Identity and ACL
 

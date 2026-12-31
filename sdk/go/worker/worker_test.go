@@ -179,3 +179,108 @@ func String(v any) string {
 	s, _ := v.(string)
 	return s
 }
+
+func TestRunMailboxFiltersExpiredEvents(t *testing.T) {
+	ch := newFakeChannel()
+	w, err := New(Options{WorkerID: "weather", Type: "weather", Channel: ch})
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	seen := make(chan Event, 4)
+	w.Register(Extension{Event: "weather.now"}, func(evt Event) {
+		seen <- evt
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	runErr := make(chan error, 1)
+	go func() { runErr <- w.Run(ctx) }()
+
+	expired := event.New("weather.now", "asker", map[string]any{"which": "old"})
+	expired.ExpiresAt = time.Now().Add(-time.Second).UnixMilli()
+	fresh := event.New("weather.now", "asker", map[string]any{"which": "new"})
+	ch.push(expired)
+	ch.push(fresh)
+
+	select {
+	case got := <-seen:
+		if got.Payload["which"] != "new" {
+			t.Fatalf("delivered %+v, want only the fresh event", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for the fresh event")
+	}
+	select {
+	case extra := <-seen:
+		t.Fatalf("unexpected extra delivery: %+v", extra)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	cancel()
+	select {
+	case err := <-runErr:
+		if err != nil {
+			t.Fatalf("run after cancel = %v, want nil", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("run did not stop after cancel")
+	}
+}
+
+func TestRunMailboxRejectsRequestWhenFull(t *testing.T) {
+	ch := newFakeChannel()
+	w, err := New(Options{
+		WorkerID:        "weather",
+		Type:            "weather",
+		Channel:         ch,
+		MailboxCapacity: 2,
+	})
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	w.Register(Extension{Event: "weather.now"}, func(evt Event) {
+		if evt.Payload["which"] == "block" {
+			close(entered)
+			<-release
+		}
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	runErr := make(chan error, 1)
+	go func() { runErr <- w.Run(ctx) }()
+
+	ch.push(event.New("weather.now", "asker", map[string]any{"which": "block"}))
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for the blocking handler")
+	}
+	ch.push(event.New("weather.now", "asker", map[string]any{"which": "queued"}))
+
+	req := event.New("weather.now", "caller", map[string]any{"which": "dropped"})
+	req.RequestId = "req-full"
+	req.TraceID = "trace-full"
+	ch.push(req)
+
+	rejected := waitFor(t, ch, event.TypeRequestRejected, "req-full")
+	if rejected.TraceID != "trace-full" {
+		t.Fatalf("rejection trace = %q, want trace-full", rejected.TraceID)
+	}
+	if rejected.Payload["reason"] != "worker mailbox is full" {
+		t.Fatalf("rejection payload = %+v", rejected.Payload)
+	}
+
+	close(release)
+	cancel()
+	select {
+	case err := <-runErr:
+		if err != nil {
+			t.Fatalf("run after cancel = %v, want nil", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("run did not stop after cancel")
+	}
+}

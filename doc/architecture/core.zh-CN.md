@@ -302,6 +302,7 @@ worker 不关心底层是 in-process channel、HTTP/SSE 还是其他 transport�
   - patch 失败不改本地订阅快照；
   - 成功后本地快照才更新（后续热应用由上层组合）。
 - mailbox **不做**路由、ACL 或订阅匹配：它收到的已经是经过总线路由的事件。
+- worker 侧 SDK（`sdk/go/worker`、`sdk/ts` 的 `Mailbox`）在自己的 `WorkerSideChannel` 上本地提供同样的 mailbox 语义；服务端不管理远程 worker 的 mailbox。
 
 ### 3.2 BaseWorker 与 Inbox
 

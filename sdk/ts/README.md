@@ -15,6 +15,7 @@ over HTTP (SSE + POST).
 | `send` (directed) and `broadcast` (subscription-matched) | Worker runtime / swarm assembly |
 | Receive routed events (`request.completed`, etc.) | Program compilation |
 | Base worker (`BaseWorker`: extension registry, tool replies, presence announcement, optional config patch + durable state) | — |
+| Worker-side mailbox (`Mailbox`: bounded FIFO, window 1, Ack, expiry filtering, full-queue rejection) | — |
 | Protocol event type constants | — |
 | Event construction helpers (`createEvent`, correctly timestamped + UUIDv7 ids) | — |
 
@@ -192,16 +193,39 @@ worker.register(
   },
 );
 
-await worker.channel.connect();
-// Broadcast presence (type + description, transient, self excluded). The
-// contract is rendered live from the registry when a peer asks with discover.
+// Broadcast presence (type + description, transient, self excluded) and serve.
+// start() connects, opens the worker-side mailbox and runs the delivery loop.
 worker.setPresence({ type: "echo", description: "Echoes messages" });
-await worker.announceReady();
+await worker.start();
+// await worker.done(); // resolves when the bus closes or stop() is called
+```
 
-for await (const evt of worker.channel.events()) {
-  if (!worker.dispatchExtension(evt)) {
-    // no handler matched — e.g. replyUnknownTool(parseToolCall(evt))
-  }
+#### Mailbox: bounded receive window
+
+`BaseWorker.start()` opens a local `Mailbox` around the channel. The bus only
+delivers raw events; the worker process owns the mailbox semantics, mirroring
+the built-in Go workers:
+
+- bounded FIFO (default 64, including the current in-flight delivery);
+- window 1: the next event is released only after the current `step()` returns
+  and the mailbox calls `ack(seq)` (async handlers are not awaited, matching
+  `BaseWorker.dispatchExtension`);
+- events with `expires_at` in the past are dropped silently;
+- when full, new events are dropped; a dropped request is answered with a
+  best-effort `request.rejected` (payload `reason` is `worker mailbox is full`);
+- `worker.subscribe(patterns)` goes through the config patcher only after the
+  patch succeeds; without a patcher it throws `ConfigUnavailableError`.
+
+`BaseWorker` accepts `mailboxCapacity` and `mailboxRejectTimeoutMs` options.
+For a custom receive loop, use the exported `Mailbox` directly:
+
+```ts
+import { Mailbox } from "@niq.run/worker-sdk";
+
+const mailbox = new Mailbox({ workerID: "echo@me", channel });
+for await (const { event, seq } of mailbox.receive()) {
+  await handle(event);
+  mailbox.ack(seq);
 }
 ```
 
