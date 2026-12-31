@@ -291,6 +291,27 @@ func logDispatchToolArgs(w *BaseReasonWorker, traceID string, tc llm.ContentBloc
 // logRequestNestedPayload records an empty nested payload object on the generic
 // request tool: the outer request payload is valid (target/event present),
 // but the capability being invoked receives no payload at all.
+// logRequestDispatch records every request tool dispatch's control fields. The
+// raw tool arguments stay in the assistant transcript; this log makes it
+// visible whether the model actually supplied async/timeout (the common
+// forgetting failure mode) and which top-level keys reached dispatch.
+func logRequestDispatch(w *BaseReasonWorker, traceID, callID, target, eventType string, reqArgs map[string]any, payload map[string]any, timeoutSec int) {
+	asyncRaw, asyncPresent := reqArgs["async"]
+	async, _ := asyncRaw.(bool)
+	log.Printf("[reason %s] request dispatch: trace=%s call=%s target=%s event=%s keys=%v async_present=%v async=%v timeout=%d payload_keys=%d raw=%s",
+		w.ID(), traceID, callID, target, eventType, sortedArgKeys(reqArgs), asyncPresent, async, timeoutSec, len(payload), previewToolArgs(reqArgsRaw(reqArgs)))
+}
+
+// reqArgsRaw is a compact JSON rendering for diagnostics (never used for
+// dispatch); previewToolArgs bounds it.
+func reqArgsRaw(args map[string]any) string {
+	b, err := json.Marshal(args)
+	if err != nil {
+		return "<unmarshalable>"
+	}
+	return string(b)
+}
+
 func logRequestNestedPayload(w *BaseReasonWorker, traceID, callID, target, eventType string, nested map[string]any, rawOuter string) {
 	if len(nested) > 0 {
 		return

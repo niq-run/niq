@@ -1149,6 +1149,7 @@ func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.
 				w.failToolCall(tc, "request: "+timeoutIssue+".\nRaw arguments: "+rawToolArgsForResult(tc.ToolArguments)+"\n"+requestToolShapeHint)
 				continue
 			}
+			logRequestDispatch(w, traceID, tc.ToolCallID, target, eventType, reqArgs, args, timeoutSec)
 			logRequestNestedPayload(w, traceID, tc.ToolCallID, target, eventType, args, tc.ToolArguments)
 			// Async (fire-and-forget): the model chose not to wait for this call.
 			// Dispatch the invocation, but park it at once instead of tracking it
