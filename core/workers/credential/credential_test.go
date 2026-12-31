@@ -278,6 +278,12 @@ func TestOAuthDeviceFlowStoreRefreshAndPrompts(t *testing.T) {
 	var mu sync.Mutex
 	var forms []map[string]string
 	release := make(chan struct{})
+	// Close the hold on any exit: a failed assertion before the explicit
+	// release would otherwise leave the first poll's handler blocked on the
+	// channel and `defer srv.Close()` waiting for it until the test times out.
+	var releaseOnce sync.Once
+	releaseNow := func() { releaseOnce.Do(func() { close(release) }) }
+	defer releaseNow()
 	tokenCalls := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
@@ -378,11 +384,20 @@ func TestOAuthDeviceFlowStoreRefreshAndPrompts(t *testing.T) {
 	}
 
 	mu.Lock()
-	if len(forms) != 1 {
-		mu.Unlock()
-		t.Fatalf("device form calls = %d", len(forms))
+	// Polls may already have reached the token endpoint by the time the
+	// prompt is observed (pollDevice's first exchange is immediate); assert on
+	// the device-authorization request(s) only — they carry no grant_type.
+	var deviceForms []map[string]string
+	for _, f := range forms {
+		if f["grant_type"] == "" {
+			deviceForms = append(deviceForms, f)
+		}
 	}
-	df := forms[0]
+	if len(deviceForms) != 1 {
+		mu.Unlock()
+		t.Fatalf("device authorization calls = %d", len(deviceForms))
+	}
+	df := deviceForms[0]
 	mu.Unlock()
 	if df["client_id"] != "client-1" || df["scope"] != "read write" || df["resource"] != srv.URL+"/mcp" || df["client_secret"] != "client-shh" {
 		t.Fatalf("device form = %#v", df)
@@ -391,7 +406,7 @@ func TestOAuthDeviceFlowStoreRefreshAndPrompts(t *testing.T) {
 		t.Fatalf("resolve calls = %v", resolveCalls)
 	}
 
-	close(release)
+	releaseNow()
 	// Wait for the token exchange to land in the store.
 	deadline := time.Now().Add(3 * time.Second)
 	var entry *secret.Secret
