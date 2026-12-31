@@ -100,6 +100,24 @@ interface DropdownProps<T extends string = string> {
   onOpenChange?: (open: boolean) => void
 }
 
+// Drawn check mark matching the star action's 13px SVG box: using the same
+// geometric centre for both keeps the check and star on one horizontal line
+// instead of relying on a font glyph's baseline.
+function CheckIcon() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true" style={{ display: 'block', flexShrink: 0 }}>
+      <path
+        d="M3.1 8.2 6.3 11.4 13 4.6"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
 // The panel's preferred height, and the minimum room it needs below the trigger
 // before it prefers opening upward instead.
 const PANEL_MAX_H = 220
@@ -659,10 +677,10 @@ export default function Dropdown<T extends string = string>({
             )}
             {!multiple && o.align !== 'center' && (
               <span style={{
-                width: 14, flexShrink: 0, textAlign: 'right', lineHeight: 1,
-                color: o.submenu?.length && !on ? colors.textDim : colors.accent,
+                width: 14, flexShrink: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'flex-end',
+                lineHeight: 1, color: o.submenu?.length && !on ? colors.textDim : colors.accent,
               }}>
-                {o.submenu?.length && !on ? '\u203a' : on ? '\u2713' : ''}
+                {o.submenu?.length && !on ? '\u203a' : on ? <CheckIcon /> : null}
               </span>
             )}
           </div>
@@ -737,8 +755,11 @@ export default function Dropdown<T extends string = string>({
                 </span>
               )}
               {!multiple && (
-                <span style={{ width: 16, flexShrink: 0, textAlign: 'right', color: on ? colors.accent : colors.textDim, lineHeight: 1 }}>
-                  {on ? '\u2713' : ''}
+                <span style={{
+                  width: 16, flexShrink: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'flex-end',
+                  color: on ? colors.accent : colors.textDim, lineHeight: 1,
+                }}>
+                  {on ? <CheckIcon /> : null}
                 </span>
               )}
             </div>

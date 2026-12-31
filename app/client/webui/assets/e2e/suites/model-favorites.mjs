@@ -114,6 +114,20 @@ export default async function run({ check, log }) {
     log('after first star:', JSON.stringify(one))
     check(one && one.labels.length === 2 && one.labels[0] === 'alpha-model' && one.labels[1].includes('更多模型'), 'favoriting a model keeps the panel open and restricts the main list to favorites plus more', one)
     check(one.stars.length === 1 && one.stars[0].model === 'alpha-model' && one.stars[0].on, 'the favorite star turns filled in the main list', one.stars)
+    const iconAlign = await page.js(`(() => {
+      const row = document.querySelector('[data-dropdown-panel] [data-dd-row]')
+      const star = row?.querySelector('[data-favorite-model] svg')
+      const check = row?.lastElementChild?.querySelector('svg')
+      if (!star || !check) return null
+      const sr = star.getBoundingClientRect(), cr = check.getBoundingClientRect()
+      return {
+        starMid: sr.top + sr.height / 2, checkMid: cr.top + cr.height / 2,
+        dy: Math.abs((sr.top + sr.height / 2) - (cr.top + cr.height / 2)),
+        starSize: [sr.width, sr.height], checkSize: [cr.width, cr.height],
+      }
+    })()`)
+    log('star/check alignment:', JSON.stringify(iconAlign))
+    check(!!iconAlign && iconAlign.dy <= 0.5, 'the favorite star and selected check share the same vertical centre', iconAlign)
     const moreStyle = await page.js(`(() => {
       const row = [...document.querySelectorAll('[data-dropdown-panel] [data-dd-row]')].find((r) => (r.textContent || '').includes('更多模型'))
       if (!row) return null
