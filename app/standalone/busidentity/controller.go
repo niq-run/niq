@@ -1,14 +1,13 @@
 // Package busidentity is the standalone deployment's local implementation of
-// bus.IdentityController. It owns the durable identity record and its private
-// credential together with the live runtime projection, updating both inside
-// one in-process critical section (the standalone counterpart of a database
-// transaction in the distributed identity service).
+// bus.IdentityController. It owns the durable identity record (identity + ACL)
+// and the live runtime projection together inside one in-process critical
+// section. Credentials are not part of identity: they live in the gateway auth
+// module.
 package busidentity
 
 import (
 	"fmt"
 	"sync"
-	"time"
 
 	"github.com/niq-run/niq/app/standalone/store/identity"
 	corebus "github.com/niq-run/niq/core/itfs/bus"
@@ -16,33 +15,24 @@ import (
 	"github.com/niq-run/niq/core/runtime/eventbus"
 )
 
-// PersistentCredentialTTL is the lifetime of a durable credential issued for a
-// remotely connected worker. The token is signed and stored privately by this
-// controller so restarts can reuse it until rotation/revocation.
-const PersistentCredentialTTL = 180 * 24 * time.Hour
-
 // Controller implements bus.IdentityController over the standalone identity
 // file and the runtime IdentityTable. One mutex serializes durable + live
 // updates; callers never see a separate Store or Registry.
 type Controller struct {
-	mu        sync.Mutex
-	store     *identity.Store
-	runtime   eventbus.IdentityTable
-	signer    *eventbus.TokenSigner
-	ephemeral map[string]string
+	mu      sync.Mutex
+	store   *identity.Store
+	runtime eventbus.IdentityTable
 }
 
 // New wires a local identity controller.
-func New(store *identity.Store, runtime eventbus.IdentityTable, signer *eventbus.TokenSigner) *Controller {
-	return &Controller{store: store, runtime: runtime, signer: signer, ephemeral: map[string]string{}}
+func New(store *identity.Store, runtime eventbus.IdentityTable) *Controller {
+	return &Controller{store: store, runtime: runtime}
 }
 
 var _ corebus.IdentityController = (*Controller)(nil)
 
-// Register records a durable identity and projects it onto the runtime table
-// when it is routable immediately. A remote identity without a credential yet
-// (managed child awaiting launch) is not projected until its temporary identity
-// is registered by provisioning.
+// Register records a new durable identity and projects it onto the runtime
+// table when it is routable immediately.
 func (c *Controller) Register(id corebus.Identity) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -54,10 +44,10 @@ func (c *Controller) Register(id corebus.Identity) error {
 	} else if ok {
 		return fmt.Errorf("busidentity: identity %s already registered", id.WorkerID)
 	}
-	if err := c.store.SaveRecord(identity.Record{Identity: id}); err != nil {
+	if err := c.store.Save(id.WorkerID, id); err != nil {
 		return err
 	}
-	if err := c.projectLocked(id, ""); err != nil {
+	if err := c.projectLocked(id); err != nil {
 		_ = c.store.Delete(id.WorkerID)
 		return err
 	}
@@ -76,7 +66,7 @@ func (c *Controller) SeedIdentity(id corebus.Identity, defaults, seed corebus.Id
 		return false, fmt.Errorf("busidentity: identity has no worker id")
 	}
 	resolved := corebus.ResolveIdentitySeed(defaults, seed)
-	rec, ok, err := c.store.LoadRecord(id.WorkerID)
+	cur, ok, err := c.store.Load(id.WorkerID)
 	if err != nil {
 		return false, err
 	}
@@ -91,42 +81,41 @@ func (c *Controller) SeedIdentity(id corebus.Identity, defaults, seed corebus.Id
 		if len(resolved.AcceptFrom) > 0 {
 			idt.AcceptFrom = resolved.AcceptFrom
 		}
-		if err := c.store.SaveRecord(identity.Record{Identity: idt}); err != nil {
+		if err := c.store.Save(id.WorkerID, idt); err != nil {
 			return false, err
 		}
-		if err := c.projectLocked(idt, ""); err != nil {
+		if err := c.projectLocked(idt); err != nil {
 			_ = c.store.Delete(id.WorkerID)
 			return false, err
 		}
 		return true, nil
 	}
-	prev := rec
+	prev := cur
 	changed := false
-	if rec.PublishAllow == nil && len(resolved.PublishAllow) > 0 {
-		rec.PublishAllow = resolved.PublishAllow
+	if cur.PublishAllow == nil && len(resolved.PublishAllow) > 0 {
+		cur.PublishAllow = resolved.PublishAllow
 		changed = true
 	}
-	if rec.SubscribeAllow == nil && len(resolved.SubscribeAllow) > 0 {
-		rec.SubscribeAllow = resolved.SubscribeAllow
+	if cur.SubscribeAllow == nil && len(resolved.SubscribeAllow) > 0 {
+		cur.SubscribeAllow = resolved.SubscribeAllow
 		changed = true
 	}
 	if changed {
-		if err := c.store.SaveRecord(rec); err != nil {
+		if err := c.store.Save(cur.WorkerID, cur); err != nil {
 			return false, err
 		}
 	}
-	if err := c.projectLocked(rec.Identity, rec.Credential); err != nil {
+	if err := c.projectLocked(cur); err != nil {
 		if changed {
-			_ = c.store.SaveRecord(prev)
+			_ = c.store.Save(prev.WorkerID, prev)
 		}
 		return false, err
 	}
 	return false, nil
 }
 
-// Unregister removes the durable identity and its private credential, and
-// removes any live projection (including a temporary process-lifetime identity).
-// An unknown id is a no-op.
+// Unregister removes the durable identity and every live projection. An unknown
+// id is a no-op.
 func (c *Controller) Unregister(workerID string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -137,7 +126,6 @@ func (c *Controller) Unregister(workerID string) error {
 			return err
 		}
 	}
-	c.forgetEphemeralLocked(workerID)
 	if c.runtime != nil {
 		if _, ok := c.runtime.Lookup(workerID); ok {
 			return c.runtime.Revoke(workerID)
@@ -151,74 +139,27 @@ func (c *Controller) Unregister(workerID string) error {
 func (c *Controller) UpdateACL(workerID string, publish []event.PublishPattern, subscribe []event.EventPattern) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	rec, ok, err := c.store.LoadRecord(workerID)
+	idt, ok, err := c.store.Load(workerID)
 	if err != nil {
 		return err
 	}
 	if !ok {
 		return fmt.Errorf("busidentity: identity %s not found", workerID)
 	}
-	prev := rec
-	rec.PublishAllow = publish
-	rec.SubscribeAllow = subscribe
-	if err := c.store.SaveRecord(rec); err != nil {
+	prev := idt
+	idt.PublishAllow = publish
+	idt.SubscribeAllow = subscribe
+	if err := c.store.Save(workerID, idt); err != nil {
 		return err
 	}
-	if err := c.projectLocked(rec.Identity, rec.Credential); err != nil {
-		_ = c.store.SaveRecord(prev)
+	if err := c.projectLocked(idt); err != nil {
+		_ = c.store.Save(prev.WorkerID, prev)
 		return err
 	}
 	return nil
 }
 
-// IssueCredential generates and stores a fresh signed credential, revoking the
-// previous one when it is still verifiable, and projects the identity.
-func (c *Controller) IssueCredential(workerID string) (string, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.signer == nil {
-		return "", fmt.Errorf("busidentity: no token signer configured")
-	}
-	rec, ok, err := c.store.LoadRecord(workerID)
-	if err != nil {
-		return "", err
-	}
-	if !ok {
-		return "", fmt.Errorf("busidentity: identity %s not found", workerID)
-	}
-	c.revokeTokenLocked(rec.Credential)
-	tok, err := c.signer.Mint(workerID, PersistentCredentialTTL)
-	if err != nil {
-		return "", err
-	}
-	if err := c.store.SetCredential(workerID, tok); err != nil {
-		return "", err
-	}
-	rec.Credential = tok
-	if err := c.projectLocked(rec.Identity, tok); err != nil {
-		_ = c.store.SetCredential(workerID, "")
-		return "", err
-	}
-	return tok, nil
-}
-
-// RevokeCredential invalidates the current credential and clears the stored
-// secret, keeping the identity record and grants intact.
-func (c *Controller) RevokeCredential(workerID string) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	rec, ok, err := c.store.LoadRecord(workerID)
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return fmt.Errorf("busidentity: identity %s not found", workerID)
-	}
-	c.revokeTokenLocked(rec.Credential)
-	return c.store.SetCredential(workerID, "")
-}
-
-// Lookup returns the public identity view (no credentials).
+// Lookup returns the public identity view.
 func (c *Controller) Lookup(workerID string) (corebus.Identity, bool) {
 	idt, ok, err := c.store.Load(workerID)
 	if err != nil {
@@ -236,53 +177,8 @@ func (c *Controller) List() []corebus.Identity {
 	return ids
 }
 
-// ── standalone-only helpers (not part of IdentityController) ──
-
-// Credential returns the current private credential for UI/provisioning use on
-// this single-host deployment. It is deliberately absent from the shared
-// IdentityController contract.
-func (c *Controller) Credential(workerID string) (string, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if tok, ok := c.ephemeral[workerID]; ok {
-		return tok, tok != ""
-	}
-	return c.store.Credential(workerID)
-}
-
-// RememberEphemeral keeps a connection-scoped credential in memory only. It is
-// never persisted and disappears when the worker's connection ends.
-func (c *Controller) RememberEphemeral(workerID, credential string) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if workerID == "" {
-		return fmt.Errorf("busidentity: ephemeral credential has no worker id")
-	}
-	if old, ok := c.ephemeral[workerID]; ok {
-		c.revokeTokenLocked(old)
-	}
-	c.ephemeral[workerID] = credential
-	return nil
-}
-
-// ForgetEphemeral revokes and drops a connection-scoped credential. Unknown ids
-// are a no-op.
-func (c *Controller) ForgetEphemeral(workerID string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.forgetEphemeralLocked(workerID)
-}
-
-func (c *Controller) forgetEphemeralLocked(workerID string) {
-	if tok, ok := c.ephemeral[workerID]; ok {
-		c.revokeTokenLocked(tok)
-		delete(c.ephemeral, workerID)
-	}
-}
-
 // Seed projects every durable identity onto the runtime table at startup,
-// skipping archived workers and remote identities waiting for a launch
-// credential. It is the standalone startup step that replaces busctl.Seed.
+// skipping archived workers.
 func (c *Controller) Seed(exclude []string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -290,16 +186,16 @@ func (c *Controller) Seed(exclude []string) error {
 	for _, id := range exclude {
 		skip[id] = true
 	}
-	recs, err := c.store.AllRecords()
+	ids, err := c.store.All()
 	if err != nil {
 		return err
 	}
-	for _, rec := range recs {
-		if skip[rec.WorkerID] {
+	for _, idt := range ids {
+		if skip[idt.WorkerID] {
 			continue
 		}
-		if err := c.projectLocked(rec.Identity, rec.Credential); err != nil {
-			return fmt.Errorf("busidentity: seed %s: %w", rec.WorkerID, err)
+		if err := c.projectLocked(idt); err != nil {
+			return fmt.Errorf("busidentity: seed %s: %w", idt.WorkerID, err)
 		}
 	}
 	return nil
@@ -310,23 +206,19 @@ func (c *Controller) Seed(exclude []string) error {
 func (c *Controller) Project(workerID string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	rec, ok, err := c.store.LoadRecord(workerID)
+	idt, ok, err := c.store.Load(workerID)
 	if err != nil {
 		return err
 	}
 	if !ok {
 		return fmt.Errorf("busidentity: identity %s not found", workerID)
 	}
-	return c.projectLocked(rec.Identity, rec.Credential)
+	return c.projectLocked(idt)
 }
 
-// projectLocked makes the runtime table match id, skipping identities whose
-// live projection is deferred to temporary process provisioning. Caller holds c.mu.
-func (c *Controller) projectLocked(id corebus.Identity, credential string) error {
+// projectLocked makes the runtime table match id. Caller holds c.mu.
+func (c *Controller) projectLocked(id corebus.Identity) error {
 	if c.runtime == nil {
-		return nil
-	}
-	if id.Remote && credential == "" {
 		return nil
 	}
 	if cur, ok := c.runtime.Lookup(id.WorkerID); ok {
@@ -339,15 +231,4 @@ func (c *Controller) projectLocked(id corebus.Identity, credential string) error
 		return c.runtime.Update(id.WorkerID, id.PublishAllow, id.SubscribeAllow)
 	}
 	return c.runtime.Register(id)
-}
-
-// revokeTokenLocked records the token's jti as revoked when it can still be
-// parsed/verified. Expired or malformed tokens need no revocation record.
-func (c *Controller) revokeTokenLocked(token string) {
-	if token == "" || c.signer == nil {
-		return
-	}
-	if claims, err := c.signer.Verify(token); err == nil {
-		c.signer.Revoke(claims.JTI)
-	}
 }

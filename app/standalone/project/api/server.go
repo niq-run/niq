@@ -29,6 +29,7 @@ import (
 	"sync"
 	"time"
 
+	projworker "github.com/niq-run/niq/app/standalone/worker"
 	projbuiltin "github.com/niq-run/niq/app/standalone/worker/builtin"
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/elicitation"
@@ -161,6 +162,10 @@ type Server struct {
 	// validate chosen references; secret values never cross the bus here.
 	secretsMu sync.RWMutex
 	secrets   secret.Store
+
+	// workerCreds is the gateway credential module client used to issue a
+	// one-time worker credential after a dial-in worker is declared.
+	workerCreds projworker.WorkerCredentialManager
 }
 
 // New creates a WebUI Server.
@@ -350,19 +355,16 @@ func (s *Server) SetBusControl(c corebus.IdentityController) {
 	s.busControl = c
 }
 
-// credentialOf reads a standalone local controller's private credential for UI
-// display. The shared IdentityController contract deliberately has no
-// credential getter; deployments that can show it expose this optional method.
-func (s *Server) credentialOf(id string) string {
-	r, ok := s.busControl.(interface {
-		Credential(workerID string) (string, bool)
-	})
-	if !ok {
-		return ""
-	}
-	v, _ := r.Credential(id)
-	return v
+// SetWorkerCredentials installs the gateway credential client used to issue a
+// one-time credential when a dial-in worker is created. The gateway owns the
+// secret; the project never stores or retrieves it later.
+func (s *Server) SetWorkerCredentials(m projworker.WorkerCredentialManager) {
+	s.workerCreds = m
 }
+
+// credentialOf is kept for the legacy WorkerView field: credentials are only
+// returned once at creation time, so a later list never exposes a secret.
+func (s *Server) credentialOf(string) string { return "" }
 
 // SetContext records the mode context the single SPA should render in. Safe to
 // call from the project assembly after construction and before Start.
@@ -1967,11 +1969,26 @@ func (s *Server) handleWorkerCreate(w http.ResponseWriter, r *http.Request) {
 	case worker.PlacementUnmanagedProcess:
 		created.Remote = true
 	}
-	// A dial-in worker's credential is minted by the spawn; read it from the bus
-	// identity (never from the host's reply, which deliberately carries no
-	// secrets) so the UI can hand out the connect configuration.
+	// A dial-in worker gets its one-time credential from the gateway auth module
+	// after the declaration/identity exists. The project returns it once so the
+	// UI can hand out the connect configuration; the gateway stores only its
+	// digest.
 	if created.Remote {
-		created.Credential = s.credentialOf(created.ID)
+		if s.workerCreds == nil {
+			http.Error(w, "worker credential service is not configured", http.StatusServiceUnavailable)
+			return
+		}
+		ephemeral, _ := args["ephemeral"].(bool)
+		issued, ierr := s.workerCreds.IssueWorkerCredential(r.Context(), s.context.Project, created.ID, projworker.WorkerCredentialOptions{
+			Ephemeral: ephemeral,
+			IssuedBy:  "project:" + s.context.Project,
+		})
+		if ierr != nil {
+			_, _ = s.callHost(r.Context(), "destroy", map[string]any{"worker_id": created.ID})
+			http.Error(w, "issue worker credential: "+ierr.Error(), http.StatusBadGateway)
+			return
+		}
+		created.Credential = issued.Secret
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(created)

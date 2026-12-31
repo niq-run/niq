@@ -18,7 +18,7 @@ func testIdentityControl(t *testing.T) (*busidentity.Controller, *eventbus.Layer
 	if err != nil {
 		t.Fatal(err)
 	}
-	return busidentity.New(st, runtime, eventbus.NewTokenSigner([]byte("test-secret"))), runtime
+	return busidentity.New(st, runtime), runtime
 }
 
 func TestProjectIdentityReappliesDurableGrants(t *testing.T) {

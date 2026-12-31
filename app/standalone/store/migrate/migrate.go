@@ -842,19 +842,10 @@ func identityFromLegacy(id, typ string, placement projworker.Placement, wm map[s
 		idt.SubscribeAllow = legacy.SubscribeAllow
 		seeded = true
 	}
-	// Only a self-started worker keeps a durable credential; a host-launched
-	// child's credential lives and dies with the child.
-	cred := ""
-	if placement == projworker.PlacementUnmanagedProcess {
-		cred = stringValue(wm["credential"])
-		if cred == "" && legacy != nil {
-			cred = legacy.Credential
-		}
-	}
-	if !seeded && cred == "" {
+	if !seeded {
 		return nil
 	}
-	return &identity.Record{Identity: idt, Credential: cred}
+	return &identity.Record{Identity: idt}
 }
 
 // migrateInlineIdentities moves inline publish/subscriptions/credential fields

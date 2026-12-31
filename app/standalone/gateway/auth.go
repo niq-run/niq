@@ -3,56 +3,48 @@ package gateway
 import (
 	"crypto/sha256"
 	"crypto/subtle"
-	"encoding/json"
 	"fmt"
 	"log"
 	"net"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/niq-run/niq/app/standalone/gateway/auth"
 	"github.com/niq-run/niq/app/standalone/helper"
 )
 
-// AuthConfig is the persisted basic-auth credentials used to protect both the
-// control plane and project WebUIs from non-loopback (remote) access. Stored in
-// plaintext JSON under <niq root>/gateway/host/auth.json with owner-only permissions.
+// AuthConfig is the operator basic-auth credential used to protect both the
+// control plane and project WebUIs from non-loopback (remote) access. It is a
+// kind="basic" record in <niq root>/gateway/auth/client.json (owner-only).
 type AuthConfig struct {
 	User string `json:"user"`
 	Pass string `json:"pass"`
 }
 
-// LoadAuth reads the persisted auth config. A missing file yields zero values;
-// other errors are surfaced for the caller to handle.
+// LoadAuth reads the operator basic-auth record from the client credential
+// store at path. A missing file yields zero values; other errors surface.
 func LoadAuth(path string) (AuthConfig, error) {
-	var cfg AuthConfig
-	b, err := os.ReadFile(path)
+	st, err := auth.Open(path, path+".worker")
 	if err != nil {
-		if os.IsNotExist(err) {
-			return cfg, nil
-		}
-		return cfg, err
+		return AuthConfig{}, err
 	}
-	if err := json.Unmarshal(b, &cfg); err != nil {
-		return cfg, err
+	user, pass, ok, err := st.Basic()
+	if err != nil || !ok {
+		return AuthConfig{}, err
 	}
-	return cfg, nil
+	return AuthConfig{User: user, Pass: pass}, nil
 }
 
-// SaveAuth writes the auth config to path with owner-only permissions (0600),
-// creating parent directories as needed.
+// SaveAuth replaces the operator basic-auth record in the client credential
+// store at path.
 func SaveAuth(path string, cfg AuthConfig) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	b, err := json.MarshalIndent(cfg, "", "  ")
+	st, err := auth.Open(path, path+".worker")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, append(b, '\n'), 0o600)
+	return st.SetBasic(cfg.User, cfg.Pass)
 }
 
 // StartupAuth resolves the basic-auth credentials for the gateway's listen
@@ -122,15 +114,14 @@ func BasicAuth(user, pass string, next http.Handler) http.Handler {
 }
 
 // BasicAuthExempt is BasicAuth with an escape hatch and a token store: requests
-// for which exempt returns true skip the gate entirely, and a request carrying
-// `Authorization: Bearer <token>` is checked against tokens instead of the
-// basic-auth pair. The exempt hatch exists for routes that carry their own
-// credential — the project bus proxy authenticates a worker with its signed
-// bus token, so forcing the gateway's basic auth as well would make one caller
-// hold two unrelated secrets. The bearer path exists for programmatic callers
-// (CI, TUI, niq-acp): a named, individually revocable credential instead of the
-// operator's shared password. The exempt predicate decides by request, so the
-// rest of the surface keeps the normal gate.
+// for which exempt returns true skip the client gate entirely, and a request
+// carrying `Authorization: Bearer <token>` is checked against client tokens
+// instead of the basic-auth pair. The exempt hatch exists for routes that carry
+// their own credential — /p/{id}/bus/* authenticates a worker credential in the
+// gateway worker-auth layer, so the client gate must not demand a second,
+// unrelated credential. The bearer path is for programmatic clients (CI, TUI,
+// niq-acp): a named, individually revocable token instead of the operator's
+// shared password.
 func BasicAuthExempt(user, pass string, tokens *TokenStore, exempt func(*http.Request) bool, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if exempt != nil && exempt(r) {

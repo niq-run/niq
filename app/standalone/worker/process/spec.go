@@ -1,7 +1,7 @@
-// Package process owns the third-party process side of the worker subsystem:
-// supervising OS processes the host launches (placement managed-process), and
-// provisioning the bus identity/credential for both process placements (a
-// launched child and a worker that dials in on its own).
+// Package process owns the process side of the worker subsystem: supervising
+// OS processes the host launches (placement managed-process) and ensuring the
+// bus identity/ACL for both process placements. Worker credentials belong to
+// the gateway auth module.
 //
 // It deliberately does not depend on the declaration model in the parent
 // worker package. Callers lower a Manifest into the two input types below
@@ -23,8 +23,9 @@ type Spec struct {
 	Env map[string]string
 	// Cwd is the child's working directory (empty = inherit).
 	Cwd string
-	// Credential is the bus token injected as NIQ_WORKER_CREDENTIAL. It is
-	// minted by provisioning and never persisted for a host-launched child.
+	// Credential is optional (NIQ_WORKER_CREDENTIAL). A local host-launched
+	// child connects to the project loopback bus and leaves it empty; an
+	// externally provisioned child may be given a gateway credential.
 	Credential string
 }
 

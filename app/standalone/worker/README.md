@@ -49,7 +49,7 @@ and per-worker locks through `localState` — there is no combined backend facad
 |---|---|---|
 | `core/runtime/lifecycle.Controller` | live in-process lifecycle: build, connect, start, suspend (snapshot), resume, restart, destroy, checkpoint | `core/runtime/lifecycle` |
 | `process.Supervisor` | OS child lifecycle: launch, crash restart with backoff, stop, shutdown kill-tree | `process/` |
-| identity provisioning | write identity/ACL and mint credentials for process placements | `process/provision.go` |
+| identity provisioning | write identity/ACL for process placements; credentials are issued by gateway/auth | `process/provision.go` |
 | `builtin.Registry` | which types exist, how each is built, which params each reads | `builtin/registry.go` |
 | `ControlPlane` | owns the above, registers/recover direct builtins and the declared manifest set, exposes the exits | `controlplane.go` |
 
@@ -94,7 +94,7 @@ type WorkerManifest struct {
 }
 ```
 
-Bus identity — publish/subscribe grants, `AcceptFrom`, credentials — is **not**
+Bus identity — publish/subscribe grants, `AcceptFrom`, and runtime identity — is **not**
 in the manifest. Creation-only input travels in `CreateOptions.Identity`
 (`corebus.IdentitySeed`) and `CreateOptions.Ephemeral`. The unified create
 transaction is `ControlPlane.CreateWorker`: it asks the bus identity

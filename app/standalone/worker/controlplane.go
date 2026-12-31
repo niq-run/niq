@@ -28,14 +28,14 @@ import (
 // storage boundary is an interface the project implements; every mechanism
 // (instance manager, process supervisor) is a library this package assembles.
 type Config struct {
-	ProjectID  string
-	Manifests  ManifestStore
-	StateStore lifecycle.WorkerStore
-	Registry   eventbus.IdentityTable
-	Bus        corebus.IdentityController
-	Signer     *eventbus.TokenSigner
-	Engine     *eventbus.Engine
-	Supervisor *process.Supervisor
+	ProjectID   string
+	Manifests   ManifestStore
+	StateStore  lifecycle.WorkerStore
+	Registry    eventbus.IdentityTable
+	Bus         corebus.IdentityController
+	Credentials WorkerCredentialManager
+	Engine      *eventbus.Engine
+	Supervisor  *process.Supervisor
 	// Protect lists ids that may never be suspended, restarted, archived or
 	// destroyed (the host, the WebUI's interface worker).
 	Protect []string
@@ -90,17 +90,17 @@ func New(cfg Config) *ControlPlane {
 	manager := lifecycle.New(lifecycle.Config{Store: cfg.StateStore, Build: cp.build})
 	cp.manager = manager
 	cp.local = newLocalState(localConfig{
-		ProjectID:  cfg.ProjectID,
-		Manager:    manager,
-		Types:      types,
-		Manifests:  cfg.Manifests,
-		Supervisor: cfg.Supervisor,
-		Registry:   cfg.Registry,
-		Signer:     cfg.Signer,
-		Bus:        cfg.Bus,
-		Engine:     cfg.Engine,
-		Logf:       logf,
-		Secrets:    cfg.Secrets,
+		ProjectID:   cfg.ProjectID,
+		Manager:     manager,
+		Types:       types,
+		Manifests:   cfg.Manifests,
+		Supervisor:  cfg.Supervisor,
+		Registry:    cfg.Registry,
+		Credentials: cfg.Credentials,
+		Bus:         cfg.Bus,
+		Engine:      cfg.Engine,
+		Logf:        logf,
+		Secrets:     cfg.Secrets,
 	})
 	cp.manifestCtl = &manifestController{localState: cp.local}
 	cp.lifecycleCtl = &lifecycleController{localState: cp.local}
@@ -439,7 +439,7 @@ func (c *ControlPlane) CreateWorker(ctx context.Context, spec coreworker.WorkerM
 			return coreworker.WorkerInfo{}, fmt.Errorf("placement managed-process needs a bus: no process supervisor configured")
 		}
 	case coreworker.PlacementUnmanagedProcess:
-		if c.local.bus == nil || c.local.signer == nil {
+		if c.local.bus == nil {
 			return coreworker.WorkerInfo{}, fmt.Errorf("placement unmanaged-process needs a bus identity control plane")
 		}
 	}
@@ -513,8 +513,9 @@ func (c *ControlPlane) rollbackIdentity(id string, created bool) {
 }
 
 // createEphemeral handles a session-scoped worker: no manifest and no durable
-// identity are written; a temporary runtime identity and in-memory credential
-// live until the connection / worker.gone cleanup.
+// identity are written; a temporary runtime identity lives until the
+// connection / worker.gone cleanup. Its credential is issued by the gateway.
+
 func (c *ControlPlane) createEphemeral(spec coreworker.WorkerManifest, opts coreworker.CreateOptions) (coreworker.WorkerInfo, error) {
 	if spec.ID == "" {
 		return coreworker.WorkerInfo{}, fmt.Errorf("ephemeral worker requires an id")
@@ -529,9 +530,6 @@ func (c *ControlPlane) createEphemeral(spec coreworker.WorkerManifest, opts core
 	if spec.Placement != "" && spec.Placement != coreworker.PlacementUnmanagedProcess {
 		return coreworker.WorkerInfo{}, fmt.Errorf("ephemeral worker %s must use unmanaged-process", spec.ID)
 	}
-	if c.local.signer == nil {
-		return coreworker.WorkerInfo{}, fmt.Errorf("ephemeral worker %s: no token signer configured", spec.ID)
-	}
 	l := c.local.idLock(spec.ID)
 	l.Lock()
 	defer l.Unlock()
@@ -540,19 +538,9 @@ func (c *ControlPlane) createEphemeral(spec coreworker.WorkerManifest, opts core
 			return coreworker.WorkerInfo{}, fmt.Errorf("worker %s already exists", spec.ID)
 		}
 	}
-	tok, err := c.local.signer.Mint(spec.ID, 0) // no expiry: lifetime is the connection
-	if err != nil {
-		return coreworker.WorkerInfo{}, err
-	}
-	r, ok := c.local.bus.(interface {
-		RememberEphemeral(workerID, credential string) error
-	})
-	if !ok {
-		return coreworker.WorkerInfo{}, fmt.Errorf("ephemeral worker %s: bus identity controller cannot hold ephemeral credentials", spec.ID)
-	}
-	if err := r.RememberEphemeral(spec.ID, tok); err != nil {
-		return coreworker.WorkerInfo{}, err
-	}
+	// The connection credential is issued by the gateway when the caller needs
+	// it (project API / client); here we only register the process-lifetime
+	// runtime identity so the worker can attach through the bus.
 	idt := process.BuildRemoteIdentity(&process.IdentitySpec{
 		ID:            spec.ID,
 		Type:          spec.Type,
@@ -561,9 +549,6 @@ func (c *ControlPlane) createEphemeral(spec coreworker.WorkerManifest, opts core
 		AcceptFrom:    opts.Identity.AcceptFrom,
 	})
 	if err := process.RegisterTempIdentity(c.local.registry, idt); err != nil {
-		if f, ok := c.local.bus.(interface{ ForgetEphemeral(string) }); ok {
-			f.ForgetEphemeral(spec.ID)
-		}
 		return coreworker.WorkerInfo{}, err
 	}
 	c.local.ephemeralMu.Lock()
@@ -575,4 +560,20 @@ func (c *ControlPlane) createEphemeral(spec coreworker.WorkerManifest, opts core
 		Placement: coreworker.PlacementUnmanagedProcess,
 		State:     "running",
 	}, nil
+}
+
+// IsEphemeral reports whether id is a session-scoped unmanaged worker that has
+// no manifest and no durable identity. The assembly uses it on worker.gone to
+// revoke the gateway credential without touching durable unmanaged workers.
+func (c *ControlPlane) IsEphemeral(id string) bool {
+	c.local.ephemeralMu.Lock()
+	defer c.local.ephemeralMu.Unlock()
+	return c.local.ephemeral[id]
+}
+
+// ForgetEphemeral drops the ephemeral marker after worker.gone cleanup.
+func (c *ControlPlane) ForgetEphemeral(id string) {
+	c.local.ephemeralMu.Lock()
+	delete(c.local.ephemeral, id)
+	c.local.ephemeralMu.Unlock()
 }

@@ -226,7 +226,7 @@ func newTestEngineWith(t *testing.T, dir string, registry eventbus.IdentityTable
 	if err != nil {
 		t.Fatal(err)
 	}
-	bus := busidentity.New(idst, registry, eventbus.NewTokenSigner([]byte("test-secret")))
+	bus := busidentity.New(idst, registry)
 	types := builtin.NewRegistry()
 	mgr := lifecycle.New(lifecycle.Config{Build: types.Build})
 	bc := builtin.BuildContext{

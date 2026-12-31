@@ -92,7 +92,7 @@ func TestStateStorePersistsAndRecovers(t *testing.T) {
 			Manifests:  store.NewManifest(store.ProjectDir("p")),
 			StateStore: stateStore,
 			Registry:   registry,
-			Bus:        busidentity.New(ids, registry, eventbus.NewTokenSigner([]byte("test-secret"))),
+			Bus:        busidentity.New(ids, registry),
 		})
 		ft := fakeType{registry: registry, listener: listener}
 		cp.RegisterBuilder("probe", ft.build, nil)

@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/niq-run/niq/app/standalone/busidentity"
 	"github.com/niq-run/niq/app/standalone/store/identity"
+	projworker "github.com/niq-run/niq/app/standalone/worker"
 	"io"
 	"mime/multipart"
 	"net"
@@ -589,7 +591,7 @@ func newLocalIdentity(t *testing.T, registry eventbus.IdentityTable) *busidentit
 	if err != nil {
 		t.Fatal(err)
 	}
-	return busidentity.New(st, registry, eventbus.NewTokenSigner([]byte("test-secret")))
+	return busidentity.New(st, registry)
 }
 
 // lifecycleRig stands up the real thing the lifecycle endpoints talk to: the
@@ -675,10 +677,14 @@ func newLifecycleRig(t *testing.T) *lifecycleRig {
 			if replyID == nil {
 				replyID = evt.Payload["id"]
 			}
+			placement, _ := evt.Payload["placement"].(string)
+			if placement == "" {
+				placement = "in-process"
+			}
 			host.ReplyCompleted(evt.WorkerId, evt.RequestId, map[string]any{
 				"worker_id": replyID,
 				"status":    "ok",
-				"placement": "in-process",
+				"placement": placement,
 				"type":      "mcp",
 			}, evt.TraceID)
 		})
@@ -1503,5 +1509,79 @@ func TestBuiltinGrantsAreReadOnly(t *testing.T) {
 	after, _ := rig.bus.Lookup("host")
 	if len(after.PublishAllow) != len(before.PublishAllow) {
 		t.Fatalf("builtin ACL changed: before=%+v after=%+v", before.PublishAllow, after.PublishAllow)
+	}
+}
+
+// fakeWorkerCredentialManager records calls and lets tests force issue failure.
+type fakeWorkerCredentialManager struct {
+	issues  []projworker.WorkerCredentialOptions
+	issueID string
+	err     error
+}
+
+func (f *fakeWorkerCredentialManager) IssueWorkerCredential(_ context.Context, projectID, workerID string, opts projworker.WorkerCredentialOptions) (projworker.IssuedWorkerCredential, error) {
+	f.issues = append(f.issues, opts)
+	if f.err != nil {
+		return projworker.IssuedWorkerCredential{}, f.err
+	}
+	return projworker.IssuedWorkerCredential{ID: "cred-1", Secret: "niqw_secret_from_gateway"}, nil
+}
+
+func (f *fakeWorkerCredentialManager) RevokeWorkerCredential(context.Context, string, string) error {
+	return nil
+}
+
+func TestCreateUnmanagedWorkerIssuesGatewayCredential(t *testing.T) {
+	rig := newLifecycleRig(t)
+	rig.server.SetContext(ContextInfo{Mode: "project", Project: "alpha"})
+	cred := &fakeWorkerCredentialManager{}
+	rig.server.SetWorkerCredentials(cred)
+
+	body := `{"type":"mcp","id":"w1","placement":"unmanaged-process"}`
+	resp, err := http.Post("http://"+rig.addr+"/api/workers/create", "application/json", strings.NewReader(body))
+	if err != nil {
+		t.Fatalf("POST create: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	var created WorkerCreated
+	if err := json.NewDecoder(resp.Body).Decode(&created); err != nil {
+		t.Fatal(err)
+	}
+	if !created.Remote || created.Managed || created.Credential != "niqw_secret_from_gateway" {
+		t.Fatalf("created = %+v", created)
+	}
+	if len(cred.issues) != 1 || cred.issues[0].IssuedBy != "project:alpha" {
+		t.Fatalf("credential issues = %+v", cred.issues)
+	}
+}
+
+func TestCreateUnmanagedWorkerRollsBackWhenCredentialIssueFails(t *testing.T) {
+	rig := newLifecycleRig(t)
+	rig.server.SetContext(ContextInfo{Mode: "project", Project: "alpha"})
+	cred := &fakeWorkerCredentialManager{err: errors.New("gateway down")}
+	rig.server.SetWorkerCredentials(cred)
+
+	body := `{"type":"mcp","id":"w2","placement":"unmanaged-process"}`
+	resp, err := http.Post("http://"+rig.addr+"/api/workers/create", "application/json", strings.NewReader(body))
+	if err != nil {
+		t.Fatalf("POST create: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusBadGateway {
+		t.Fatalf("status = %d, want 502", resp.StatusCode)
+	}
+	// The host saw the spawn and then the compensating destroy.
+	for i := 0; i < 2; i++ {
+		select {
+		case req := <-rig.hostReqs:
+			if i == 1 && req["worker_id"] != "w2" {
+				t.Fatalf("compensating host call = %+v, want destroy for w2", req)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("missing host call %d", i)
+		}
 	}
 }

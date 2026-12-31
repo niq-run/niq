@@ -368,7 +368,7 @@ func restartControl(withProjects bool) error {
 			addr = saved
 		}
 	}
-	// Credentials survive in ~/.niq/gateway/host/auth.json, so a restart needs no
+	// Credentials survive in ~/.niq/gateway/auth/client.json, so a restart needs no
 	// --auth to keep remote access behind the same basic-auth pair.
 	st, err := ensureGateway(addr, "", askOnTerminal())
 	if err != nil {

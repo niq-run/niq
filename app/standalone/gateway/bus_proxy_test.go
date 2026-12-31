@@ -3,6 +3,10 @@ package gateway
 import (
 	"io"
 	"net/http"
+	"time"
+
+	"github.com/niq-run/niq/app/standalone/gateway/auth"
+	"github.com/niq-run/niq/app/standalone/store"
 	"net/http/httptest"
 	"net/url"
 	"strconv"
@@ -31,7 +35,7 @@ func setProjectBusPort(t *testing.T, id, port string) {
 }
 
 type busHit struct {
-	method, path, query, body string
+	method, path, query, body, workerHeader string
 }
 
 // fakeBus starts an upstream that records what the gateway forwards.
@@ -40,7 +44,7 @@ func fakeBus(t *testing.T) (*httptest.Server, <-chan busHit) {
 	hits := make(chan busHit, 8)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
-		hits <- busHit{method: r.Method, path: r.URL.Path, query: r.URL.RawQuery, body: string(body)}
+		hits <- busHit{method: r.Method, path: r.URL.Path, query: r.URL.RawQuery, body: string(body), workerHeader: r.Header.Get("X-Niq-Worker-ID")}
 		w.WriteHeader(http.StatusOK)
 		_, _ = io.WriteString(w, "ok")
 	}))
@@ -68,20 +72,34 @@ func TestBusProxyForwardsEndpoints(t *testing.T) {
 	srv, hits := fakeBus(t)
 	setProjectBusPort(t, "alpha", portOf(t, srv.URL))
 	base := newControl(t)
+	secret := issueTestWorkerCredential(t, "alpha", "w")
 
-	code, body := doGet(t, base+"/p/alpha/bus/events?worker_id=w&credential=secret")
-	if code != http.StatusOK {
-		t.Fatalf("events status=%d (%s), want 200", code, body)
+	req, _ := http.NewRequest(http.MethodGet, base+"/p/alpha/bus/events?worker_id=w", nil)
+	req.Header.Set("Authorization", "Bearer "+secret)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("events request: %v", err)
+	}
+	bodyBytes, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("events status=%d (%s), want 200", resp.StatusCode, bodyBytes)
 	}
 	got := <-hits
 	if got.method != http.MethodGet || got.path != "/events" {
 		t.Fatalf("forwarded %s %s, want GET /events", got.method, got.path)
 	}
-	if !strings.Contains(got.query, "credential=secret") {
-		t.Fatalf("credential query was not passed through: %q", got.query)
+	if strings.Contains(got.query, "credential=") {
+		t.Fatalf("credential query leaked upstream: %q", got.query)
+	}
+	if got.workerHeader != "w" {
+		t.Fatalf("upstream worker header = %q, want w", got.workerHeader)
 	}
 
-	resp, err := http.Post(base+"/p/alpha/bus/publish", "application/json", strings.NewReader(`{"x":1}`))
+	req, _ = http.NewRequest(http.MethodPost, base+"/p/alpha/bus/publish", strings.NewReader(`{"x":1}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+secret)
+	resp, err = http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatalf("publish: %v", err)
 	}
@@ -198,4 +216,19 @@ func TestRedactURI(t *testing.T) {
 	if !strings.Contains(got, "credential=REDACTED") {
 		t.Fatalf("redacted URI should carry credential=REDACTED: %s", got)
 	}
+}
+
+// issueTestWorkerCredential mints one credential through the gateway auth module
+// for a bus proxy test.
+func issueTestWorkerCredential(t *testing.T, projectID, workerID string) string {
+	t.Helper()
+	st, err := auth.Open(store.ClientCredentialsPath(), store.WorkerCredentialsPath())
+	if err != nil {
+		t.Fatalf("open auth store: %v", err)
+	}
+	issued, err := st.IssueWorker(projectID, workerID, time.Hour, "test", false)
+	if err != nil {
+		t.Fatalf("issue worker credential: %v", err)
+	}
+	return issued.Secret
 }

@@ -2,7 +2,6 @@ package project
 
 import (
 	"context"
-	"crypto/rand"
 	"fmt"
 	"io"
 	"log"
@@ -99,13 +98,11 @@ func RunProject(opts ProjectRunOptions) error {
 	busAddr := opts.BusAddr
 	if busAddr == "" {
 		if p.Ports.Bus != 0 {
-			// Bind the event bus on all interfaces so remote workers can connect
-			// directly (authenticated by their bus credential), not through the
-			// control plane. The WebUI — below — stays loopback-only: it is the
-			// thing meant to be reached through the control plane.
-			busAddr = fmt.Sprintf(":%d", p.Ports.Bus)
+			// The project bus is loopback-only: external workers authenticate
+			// at the gateway and reach it through /p/<id>/bus/*.
+			busAddr = fmt.Sprintf("127.0.0.1:%d", p.Ports.Bus)
 		} else {
-			busAddr = ":0"
+			busAddr = "127.0.0.1:0"
 		}
 	}
 	// The browser shell is the only remote entry; a project API listens on
@@ -202,23 +199,13 @@ func runAssembly(opts assemblyOptions) error {
 	// which live only as long as this process.
 	registry := eventbus.NewLayeredRegistry(eventbus.NewMemoryIdentityRegistry())
 
-	// Token signer: the bus's single issuing/verifying authority for remote
-	// connections. Rooted on a persisted per-project secret so long-lived
-	// provisioned tokens survive a restart.
-	secret, err := loadOrCreateRootSecret(opts.ProjDir)
-	if err != nil {
-		return fmt.Errorf("project: create signer: %w", err)
-	}
-	signer := eventbus.NewTokenSigner(secret)
-
-	// Bus identity control plane: the single durable owner of who may say what.
-	// It is seeded BEFORE the bus starts serving, so a remote worker can
-	// authenticate on its first reconnect.
+	// Bus identity control plane: the single durable owner of who may say what
+	// (identity + ACL only; credentials live in the gateway auth module).
 	identityStore, err := identity.New(filepath.Join(opts.ProjDir, "identities.json"))
 	if err != nil {
 		return fmt.Errorf("project: open identity store: %w", err)
 	}
-	busControl := busidentity.New(identityStore, registry, signer)
+	busControl := busidentity.New(identityStore, registry)
 	// Archived workers keep their durable grants but are not part of the running
 	// swarm, so they are not projected at startup.
 	manifests := store.NewManifest(opts.ProjDir)
@@ -252,12 +239,26 @@ func runAssembly(opts assemblyOptions) error {
 	engine := eventbus.NewEngine(registry, evtStore)
 
 	// A temporary identity lives only as long as its connection. Revoking it on
-	// worker.gone is what makes a session-scoped (ephemeral) worker one-shot: the
-	// next connection must provision a fresh credential.
+	// worker.gone is what makes a session-scoped (ephemeral) worker one-shot;
+	// the gateway credential is revoked below once the control plane exists.
+	var cp *projworker.ControlPlane
+	credMgr := newGatewayCredentialManager()
 	engine.OnEvent(func(evt event.Event) {
-		if evt.Type == event.TypeWorkerGone {
-			registry.RevokeTemp(evt.WorkerId)
-			busControl.ForgetEphemeral(evt.WorkerId)
+		if evt.Type != event.TypeWorkerGone {
+			return
+		}
+		registry.RevokeTemp(evt.WorkerId)
+		if cp != nil && cp.IsEphemeral(evt.WorkerId) {
+			cp.ForgetEphemeral(evt.WorkerId)
+			if credMgr != nil {
+				go func(id string) {
+					ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+					defer cancel()
+					if err := credMgr.RevokeWorkerCredential(ctx, opts.ContextInfo.Project, id); err != nil {
+						log.Printf("[project] revoke ephemeral credential %s: %v", id, err)
+					}
+				}(evt.WorkerId)
+			}
 		}
 	})
 
@@ -287,7 +288,7 @@ func runAssembly(opts assemblyOptions) error {
 	var busAddr string
 	if opts.BusAddr != "" {
 		startBus := func(addr string) (string, error) {
-			srv := httptrans.NewServer(engine, registry, signer, addr)
+			srv := httptrans.NewTrustedServer(engine, registry, addr)
 			b, err := srv.Bind()
 			if err != nil {
 				return "", err
@@ -327,16 +328,16 @@ func runAssembly(opts assemblyOptions) error {
 	providers := providerpkg.NewManager(store.LoadProvider, creds.Resolve)
 	go providers.Run(ctx, 2*time.Second)
 
-	cp := projworker.New(projworker.Config{
-		ProjectID:  opts.ContextInfo.Project,
-		Manifests:  manifests,
-		StateStore: stateStore,
-		Registry:   registry,
-		Bus:        busControl,
-		Signer:     signer,
-		Engine:     engine,
-		Supervisor: supervisor,
-		Secrets:    creds,
+	cp = projworker.New(projworker.Config{
+		ProjectID:   opts.ContextInfo.Project,
+		Manifests:   manifests,
+		StateStore:  stateStore,
+		Registry:    registry,
+		Bus:         busControl,
+		Credentials: credMgr,
+		Engine:      engine,
+		Supervisor:  supervisor,
+		Secrets:     creds,
 	})
 
 	credWorker, err := joinCredentialWorker(ctx, creds, listener, busControl)
@@ -441,6 +442,7 @@ func runAssembly(opts assemblyOptions) error {
 		app.SetProjectDir(opts.ProjDir)
 		app.SetBusControl(busControl)
 		app.SetSecrets(creds)
+		app.SetWorkerCredentials(credMgr)
 		// Order the worker list by the stamp each worker persists when it
 		// receives an event. Activity is not runtime state, so it is its own
 		// store sharing the workers/ root.
@@ -534,34 +536,6 @@ func bindServer(reqAddr string, start func(addr string) (string, error)) (string
 		return resolved2, nil
 	}
 	return "", err
-}
-
-// rootSecretPath is the file holding the project bus's token-signing secret.
-const rootSecretPath = "root_secret"
-
-// loadOrCreateRootSecret loads the project's signing secret, generating and
-// persisting a fresh random one on first use. The secret anchors the bus's
-// single token-issuing authority; persisting it lets long-lived provisioned
-// tokens remain verifiable across restarts.
-func loadOrCreateRootSecret(dir string) ([]byte, error) {
-	if dir == "" {
-		return nil, fmt.Errorf("root secret requires a dir")
-	}
-	p := filepath.Join(dir, rootSecretPath)
-	if b, err := os.ReadFile(p); err == nil && len(b) > 0 {
-		return b, nil
-	}
-	b := make([]byte, 32)
-	if _, err := rand.Read(b); err != nil {
-		return nil, err
-	}
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return nil, err
-	}
-	if err := os.WriteFile(p, b, 0600); err != nil {
-		return nil, err
-	}
-	return b, nil
 }
 
 // joinCredentialWorker brings the app-hosted credential broker onto the bus.

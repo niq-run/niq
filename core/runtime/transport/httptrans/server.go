@@ -8,6 +8,7 @@ import (
 	"log"
 	"net"
 	stdhttp "net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -32,13 +33,14 @@ import (
 //	srv := httptrans.NewServer(engine, registry, signer, ":8080")
 //	srv.Start(ctx)
 type Server struct {
-	engine   *eventbus.Engine
-	registry eventbus.IdentityTable
-	signer   *eventbus.TokenSigner // token mint/verify; nil refuses all remote auth
-	addr     string
-	listener net.Listener
-	bound    string   // resolved host:port, empty until Bind
-	sessions sync.Map // map[workerID]*busSide
+	engine        *eventbus.Engine
+	registry      eventbus.IdentityTable
+	signer        *eventbus.TokenSigner // token mint/verify; nil refuses all remote auth
+	trustLoopback bool                  // gateway-trusted mode: loopback callers are pre-authenticated
+	addr          string
+	listener      net.Listener
+	bound         string   // resolved host:port, empty until Bind
+	sessions      sync.Map // map[workerID]*busSide
 }
 
 // NewServer creates an HTTP transport server. signer authenticates remote
@@ -50,6 +52,21 @@ func NewServer(engine *eventbus.Engine, registry eventbus.IdentityTable, signer 
 		registry: registry,
 		signer:   signer,
 		addr:     addr,
+	}
+}
+
+// NewTrustedServer is the standalone project-bus mode. The bus is bound to
+// loopback behind the gateway: callers on loopback are already trusted by the
+// gateway/OS boundary, so no worker token is verified here. The gateway injects
+// X-Niq-Worker-ID after authenticating an external worker credential; local
+// managed workers may declare worker_id directly. Non-loopback peers are
+// rejected outright.
+func NewTrustedServer(engine *eventbus.Engine, registry eventbus.IdentityTable, addr string) *Server {
+	return &Server{
+		engine:        engine,
+		registry:      registry,
+		trustLoopback: true,
+		addr:          addr,
 	}
 }
 
@@ -129,6 +146,51 @@ func (s *Server) authenticate(credential string) (corebus.Identity, error) {
 // authError carries a machine-readable code alongside the human message, so the
 // transport can respond with a distinct indicator a remote peer can act on
 // (most importantly "expired": the peer should re-provision a fresh token).
+// authenticateRequest chooses the configured transport authentication mode.
+func (s *Server) authenticateRequest(r *stdhttp.Request, credential, claimedWorkerID string) (corebus.Identity, error) {
+	if !s.trustLoopback {
+		return s.authenticate(credential)
+	}
+	if !isLoopbackPeer(r.RemoteAddr) {
+		return corebus.Identity{}, &authError{code: "not_local", msg: "project bus only accepts loopback callers behind the gateway"}
+	}
+	workerID := strings.TrimSpace(r.Header.Get("X-Niq-Worker-ID"))
+	if workerID == "" {
+		workerID = strings.TrimSpace(claimedWorkerID)
+	}
+	if workerID == "" {
+		return corebus.Identity{}, &authError{code: "missing", msg: "worker id is required"}
+	}
+	id, ok := s.registry.Lookup(workerID)
+	if !ok {
+		return corebus.Identity{}, &authError{code: "unknown", msg: fmt.Sprintf("unknown worker: %s", workerID)}
+	}
+	if !id.Remote {
+		return corebus.Identity{}, &authError{code: "not_remote", msg: fmt.Sprintf("worker %s is not remote-connectable", workerID)}
+	}
+	return id, nil
+}
+
+func bearerCredential(r *stdhttp.Request) string {
+	h := r.Header.Get("Authorization")
+	if len(h) < 8 || !strings.EqualFold(h[:7], "Bearer ") {
+		return ""
+	}
+	return strings.TrimSpace(h[7:])
+}
+
+func isLoopbackPeer(remoteAddr string) bool {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		host = remoteAddr
+	}
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
 type authError struct {
 	code string
 	msg  string
@@ -178,9 +240,12 @@ func (s *Server) writeAuthError(w stdhttp.ResponseWriter, err error) {
 // Query parameters:
 //   - credential: the signed bus token (source of the authoritative worker id)
 func (s *Server) handleEvents(w stdhttp.ResponseWriter, r *stdhttp.Request) {
-	credential := r.URL.Query().Get("credential")
+	credential := bearerCredential(r)
+	if credential == "" {
+		credential = r.URL.Query().Get("credential")
+	}
 
-	id, err := s.authenticate(credential)
+	id, err := s.authenticateRequest(r, credential, r.URL.Query().Get("worker_id"))
 	if err != nil {
 		s.writeAuthError(w, err)
 		return
@@ -274,7 +339,7 @@ func (s *Server) handleEvents(w stdhttp.ResponseWriter, r *stdhttp.Request) {
 
 type publishRequest struct {
 	WorkerID   string        `json:"worker_id"`
-	Credential string        `json:"credential"`
+	Credential string        `json:"credential,omitempty"`
 	Type       string        `json:"type"` // "send" or "broadcast"
 	Events     []event.Event `json:"events"`
 	Targets    []string      `json:"targets,omitempty"`
@@ -294,11 +359,15 @@ func (s *Server) handlePublish(w stdhttp.ResponseWriter, r *stdhttp.Request) {
 		return
 	}
 
-	// Authenticate by token and derive the worker id from its claims; the
-	// body's self-declared req.WorkerID is never trusted for routing. A
-	// connection is pinned to whatever id its token proved at /events, so
-	// /publish cannot impersonate another worker under a different id.
-	id, err := s.authenticate(req.Credential)
+	// Authenticate and derive the worker id. In token mode the id comes from
+	// the verified token claims, never the body. In trusted loopback mode the
+	// gateway has already authenticated the caller and injected X-Niq-Worker-ID;
+	// a local direct caller may name its worker id (loopback trust).
+	credential := bearerCredential(r)
+	if credential == "" {
+		credential = req.Credential
+	}
+	id, err := s.authenticateRequest(r, credential, req.WorkerID)
 	if err != nil {
 		s.writeAuthError(w, err)
 		return

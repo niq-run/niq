@@ -77,9 +77,34 @@ func GatewayClientDir() string { return filepath.Join(Root(), "gateway", "client
 // host files (the server role): <root>/gateway/host.
 func GatewayHostDir() string { return filepath.Join(Root(), "gateway", "host") }
 
-// AuthConfigPath returns the WebUI basic-auth file:
-// <root>/gateway/host/auth.json, or the NIQ_AUTH_CONFIG override. Its content
-// belongs to the shell; this function only says where it lives.
+// GatewayAuthDir returns the gateway credential module directory:
+// <root>/gateway/auth. It holds client.json (gateway callers) and worker.json
+// (external worker credentials).
+func GatewayAuthDir() string { return filepath.Join(Root(), "gateway", "auth") }
+
+// ClientCredentialsPath returns <root>/gateway/auth/client.json (or the
+// NIQ_CLIENT_CREDENTIALS_CONFIG override). It stores both basic-auth and token
+// records, discriminated by kind.
+func ClientCredentialsPath() string {
+	if p := os.Getenv("NIQ_CLIENT_CREDENTIALS_CONFIG"); p != "" {
+		return p
+	}
+	return filepath.Join(GatewayAuthDir(), "client.json")
+}
+
+// WorkerCredentialsPath returns <root>/gateway/auth/worker.json (or the
+// NIQ_WORKER_CREDENTIALS_CONFIG override). Every worker credential is
+// project-scoped; only digests are persisted.
+func WorkerCredentialsPath() string {
+	if p := os.Getenv("NIQ_WORKER_CREDENTIALS_CONFIG"); p != "" {
+		return p
+	}
+	return filepath.Join(GatewayAuthDir(), "worker.json")
+}
+
+// AuthConfigPath is the legacy WebUI basic-auth file:
+// <root>/gateway/host/auth.json, or the NIQ_AUTH_CONFIG override. New code
+// reads the basic record from client.json; kept only for old-layout helpers.
 func AuthConfigPath() string {
 	if p := os.Getenv("NIQ_AUTH_CONFIG"); p != "" {
 		return p
@@ -87,9 +112,9 @@ func AuthConfigPath() string {
 	return filepath.Join(GatewayHostDir(), "auth.json")
 }
 
-// TokensPath returns the gateway API-token file: <root>/gateway/host/tokens.json,
-// or the NIQ_TOKENS_CONFIG override. Entries hold only token digests; the file
-// itself is still owner-only.
+// TokensPath is the legacy gateway API-token file:
+// <root>/gateway/host/tokens.json, or the NIQ_TOKENS_CONFIG override. New code
+// uses client.json; kept only for old-layout helpers.
 func TokensPath() string {
 	if p := os.Getenv("NIQ_TOKENS_CONFIG"); p != "" {
 		return p

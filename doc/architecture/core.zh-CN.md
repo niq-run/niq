@@ -143,7 +143,7 @@ type WorkerCreator interface {
 - `IdentitySeed` 是总线身份模块的创建期输入；空字段回落到类型注册时声明的默认 seed，已存在的持久 ACL 永不被覆盖。
 - 类型默认 ACL 由类型表（`builtin.Registry`）显式声明，不藏在 connect 闭包里；process placement 使用远程默认值。
 - `WorkerCreator` 负责创建事务：解析/校验声明 → 调 identity 模块的 `SeedIdentity` 初始化 ACL → 写 manifest → 激活 → 失败补偿。host worker 只调用这一个操作，不再自己拼控制器。
-- `Ephemeral` 仅用于 `unmanaged-process` worker：不写 manifest、不写持久身份，凭据只存在内存中。
+- `Ephemeral` 仅用于 `unmanaged-process` worker：不写 manifest、不写持久身份；运行时登记临时身份，凭据只存在 gateway 内存中。
 
 `WorkerPatch` 是对声明面的部分更新：
 
@@ -243,21 +243,19 @@ type IdentityController interface {
     Unregister(workerID string) error
     SeedIdentity(id Identity, defaults, seed IdentitySeed) (created bool, error)
     UpdateACL(workerID string, publish []PublishPattern, subscribe []EventPattern) error
-    IssueCredential(workerID string) (string, error)
-    RevokeCredential(workerID string) error
     Lookup(workerID string) (Identity, bool)
     List() []Identity
 }
 ```
 
-- `Identity` 是公开视图，**不含明文 credential**；credential 私有地由实现持有。
+- `Identity` 是公开视图，**不含凭据**；worker 凭据由 gateway 认证模块（`gateway/auth`）按项目持有。
 - `SeedIdentity` 负责首次总线 ACL 初始化，并对已存在身份幂等：它合并默认值与显式 seed、只填充 nil 授权字段，并把持久身份重新投影到运行时表；已存在的持久 ACL（含显式拒绝）保持权威。
 - 运行时路由用的在线/临时投影由内部的 `eventbus.IdentityTable` 表达，
   不属于公共 `IdentityController` 契约。
 - `PublishAllow` / `SubscribeAllow` 是总线 ACL；
   `WorkerManifest.Subscribe` 是 worker 的运行时注意力，不是 ACL。
   有效广播订阅 = `Subscribe ∩ SubscribeAllow`，且 `Subscribe` 只能收窄，不能扩大。
-- 凭据不属于身份领域：standalone 由 `gateway` 统一校验入站客户端与 worker 连接；distributed 由 `bus-gateway` 校验总线/worker 接入、`agent` 处理应用层入站；`bus-identity` 只保留身份与 ACL。当前 `IdentityController` 仍保留凭据签发/吊销入口，属于过渡状态。
+- 凭据不属于身份领域：standalone 由 `gateway` 统一校验入站客户端与 worker 连接；distributed 由 `bus-gateway` 校验总线/worker 接入、`agent` 处理应用层入站；`bus-identity` 只保留身份与 ACL。凭据的签发/校验/吊销/存储归 `app/standalone/gateway/auth`（`client.json` / `worker.json`）。
 
 ### 2.4 event：统一事件信封
 

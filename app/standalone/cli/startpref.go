@@ -96,10 +96,10 @@ func rememberStartAddr(addr string) error {
 // serves anyone who can reach the port, so both the prompt and the resolver
 // refuse to take such a bind.
 func authConfigured() bool {
-	if cfg, err := gateway.LoadAuth(store.AuthConfigPath()); err == nil && cfg.User != "" && cfg.Pass != "" {
+	if cfg, err := gateway.LoadAuth(store.ClientCredentialsPath()); err == nil && cfg.User != "" && cfg.Pass != "" {
 		return true
 	}
-	if tokens, err := gateway.LoadTokenStore(store.TokensPath()); err == nil {
+	if tokens, err := gateway.LoadTokenStore(store.ClientCredentialsPath()); err == nil {
 		return tokens.Len() > 0
 	}
 	return false
@@ -280,7 +280,7 @@ func promptBind(current string, auth bool, in *bufio.Reader) (bindChoice, error)
 		case "2", "all", "remote", "any":
 			if !auth {
 				fmt.Println(red("a remote bind needs basic auth first:"))
-				fmt.Println(dim("  niq --auth user:pass      (or write " + shortPath(store.AuthConfigPath()) + ")"))
+				fmt.Println(dim("  niq --auth user:pass      (or write " + shortPath(store.ClientCredentialsPath()) + ")"))
 				fmt.Println(dim("starting on loopback this time"))
 				// Not remembered: the operator has not actually decided yet.
 				return bindChoice{Addr: current}, nil

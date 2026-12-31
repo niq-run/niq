@@ -5,7 +5,8 @@
 // The pieces below it are separate on purpose. app/standalone/worker/builtin
 // holds the type table — the built-in types, the spawn parameters each accepts
 // and the builder for each — as assembly knowledge rather than mechanism.
-// app/standalone/worker/process owns OS children and credential provisioning.
+// app/standalone/worker/process owns OS children and identity provisioning;
+// worker credentials live in gateway/auth.
 // This package assembles them and knows no type of its own.
 //
 // It deliberately does NOT know about the project file layout: manifests are

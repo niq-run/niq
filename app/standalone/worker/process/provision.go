@@ -1,32 +1,23 @@
-// Bus identity and credential provisioning for third-party workers.
+// Bus identity provisioning for process workers.
 //
-//   - ProvisionManagedProcess: a child the host launches. Its grants are durable
-//     (they survive restarts and ACL edits), but its credential is minted per
-//     launch and registered only in the temporary runtime tier.
-//   - ProvisionUnmanagedProcess: a worker that dials in on its own. Its grants
-//     and credential are durable, so it can reconnect across restarts.
-//
-// Both write identity/ACL through bus.IdentityController — the single owner of
-// identity data — and return the credential to hand to the child. It does not
-// supervise anything; process lifecycle lives in supervisor.go.
+// Credentials belong to the gateway auth module, not to the bus identity
+// module. A local managed child connects to the project's loopback bus and is
+// trusted there; an external dial-in worker obtains a worker credential from
+// the gateway and authenticates at /p/<project>/bus/*. This file therefore
+// only ensures the bus identity/ACL exists and is projected into the runtime
+// registry.
 package process
 
 import (
 	"fmt"
 	"strings"
-	"time"
 
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
 	"github.com/niq-run/niq/core/runtime/eventbus"
 )
 
-// ── identity and credential provisioning ──
-
-// BuildRemoteIdentity assembles the remotable identity record for a
-// third-party worker. Remote is set so the transport authenticates it: this is
-// a worker that is allowed (indeed expected) to connect over the HTTP bus,
-// unlike an in-process worker whose id must never be claimable there.
+// BuildRemoteIdentity assembles the identity record for a process worker.
 func BuildRemoteIdentity(spec *IdentitySpec) corebus.Identity {
 	publish, subscribe := defaultRemoteGrants(spec.Type)
 	if len(spec.Subscriptions) > 0 {
@@ -45,9 +36,9 @@ func BuildRemoteIdentity(spec *IdentitySpec) corebus.Identity {
 	}
 }
 
-// defaultRemoteGrants is the type default for a worker that connects over the
-// remote bus. Empty grants fall back to "*"; a niq link gets only the grants
-// its bridge needs so it cannot relay unrelated traffic from the far side.
+// defaultRemoteGrants is the type default for a worker that connects over a
+// remote transport. Empty grants fall back to "*"; a niq link gets only the
+// grants its bridge needs so it cannot relay unrelated traffic from the far side.
 func defaultRemoteGrants(typ string) (publish []event.PublishPattern, subscribe []event.EventPattern) {
 	if typ == "niq" {
 		return []event.PublishPattern{
@@ -71,82 +62,40 @@ func DefaultIdentitySeed(typ string) corebus.IdentitySeed {
 	return corebus.IdentitySeed{PublishAllow: publish, SubscribeAllow: subscribe}
 }
 
-// tempTokenTTL is the fixed backstop lifetime of a managed-process worker's
-// token. The credential is in-memory only and dies with the process; the TTL is
-// deliberately NOT configurable — its real lifetime is the child's lifetime.
-const tempTokenTTL = 30 * 24 * time.Hour
+// ProvisionManagedProcess ensures a host-launched child has its durable bus
+// identity. It does not mint a credential: the child connects to the project's
+// loopback bus (or presents a gateway credential when configured externally).
+func ProvisionManagedProcess(control corebus.IdentityController, spec IdentitySpec) error {
+	return ensureRemoteIdentity(control, spec)
+}
 
-// ProvisionManagedProcess provisions a child the host itself launches. The
-// durable identity record carries the grants (so an ACL edit survives a
-// restart) without a durable credential; a fresh token is minted per launch and
-// registered in the temporary tier, which is where the transport authenticates
-// it. The token is returned for the child's environment.
-func ProvisionManagedProcess(registry eventbus.IdentityTable, signer *eventbus.TokenSigner, control corebus.IdentityController, spec IdentitySpec) (string, error) {
-	if signer == nil {
-		return "", fmt.Errorf("provision %s: no token signer configured", spec.ID)
-	}
+// ProvisionUnmanagedProcess ensures a self-started worker has its durable bus
+// identity. Its connection credential is issued separately through the gateway
+// control interface.
+func ProvisionUnmanagedProcess(control corebus.IdentityController, spec IdentitySpec) error {
+	return ensureRemoteIdentity(control, spec)
+}
+
+func ensureRemoteIdentity(control corebus.IdentityController, spec IdentitySpec) error {
 	if control == nil {
-		return "", fmt.Errorf("provision %s: no bus control plane", spec.ID)
+		return fmt.Errorf("provision %s: no bus identity control plane", spec.ID)
 	}
-	idt := corebus.Identity{WorkerID: spec.ID, Type: spec.Type, Remote: true, AcceptFrom: spec.AcceptFrom}
-	seed := corebus.IdentitySeed{PublishAllow: spec.Publish, SubscribeAllow: spec.Subscriptions, AcceptFrom: spec.AcceptFrom}
+	idt := BuildRemoteIdentity(&spec)
+	seed := corebus.IdentitySeed{
+		PublishAllow:   spec.Publish,
+		SubscribeAllow: spec.Subscriptions,
+		AcceptFrom:     spec.AcceptFrom,
+	}
 	if _, err := control.SeedIdentity(idt, DefaultIdentitySeed(spec.Type), seed); err != nil {
-		return "", err
+		return err
 	}
-	live, ok := control.Lookup(spec.ID)
-	if !ok {
-		return "", fmt.Errorf("provision %s: identity missing after seed", spec.ID)
-	}
-	live.Remote = true
-	tok, err := signer.Mint(spec.ID, tempTokenTTL)
-	if err != nil {
-		return "", err
-	}
-	if err := RegisterTempIdentity(registry, live); err != nil {
-		return "", err
-	}
-	return tok, nil
-}
-
-// credentialReader is a standalone-only capability of the local identity
-// controller: return the currently stored durable credential without rotating
-// it. Distributed controllers may omit it; provisioning then issues a fresh
-// credential.
-type credentialReader interface {
-	Credential(workerID string) (string, bool)
-}
-
-// ProvisionUnmanagedProcess provisions a remotely-connected worker — one the
-// host did NOT launch (a third party dials in on its own) — with a durable
-// identity and a long-lived signed credential. The controller owns credential
-// generation; this function only asks for/reuses one and returns it.
-func ProvisionUnmanagedProcess(control corebus.IdentityController, spec IdentitySpec) (string, error) {
-	if control == nil {
-		return "", fmt.Errorf("provision %s: no bus control plane", spec.ID)
-	}
-	idt := corebus.Identity{WorkerID: spec.ID, Type: spec.Type, Remote: true, AcceptFrom: spec.AcceptFrom}
-	seed := corebus.IdentitySeed{PublishAllow: spec.Publish, SubscribeAllow: spec.Subscriptions, AcceptFrom: spec.AcceptFrom}
-	created, err := control.SeedIdentity(idt, DefaultIdentitySeed(spec.Type), seed)
-	if err != nil {
-		return "", err
-	}
-	if created {
-		return control.IssueCredential(spec.ID)
-	}
-	if r, ok := control.(credentialReader); ok {
-		if credential, ok := r.Credential(spec.ID); ok && credential != "" {
-			return credential, nil
-		}
-	}
-	return control.IssueCredential(spec.ID)
+	return nil
 }
 
 // RegisterTempIdentity registers a temporary (process-lifetime) identity. It
 // prefers the in-memory tier of a LayeredRegistry so the id dies with the main
 // process; if the registry has no temp tier it falls back to a durable
-// registration so an unlayered registry still works in isolation. A stale temp
-// entry for the same id (from a prior provision before a respawn) is replaced
-// so re-provisioning is idempotent.
+// registration so an unlayered registry still works in isolation.
 func RegisterTempIdentity(registry eventbus.IdentityTable, id corebus.Identity) error {
 	if lyr, ok := registry.(*eventbus.LayeredRegistry); ok {
 		if err := lyr.RegisterTemp(id); err == nil {

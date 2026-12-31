@@ -30,12 +30,13 @@ type localConfig struct {
 	// placement managed-process is rejected (a project without an HTTP bus has
 	// nothing for a child to connect to).
 	Supervisor *process.Supervisor
-	// Registry and Signer provision third-party identities. Required for the
-	// two process placements.
+	// Registry holds live identities, including process-worker projections.
 	Registry eventbus.IdentityTable
-	Signer   *eventbus.TokenSigner
 	// Bus is the durable identity control plane. Required.
 	Bus corebus.IdentityController
+	// Credentials is the gateway credential module client used to revoke a
+	// destroyed worker's credentials. Optional in isolated unit tests.
+	Credentials WorkerCredentialManager
 	// Engine is used to drop a destroyed worker's live bus channel (which also
 	// broadcasts worker.gone). Optional.
 	Engine *eventbus.Engine
@@ -51,17 +52,17 @@ type localConfig struct {
 // local ManifestController and LifecycleController. It is an implementation
 // detail shared through embedding, not a public facade.
 type localState struct {
-	projectID  string
-	manager    *lifecycle.Controller
-	types      *builtin.Registry
-	manifests  ManifestStore
-	supervisor *process.Supervisor
-	registry   eventbus.IdentityTable
-	bus        corebus.IdentityController
-	signer     *eventbus.TokenSigner
-	engine     *eventbus.Engine
-	logf       func(string, ...any)
-	secrets    credentials.Resolver
+	projectID   string
+	manager     *lifecycle.Controller
+	types       *builtin.Registry
+	manifests   ManifestStore
+	supervisor  *process.Supervisor
+	registry    eventbus.IdentityTable
+	bus         corebus.IdentityController
+	credentials WorkerCredentialManager
+	engine      *eventbus.Engine
+	logf        func(string, ...any)
+	secrets     credentials.Resolver
 
 	mu        sync.Mutex
 	protected map[string]bool
@@ -100,21 +101,21 @@ func newLocalState(cfg localConfig) *localState {
 		secrets = credentials.Fallback{}
 	}
 	return &localState{
-		projectID:  cfg.ProjectID,
-		manager:    cfg.Manager,
-		types:      cfg.Types,
-		manifests:  cfg.Manifests,
-		supervisor: cfg.Supervisor,
-		registry:   cfg.Registry,
-		bus:        cfg.Bus,
-		signer:     cfg.Signer,
-		engine:     cfg.Engine,
-		logf:       logf,
-		secrets:    secrets,
-		protected:  map[string]bool{},
-		locks:      map[string]*sync.Mutex{},
-		builtins:   map[string]builtinEntry{},
-		ephemeral:  map[string]bool{},
+		projectID:   cfg.ProjectID,
+		manager:     cfg.Manager,
+		types:       cfg.Types,
+		manifests:   cfg.Manifests,
+		supervisor:  cfg.Supervisor,
+		registry:    cfg.Registry,
+		bus:         cfg.Bus,
+		credentials: cfg.Credentials,
+		engine:      cfg.Engine,
+		logf:        logf,
+		secrets:     secrets,
+		protected:   map[string]bool{},
+		locks:       map[string]*sync.Mutex{},
+		builtins:    map[string]builtinEntry{},
+		ephemeral:   map[string]bool{},
 	}
 }
 

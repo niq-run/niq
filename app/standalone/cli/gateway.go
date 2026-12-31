@@ -327,7 +327,7 @@ func runGatewayManager() error {
 // of the manager. Only the name and issue date travel; the digest stays in the
 // token store.
 func clientCredentials() ([]picker.ClientCredential, error) {
-	tokens, err := gateway.LoadTokenStore(store.TokensPath())
+	tokens, err := gateway.LoadTokenStore(store.ClientCredentialsPath())
 	if err != nil {
 		return nil, err
 	}
@@ -354,7 +354,7 @@ func rotateClientCredential(name string) (string, error) {
 // revokeClientCredential removes one client's token. The gateway re-reads the
 // store out of band, so the client loses access without a restart.
 func revokeClientCredential(name string) error {
-	tokens, err := gateway.LoadTokenStore(store.TokensPath())
+	tokens, err := gateway.LoadTokenStore(store.ClientCredentialsPath())
 	if err != nil {
 		return err
 	}
@@ -392,11 +392,11 @@ func writeRemoteGatewayConfig(out, name, bound string) (string, error) {
 		return "", fmt.Errorf("local gateway has no usable address (%q)", bound)
 	}
 	// The credential is a freshly minted API token named by the user,
-	// independent of the gateway's basic-auth pair: tokens.json only stores
-	// digests, so no existing token can be recovered. One token per remote
+	// independent of the gateway's basic-auth pair: client.json only stores
+	// token digests, so no existing token can be recovered. One token per remote
 	// client means handing one out never invalidates another, and `niq token
 	// revoke <name>` revokes exactly that machine.
-	tokens, err := gateway.LoadTokenStore(store.TokensPath())
+	tokens, err := gateway.LoadTokenStore(store.ClientCredentialsPath())
 	if err != nil {
 		return "", err
 	}
@@ -492,7 +492,7 @@ func askTokenName() (string, error) {
 	if name == "" {
 		name = "remote"
 	}
-	tokens, err := gateway.LoadTokenStore(store.TokensPath())
+	tokens, err := gateway.LoadTokenStore(store.ClientCredentialsPath())
 	if err != nil {
 		return "", err
 	}

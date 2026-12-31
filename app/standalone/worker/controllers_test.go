@@ -177,12 +177,11 @@ func newTestRig(t *testing.T, protect ...string) *testRig {
 		}
 	}()
 
-	signer := eventbus.NewTokenSigner([]byte("test-secret"))
 	idst, err := identity.New(filepath.Join(dir, "identities.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	bus := busidentity.New(idst, registry, signer)
+	bus := busidentity.New(idst, registry)
 	manifests := &memManifests{}
 	sup := projprocess.NewSupervisor("http://127.0.0.1:1", filepath.Join(dir, "workers"), func(string, ...any) {})
 	t.Cleanup(sup.Shutdown)
@@ -192,7 +191,6 @@ func newTestRig(t *testing.T, protect ...string) *testRig {
 		Manifests:  manifests,
 		Registry:   registry,
 		Bus:        bus,
-		Signer:     signer,
 		Engine:     engine,
 		Supervisor: sup,
 		Protect:    protect,
@@ -384,17 +382,14 @@ func TestCreateManagedProcess(t *testing.T) {
 	if !ok || PlacementOf(*d) != coreworker.PlacementManagedProcess || len(d.Command) == 0 {
 		t.Fatalf("declaration = %+v", d)
 	}
-	// A launched child carries a TEMP credential: the durable identity keeps
-	// the grants but no persisted credential; the runtime temp identity is live.
+	// A launched child has a projected remote identity; local children connect
+	// to the loopback bus without a credential.
 	durable, ok := rig.bus.Lookup("proc")
 	if !ok || !durable.Remote {
 		t.Fatalf("durable identity = %+v (ok=%v)", durable, ok)
 	}
-	if cred, ok := rig.bus.Credential("proc"); ok {
-		t.Fatalf("managed process persisted a credential: %q", cred)
-	}
 	if id, ok := rig.registry.Lookup("proc"); !ok || !id.Remote {
-		t.Fatalf("runtime identity = %+v (ok=%v): the child needs its temp identity", id, ok)
+		t.Fatalf("runtime identity = %+v (ok=%v)", id, ok)
 	}
 
 	waitForFile(t, marker)
@@ -441,10 +436,6 @@ func TestCreateUnmanagedProcess(t *testing.T) {
 	if !ok || !durable.Remote {
 		t.Fatalf("durable identity = %+v (ok=%v)", durable, ok)
 	}
-	cred, ok := rig.bus.Credential("remote")
-	if !ok || cred == "" {
-		t.Fatal("unmanaged process did not persist a credential")
-	}
 	id, ok := rig.registry.Lookup("remote")
 	if !ok || !id.Remote {
 		t.Fatalf("registry identity = %+v (ok=%v)", id, ok)
@@ -488,7 +479,7 @@ func TestCreateSeedsIdentityFromOptions(t *testing.T) {
 }
 
 // TestCreateEphemeralUsesOptionsIdentity verifies an ephemeral worker writes no
-// manifest and keeps its identity and credential only in memory.
+// manifest and keeps its identity only in memory; the gateway owns its credential.
 func TestCreateEphemeralUsesOptionsIdentity(t *testing.T) {
 	rig := newTestRig(t)
 	ctx := context.Background()
@@ -510,9 +501,6 @@ func TestCreateEphemeralUsesOptionsIdentity(t *testing.T) {
 	}
 	if _, ok := rig.bus.Lookup("eph"); ok {
 		t.Fatal("ephemeral worker persisted a durable identity")
-	}
-	if tok, ok := rig.bus.Credential("eph"); !ok || tok == "" {
-		t.Fatal("ephemeral worker has no in-memory credential")
 	}
 	runtime, ok := rig.registry.Lookup("eph")
 	if !ok || !runtime.Remote || len(runtime.PublishAllow) != 1 || runtime.PublishAllow[0].Type != "custom.*" {
@@ -599,7 +587,7 @@ func TestManagedProcessParamsBecomeEnv(t *testing.T) {
 		Command:   []string{"x"},
 	}
 	t.Setenv("SEP5_TOKEN", "resolved")
-	env := rig.lifecycle.launchSpec(d, "cred").Env
+	env := rig.lifecycle.launchSpec(d).Env
 	if env["TOKEN"] != "resolved" || env["ROOT"] != "/data" {
 		t.Fatalf("env = %+v", env)
 	}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/niq-run/niq/app/standalone/worker/process"
 	coreworker "github.com/niq-run/niq/core/itfs/worker"
+	"time"
 )
 
 // suspend / resume are the placement switchboards shared by the exported
@@ -43,14 +44,12 @@ func (b *lifecycleController) resume(ctx context.Context, id string) error {
 		if b.supervisor == nil {
 			return fmt.Errorf("worker %s: no process supervisor", id)
 		}
-		credential, err := process.ProvisionManagedProcess(b.registry, b.signer, b.bus, identityFromManifest(*m))
-		if err != nil {
+		if err := process.ProvisionManagedProcess(b.bus, identityFromManifest(*m)); err != nil {
 			return err
 		}
-		return b.supervisor.Start(b.launchSpec(*m, credential))
+		return b.supervisor.Start(b.launchSpec(*m))
 	case coreworker.PlacementUnmanagedProcess:
-		_, err := process.ProvisionUnmanagedProcess(b.bus, identityFromManifest(*m))
-		return err
+		return process.ProvisionUnmanagedProcess(b.bus, identityFromManifest(*m))
 	default:
 		if b.manager == nil {
 			return fmt.Errorf("worker %s: no instance manager", id)
@@ -215,11 +214,10 @@ func (b *lifecycleController) Restart(ctx context.Context, id string) error {
 		if err := b.supervisor.Remove(id); err != nil {
 			return err
 		}
-		credential, err := process.ProvisionManagedProcess(b.registry, b.signer, b.bus, identityFromManifest(*m))
-		if err != nil {
+		if err := process.ProvisionManagedProcess(b.bus, identityFromManifest(*m)); err != nil {
 			return err
 		}
-		return b.supervisor.Start(b.launchSpec(*m, credential))
+		return b.supervisor.Start(b.launchSpec(*m))
 	case coreworker.PlacementUnmanagedProcess:
 		return fmt.Errorf("worker %s runs outside this host and cannot be restarted", id)
 	default:
@@ -227,7 +225,7 @@ func (b *lifecycleController) Restart(ctx context.Context, id string) error {
 	}
 }
 
-func (b *lifecycleController) Destroy(_ context.Context, id string) error {
+func (b *lifecycleController) Destroy(ctx context.Context, id string) error {
 	l := b.idLock(id)
 	l.Lock()
 	defer l.Unlock()
@@ -250,6 +248,17 @@ func (b *lifecycleController) Destroy(_ context.Context, id string) error {
 	if b.engine != nil && b.engine.Channel(id) != nil {
 		b.engine.Disconnect(id)
 	}
+	if b.credentials != nil {
+		rctx := ctx
+		if rctx == nil {
+			rctx = context.Background()
+		}
+		rctx, cancel := context.WithTimeout(rctx, 5*time.Second)
+		defer cancel()
+		if err := b.credentials.RevokeWorkerCredential(rctx, b.projectID, id); err != nil {
+			b.logf("[worker %s] revoke credentials during destroy: %v", b.projectID, err)
+		}
+	}
 	if !eph {
 		b.logf("[worker %s] destroyed runtime %s", b.projectID, id)
 	}
@@ -262,13 +271,12 @@ func identityFromManifest(m Manifest) process.IdentitySpec {
 	return process.IdentitySpec{ID: m.ID, Type: m.Type}
 }
 
-// launchSpec lowers a manifest into the supervisor's launch input. The
-// credential is the freshly minted one (managed-process never persists it).
+// launchSpec lowers a manifest into the supervisor's launch input.
 //
 // Param values go through the assembly layer's secret provider: a `file:` /
 // `env:` reference is expanded here, at the boundary where a declaration turns
 // into a live process environment.
-func (b *lifecycleController) launchSpec(m Manifest, credential string) process.Spec {
+func (b *lifecycleController) launchSpec(m Manifest) process.Spec {
 	env := make(map[string]string, len(m.Params))
 	for k, v := range m.Params {
 		if s, ok := v.(string); ok {
@@ -276,12 +284,11 @@ func (b *lifecycleController) launchSpec(m Manifest, credential string) process.
 		}
 	}
 	return process.Spec{
-		ID:         m.ID,
-		Type:       m.Type,
-		Command:    m.Command,
-		Env:        env,
-		Cwd:        m.Cwd,
-		Credential: credential,
+		ID:      m.ID,
+		Type:    m.Type,
+		Command: m.Command,
+		Env:     env,
+		Cwd:     m.Cwd,
 	}
 }
 

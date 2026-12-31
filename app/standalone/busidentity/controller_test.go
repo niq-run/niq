@@ -17,7 +17,7 @@ func testControl(t *testing.T) (*Controller, *eventbus.LayeredRegistry) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return New(st, runtime, eventbus.NewTokenSigner([]byte("test-secret"))), runtime
+	return New(st, runtime), runtime
 }
 
 func TestSeedIdentityResolvesDefaultsAndOverrides(t *testing.T) {

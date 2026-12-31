@@ -144,7 +144,7 @@ type WorkerCreator interface {
 - `IdentitySeed` is creation-only input for the bus identity module; empty fields fall back to the worker type's configured default seed, and an existing durable ACL is never overwritten.
 - Type defaults are declared explicitly by the type table (`builtin.Registry`), not inside connect closures; process placements use their remote default.
 - `WorkerCreator` owns the creation transaction: resolve/validate the declaration, call the identity module's `SeedIdentity` to initialize ACL, write the manifest, activate the worker, and compensate on failure. Host workers call this one operation instead of composing controllers themselves.
-- `Ephemeral` is used only by `unmanaged-process` workers: no manifest and no durable identity are written; the credential lives only in memory.
+- `Ephemeral` is used only by `unmanaged-process` workers: no manifest and no durable identity are written; the identity is temporary in the runtime registry and its gateway credential lives only in gateway memory.
 
 `WorkerPatch` is a partial update of the declaration plane:
 
@@ -244,19 +244,17 @@ type IdentityController interface {
     Unregister(workerID string) error
     SeedIdentity(id Identity, defaults, seed IdentitySeed) (created bool, error)
     UpdateACL(workerID string, publish []PublishPattern, subscribe []EventPattern) error
-    IssueCredential(workerID string) (string, error)
-    RevokeCredential(workerID string) error
     Lookup(workerID string) (Identity, bool)
     List() []Identity
 }
 ```
 
-- `Identity` is the public view and **never contains a plaintext credential**; credentials are held privately by the implementation.
+- `Identity` is the public view and contains **no credential**; worker credentials live in the gateway auth module (`gateway/auth`), keyed by project.
 - `SeedIdentity` owns first-time bus ACL initialization and is idempotent for existing identities: it resolves defaults + explicit seed, fills only nil grant fields, and re-projects the durable identity into the runtime table. Existing durable ACL (including explicit deny-all) is authoritative.
 - The online/ephemeral projection used for runtime routing is represented by the internal `eventbus.IdentityTable`; it is not part of the public `IdentityController` contract.
 - `PublishAllow` / `SubscribeAllow` are bus ACLs; `WorkerManifest.Subscribe` is the worker's runtime attention, not an ACL.
   Effective broadcast subscriptions = `Subscribe ∩ SubscribeAllow`; `Subscribe` may only narrow, never widen.
-- Credentials are not the identity domain: standalone `gateway` authenticates inbound clients and worker connections; distributed `bus-gateway` authenticates bus/worker access and `agent` handles application ingress; `bus-identity` owns only identity and ACL. The current `IdentityController` still exposes credential issue/revoke entry points as a migration stopgap.
+- Credentials are not the identity domain: standalone `gateway` authenticates inbound clients and worker connections; distributed `bus-gateway` authenticates bus/worker access and `agent` handles application ingress; `bus-identity` owns only identity and ACL. Credential issue/verify/revoke/storage lives in `app/standalone/gateway/auth` (`client.json` / `worker.json`).
 
 ### 2.4 event: unified event envelope
 
