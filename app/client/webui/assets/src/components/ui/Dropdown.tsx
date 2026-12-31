@@ -22,6 +22,16 @@ export interface DropdownOption<T extends string = string> {
   // Center the label and omit the trailing check column (action rows such as
   // "load more").
   align?: 'left' | 'center'
+  // Keep the panel open after picking this row (opening a nested list/page or
+  // toggling a per-row action). The caller typically handles the value itself.
+  keepOpen?: boolean
+  // Optional trailing control rendered inside the row (before the check mark).
+  // Clicks on it are ignored by the row pick handler; give the control its own
+  // handler and data-dd-action wrapper so it does not select the option.
+  action?: ReactNode
+  // Optional side flyout options: hovering/clicking the row opens them in a
+  // second panel beside the main dropdown without replacing the main list.
+  submenu?: ReadonlyArray<DropdownOptionInput<T>>
 }
 
 export type DropdownOptionInput<T extends string = string> = T | DropdownOption<T>
@@ -85,6 +95,9 @@ interface DropdownProps<T extends string = string> {
   // (a mode switch above a list) keeps the standard behaviour. `close` closes
   // the panel after a pick.
   panelContent?: (close: () => void) => ReactNode
+  // Reports the panel's open state so callers can reset a nested page/query
+  // when the popup closes.
+  onOpenChange?: (open: boolean) => void
 }
 
 // The panel's preferred height, and the minimum room it needs below the trigger
@@ -148,10 +161,14 @@ export default function Dropdown<T extends string = string>({
   searchPlaceholder,
   ariaLabel,
   panelContent,
+  onOpenChange,
 }: DropdownProps<T>) {
   const { colors } = useTheme()
   const { t } = useI18n()
   const isMobile = useIsMobile()
+  const opts: DropdownOption<T>[] = options.map((o) =>
+    typeof o === 'string' ? { value: o as T, label: o } : o,
+  )
   const [open, setOpen] = useState(false)
   const [pos, setPos] = useState<PanelPos | null>(null)
   const [hover, setHover] = useState(false)
@@ -161,15 +178,48 @@ export default function Dropdown<T extends string = string>({
   // The search box's text. Reset on every open so a closed panel never
   // remembers a filter the user cannot see.
   const [query, setQuery] = useState('')
+  const [submenuValue, setSubmenuValue] = useState<string | null>(null)
+  const [submenuPos, setSubmenuPos] = useState<{ left: number; top: number; width: number; maxHeight: number; z: number } | null>(null)
+  const submenuRef = useRef<HTMLDivElement>(null)
+  const submenuCloseTimer = useRef<number | undefined>(undefined)
+  const onOpenChangeRef = useRef(onOpenChange)
+  onOpenChangeRef.current = onOpenChange
+  useEffect(() => { onOpenChangeRef.current?.(open) }, [open])
+  useEffect(() => {
+    if (open) return
+    window.clearTimeout(submenuCloseTimer.current)
+    setSubmenuValue(null)
+    setSubmenuPos(null)
+  }, [open])
+  useEffect(() => {
+    if (submenuValue === null) return
+    if (!opts.some((o) => o.value === submenuValue && o.submenu?.length)) {
+      setSubmenuValue(null)
+      setSubmenuPos(null)
+    }
+  }, [opts, submenuValue])
+  useEffect(() => () => window.clearTimeout(submenuCloseTimer.current), [])
+  useEffect(() => {
+    if (!submenuValue) return
+    const close = (e: Event) => {
+      if (e.type === 'scroll' && submenuRef.current?.contains(e.target as Node)) return
+      window.clearTimeout(submenuCloseTimer.current)
+      setSubmenuValue(null)
+      setSubmenuPos(null)
+    }
+    window.addEventListener('resize', close)
+    window.addEventListener('scroll', close, true)
+    return () => {
+      window.removeEventListener('resize', close)
+      window.removeEventListener('scroll', close, true)
+    }
+  }, [submenuValue])
   const dropdownId = useId()
   const wrapRef = useRef<HTMLDivElement>(null)
   const trigRef = useRef<HTMLDivElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
 
-  const opts: DropdownOption<T>[] = options.map((o) =>
-    typeof o === 'string' ? { value: o as T, label: o } : o,
-  )
   const chosen = multiple ? (values ?? []) : (value ? [value] : [])
   const isOn = (v: T) => chosen.includes(v)
   const active = chosen.length > 0
@@ -322,7 +372,35 @@ export default function Dropdown<T extends string = string>({
       return
     }
     onChange?.(v)
-    setOpen(false)
+    if (!opts.find((o) => o.value === v)?.keepOpen) setOpen(false)
+  }
+
+  const cancelSubmenuClose = () => window.clearTimeout(submenuCloseTimer.current)
+  const scheduleSubmenuClose = () => {
+    window.clearTimeout(submenuCloseTimer.current)
+    submenuCloseTimer.current = window.setTimeout(() => {
+      setSubmenuValue(null)
+      setSubmenuPos(null)
+    }, 160)
+  }
+  const openSubmenu = (i: number, o: DropdownOption<T>) => {
+    if (!o.submenu?.length) return
+    const rowEl = panelRef.current?.querySelector(`[data-dd-row="${i}"]`) as HTMLElement | null
+    const panelEl = panelRef.current
+    if (!rowEl || !panelEl) return
+    window.clearTimeout(submenuCloseTimer.current)
+    const rowRect = rowEl.getBoundingClientRect()
+    const panelRect = panelEl.getBoundingClientRect()
+    const width = Math.min(260, Math.max(180, panelRect.width))
+    const spaceRight = window.innerWidth - panelRect.right - 8
+    const left = spaceRight >= width + 6
+      ? panelRect.right + 4
+      : Math.max(8, Math.min(panelRect.left - width - 4, window.innerWidth - width - 8))
+    const top = Math.max(8, Math.min(rowRect.top, window.innerHeight - 160))
+    const maxHeight = Math.min(360, Math.max(120, window.innerHeight - top - 8))
+    const z = (pos?.z ?? 200) + 1
+    setSubmenuValue(o.value)
+    setSubmenuPos({ left, top, width, maxHeight, z })
   }
 
   const labelOf = (v: T): ReactNode => {
@@ -348,6 +426,10 @@ export default function Dropdown<T extends string = string>({
         return o.value.toLowerCase().includes(q) || label.toLowerCase().includes(q)
       })
     : opts
+  const submenuParent = submenuValue !== null ? opts.find((o) => o.value === submenuValue) : undefined
+  const submenuOptions: DropdownOption<T>[] = (submenuParent?.submenu ?? []).map((o) =>
+    typeof o === 'string' ? { value: o as T, label: o } : o,
+  )
 
   // A keyboard-initiated open (or typing in the search box) starts at the
   // first enabled row; a pointer-opened panel starts with nothing highlighted
@@ -528,13 +610,27 @@ export default function Dropdown<T extends string = string>({
             aria-disabled={o.disabled || undefined}
             title={o.title}
             className="dd-row"
-            onMouseDown={(e) => e.preventDefault()}
+            onMouseDown={(e) => {
+              if ((e.target as Element | null)?.closest?.('[data-dd-action]')) return
+              e.preventDefault()
+            }}
             onMouseEnter={() => {
-              if (o.disabled || i === activeRowRef.current) return
+              if (o.disabled) return
+              if (i === activeRowRef.current) return
               hoverHighlightRef.current = true
               setActiveRow(i)
+              if (o.submenu?.length) openSubmenu(i, o)
+              else if (submenuValue !== null) scheduleSubmenuClose()
             }}
-            onClick={() => { if (!o.disabled) pick(o.value) }}
+            onMouseLeave={() => {
+              if (o.submenu?.length && submenuValue === o.value) scheduleSubmenuClose()
+            }}
+            onClick={(e) => {
+              if ((e.target as Element | null)?.closest?.('[data-dd-action]')) return
+              if (o.disabled) return
+              if (o.submenu?.length) { openSubmenu(i, o); return }
+              pick(o.value)
+            }}
             style={{
               display: 'flex', alignItems: 'center', gap: 8,
               cursor: o.disabled ? 'default' : 'pointer',
@@ -554,6 +650,11 @@ export default function Dropdown<T extends string = string>({
             }}>
               {o.label ?? o.value}
             </span>
+            {o.action && (
+              <span data-dd-action style={{ display: 'inline-flex', flexShrink: 0, alignItems: 'center' }}>
+                {o.action}
+              </span>
+            )}
             {!multiple && o.align !== 'center' && (
               <span style={{ width: 14, flexShrink: 0, textAlign: 'right', color: colors.accent, lineHeight: 1 }}>
                 {on ? '\u2713' : ''}
@@ -571,6 +672,75 @@ export default function Dropdown<T extends string = string>({
         </>
       )}
     </div>
+    {submenuPos && submenuOptions.length > 0 && (
+      <div
+        ref={submenuRef}
+        data-dropdown-submenu=""
+        role="listbox"
+        onMouseEnter={cancelSubmenuClose}
+        onMouseLeave={scheduleSubmenuClose}
+        onClick={(e) => e.stopPropagation()}
+        style={{
+          position: 'fixed',
+          left: submenuPos.left,
+          top: submenuPos.top,
+          width: submenuPos.width,
+          maxHeight: submenuPos.maxHeight,
+          overflowY: 'auto',
+          zIndex: submenuPos.z,
+          padding: '4px 0',
+          background: colors.overlayBg,
+          border: '1px solid ' + colors.border,
+          borderRadius: POPUP_RADIUS,
+          boxShadow: 'var(--niq-popup-shadow)',
+        }}
+      >
+        {submenuOptions.map((o, i) => {
+          const on = isOn(o.value)
+          return (
+            <div
+              key={o.value}
+              data-dd-subrow={i}
+              role="option"
+              aria-selected={on}
+              aria-disabled={o.disabled || undefined}
+              title={o.title}
+              className="dd-row"
+              onMouseDown={(e) => {
+                if ((e.target as Element | null)?.closest?.('[data-dd-action]')) return
+                e.preventDefault()
+              }}
+              onClick={(e) => {
+                if ((e.target as Element | null)?.closest?.('[data-dd-action]')) return
+                if (!o.disabled) pick(o.value)
+              }}
+              style={{
+                display: 'flex', alignItems: 'center', gap: 8,
+                cursor: o.disabled ? 'default' : 'pointer',
+                userSelect: 'none',
+                padding: isMobile ? '13px 16px' : '7px 12px', fontSize: fontSizes.md,
+                color: on ? colors.accent : colors.text,
+                opacity: o.disabled ? 0.45 : 1,
+              }}
+            >
+              <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {o.label ?? o.value}
+              </span>
+              {o.action && (
+                <span data-dd-action style={{ display: 'inline-flex', flexShrink: 0, alignItems: 'center' }}>
+                  {o.action}
+                </span>
+              )}
+              {!multiple && (
+                <span style={{ width: 14, flexShrink: 0, textAlign: 'right', color: colors.accent, lineHeight: 1 }}>
+                  {on ? '\u2713' : ''}
+                </span>
+              )}
+            </div>
+          )
+        })}
+      </div>
+    )}
     </>,
     document.body,
   )

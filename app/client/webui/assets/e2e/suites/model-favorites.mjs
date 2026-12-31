@@ -1,0 +1,215 @@
+// Model picker favorites: star a model in the dropdown, keep favorites across
+// projects in unscoped localStorage, collapse the main list to favorites plus a
+// "more models" row, open the full list in a side flyout (not by replacing the
+// main panel), pick from the flyout, and unfavorite back to the full list.
+import {
+  BASE, WORKER, openBrowserPage, openTalk, mouseMove,
+} from '../lib/harness.mjs'
+
+export const meta = { name: 'model-favorites', description: 'model dropdown favorites: cross-project storage, favorites-only list, side more flyout, star toggle' }
+
+const MODELS = ['alpha-model', 'beta-model', 'gamma-model', 'delta-model']
+
+async function installMock(page) {
+  await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
+    const orig = window.fetch.bind(window)
+    window.__modelSwitches = []
+    window.__currentModel = ${JSON.stringify(MODELS[0])}
+    const json = (body) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    const models = ${JSON.stringify(MODELS)}
+    const details = models.map((id) => ({ id, context_window: 200000, reasoning: true, reasoning_efforts: ['low', 'medium', 'high'] }))
+    const providersPayload = () => ({
+      providers: [{ name: 'mock', default: '${MODELS[0]}', models, model_details: details }],
+      current: {
+        provider: 'mock', model: window.__currentModel, effort: 'medium',
+        context_window: 200000, context_window_cap: 0, model_context_window: 200000,
+        model_detail: details.find((d) => d.id === window.__currentModel),
+      },
+    })
+    window.fetch = async (input, init) => {
+      const u = typeof input === 'string' ? input : (input && input.url) || ''
+      const method = String(((init && init.method) || (input && input.method) || 'GET')).toUpperCase()
+      if (u.includes('/api/workers/${WORKER}/providers') && method === 'GET') return json(providersPayload())
+      if (u.includes('/api/workers/${WORKER}/provider') && !u.includes('/providers') && method === 'POST') {
+        const body = JSON.parse((init && init.body) || '{}')
+        window.__modelSwitches.push(body)
+        if (body.model) window.__currentModel = body.model
+        return json({ done: true, provider: body.provider || 'mock', model: window.__currentModel, effort: body.effort || 'medium', context_window: body.context_window || 0 })
+      }
+      if (u.includes('/api/workers/${WORKER}/context') && method === 'GET') {
+        return json({ context_window: 200000, model_context_window: 200000, context_window_cap: 0, transcript_tokens: 1000, messages: 1, budget_soft: 0, budget_hard: 0, rounds: 0 })
+      }
+      return orig(input, init)
+    }
+  })()` })
+}
+
+const openModelPopover = async (page) => {
+  await page.waitFor(`!!document.querySelector('[data-w="model"] [role="button"]')`, 12000)
+  await page.js(`document.querySelector('[data-w="model"] [role="button"]').click()`)
+  await page.waitFor(`!!document.querySelector('[data-model-popover]')`, 4000)
+  await page.wait(150)
+}
+const openDropdown = async (page) => {
+  const ok = await page.js(`(() => {
+    const pop = document.querySelector('[data-model-popover]')
+    const label = [...(pop?.querySelectorAll('label') || [])].find((l) => l.firstElementChild?.textContent?.trim() === '模型')
+    const trig = label?.querySelector('[role="button"]')
+    if (!trig) return false
+    trig.click()
+    return true
+  })()`)
+  if (ok) await page.waitFor(`!!document.querySelector('[data-dropdown-panel]')`, 3000)
+  await page.wait(150)
+  return ok
+}
+const mainInfo = (page) => page.js(`(() => {
+  const panel = document.querySelector('[data-dropdown-panel]')
+  if (!panel) return null
+  const rows = [...panel.querySelectorAll('[data-dd-row]')]
+  return {
+    open: true,
+    labels: rows.map((r) => (r.firstElementChild?.textContent || '').trim()),
+    stars: rows.flatMap((r) => [...r.querySelectorAll('[data-favorite-model]')].map((s) => ({
+      model: s.getAttribute('data-favorite-model'), on: s.getAttribute('data-favorite-on') === 'true',
+    }))),
+    rect: (() => { const r = panel.getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top, b: r.bottom } })(),
+  }
+})()`)
+const subInfo = (page) => page.js(`(() => {
+  const sub = document.querySelector('[data-dropdown-submenu]')
+  const panel = document.querySelector('[data-dropdown-panel]')
+  if (!sub || !panel) return null
+  const rows = [...sub.querySelectorAll('[data-dd-subrow]')]
+  const sr = sub.getBoundingClientRect(), pr = panel.getBoundingClientRect()
+  return {
+    labels: rows.map((r) => (r.firstElementChild?.textContent || '').trim()),
+    selected: rows.filter((r) => r.getAttribute('aria-selected') === 'true').map((r) => (r.firstElementChild?.textContent || '').trim()),
+    stars: rows.flatMap((r) => [...r.querySelectorAll('[data-favorite-model]')].map((s) => ({
+      model: s.getAttribute('data-favorite-model'), on: s.getAttribute('data-favorite-on') === 'true',
+    }))),
+    side: sr.left >= pr.right - 1 || sr.right <= pr.left + 1,
+    rect: { l: sr.left, r: sr.right, t: sr.top, b: sr.bottom },
+    mainRect: { l: pr.left, r: pr.right, t: pr.top, b: pr.bottom },
+  }
+})()`)
+
+export default async function run({ check, log }) {
+  const page = await openBrowserPage({ width: 1200, height: 900 })
+  try {
+    await installMock(page)
+    await openTalk(page, { clear: true, extra: { 'niq-sidebar-worker-select-mode': 'single' } })
+    await openModelPopover(page)
+    check(await openDropdown(page), 'opened the model dropdown from the model popover')
+
+    const initial = await mainInfo(page)
+    log('initial:', JSON.stringify(initial))
+    check(initial && initial.labels.join(',') === MODELS.join(',') && initial.stars.length === MODELS.length && initial.stars.every((s) => !s.on),
+      'with no favorites the model dropdown lists every model with an unfilled star', initial)
+
+    // Star alpha-model: the panel stays open and collapses to favorites + more.
+    await page.js(`document.querySelector('[data-dropdown-panel] [data-favorite-model="alpha-model"]').click()`)
+    await page.wait(250)
+    const one = await mainInfo(page)
+    log('after first star:', JSON.stringify(one))
+    check(one && one.labels.length === 2 && one.labels[0] === 'alpha-model' && one.labels[1].includes('更多模型'), 'favoriting a model keeps the panel open and restricts the main list to favorites plus more', one)
+    check(one.stars.length === 1 && one.stars[0].model === 'alpha-model' && one.stars[0].on, 'the favorite star turns filled in the main list', one.stars)
+    const stored = await page.js(`(() => {
+      const raw = localStorage.getItem('niq.favorite-models')
+      return { raw, hasProjectSuffix: Object.keys(localStorage).some((k) => k.startsWith('niq.favorite-models:')) }
+    })()`)
+    log('stored:', JSON.stringify(stored))
+    check(stored.raw === JSON.stringify(['mock::alpha-model']) && !stored.hasProjectSuffix, 'favorites persist in unscoped localStorage (shared across projects)', stored)
+
+    // Hover/click More: a side flyout opens beside the still-open main panel.
+    const moreClicked = await page.js(`(() => {
+      const row = [...document.querySelectorAll('[data-dropdown-panel] [data-dd-row]')].find((r) => (r.textContent || '').includes('更多模型'))
+      if (!row) return false
+      row.click()
+      return true
+    })()`)
+    check(moreClicked, 'clicked the more-models row')
+    await page.waitFor(`!!document.querySelector('[data-dropdown-submenu]')`, 3000)
+    await page.wait(200)
+    const withMore = await mainInfo(page)
+    const sub = await subInfo(page)
+    log('more flyout:', JSON.stringify({ withMore: withMore && withMore.labels, sub }))
+    check(withMore && withMore.labels.length === 2 && withMore.labels[0] === 'alpha-model', 'the main dropdown stays on favorites while the side flyout is open', withMore)
+    check(!!sub && sub.labels.join(',') === MODELS.join(',') && sub.side, 'the more row opens the full model list as a side flyout beside the main dropdown', sub)
+    check(sub.stars.length === MODELS.length && sub.stars.find((s) => s.model === 'alpha-model')?.on && !sub.stars.find((s) => s.model === 'gamma-model')?.on,
+      'flyout rows carry their own star state', sub.stars)
+
+    // Star gamma-model from the flyout; the main list updates live.
+    await page.js(`document.querySelector('[data-dropdown-submenu] [data-favorite-model="gamma-model"]').click()`)
+    await page.wait(250)
+    const two = await mainInfo(page)
+    const sub2 = await subInfo(page)
+    log('after second star:', JSON.stringify({ main: two && two.labels, subStars: sub2 && sub2.stars }))
+    check(two && two.labels.length === 3 && two.labels[0] === 'alpha-model' && two.labels[1] === 'gamma-model' && two.labels[2].includes('更多模型'),
+      'favoriting from the flyout adds the model to the favorites-only main list', two)
+    check(sub2 && sub2.stars.find((s) => s.model === 'gamma-model')?.on, 'the flyout star updates to filled immediately', sub2 && sub2.stars)
+
+    // Pick a non-favorite model from the flyout: the switch happens and both panels close.
+    const picked = await page.js(`(() => {
+      const row = [...document.querySelectorAll('[data-dropdown-submenu] [data-dd-subrow]')].find((r) => (r.firstElementChild?.textContent || '').trim() === 'beta-model')
+      if (!row) return false
+      row.click()
+      return true
+    })()`)
+    check(picked, 'picked beta-model from the side flyout')
+    await page.waitFor(`!document.querySelector('[data-dropdown-panel]') && !document.querySelector('[data-dropdown-submenu]')`, 3000)
+    await page.wait(350)
+    const afterPick = await page.js(`({
+      switches: window.__modelSwitches.slice(),
+      trigger: [...document.querySelectorAll('[data-model-popover] label')].find((l) => l.firstElementChild?.textContent?.trim() === '模型')?.querySelector('[role="button"]')?.textContent || '',
+    })`)
+    log('after pick:', JSON.stringify(afterPick))
+    check(afterPick.switches.some((s) => s.model === 'beta-model' && s.provider === 'mock'), 'choosing a flyout model commits the provider/model switch', afterPick.switches)
+    check(afterPick.trigger.includes('beta-model'), 'the model field trigger updates to the chosen model', afterPick.trigger)
+
+    // Reopen: the main list is still favorites-only; the flyout marks beta as current.
+    check(await openDropdown(page), 'reopened the model dropdown after choosing a non-favorite')
+    const reopened = await mainInfo(page)
+    log('reopened:', JSON.stringify(reopened))
+    check(reopened && reopened.labels.length === 3 && reopened.labels[0] === 'alpha-model' && reopened.labels[1] === 'gamma-model' && reopened.labels[2].includes('更多模型'),
+      'reopening keeps the main list limited to favorites plus more', reopened)
+    const morePt = await page.js(`(() => {
+      const row = [...document.querySelectorAll('[data-dropdown-panel] [data-dd-row]')].find((r) => (r.textContent || '').includes('更多模型'))
+      if (!row) return null
+      const r = row.getBoundingClientRect()
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+    })()`)
+    if (morePt) await mouseMove(page, morePt.x, morePt.y)
+    await page.waitFor(`!!document.querySelector('[data-dropdown-submenu]')`, 3000)
+    await page.wait(150)
+    const sub3 = await subInfo(page)
+    check(!!sub3 && sub3.side && sub3.selected.includes('beta-model'), 'hovering more opens the side flyout, which marks the currently selected non-favorite model', sub3)
+
+    // Close, reload, and confirm the favorites survived (cross-project key).
+    await page.js(`document.querySelector('[data-w="model"] [role="button"]').click()`)
+    await page.wait(150)
+    await page.navigate(BASE + '/?talk=' + encodeURIComponent(WORKER))
+    await page.waitFor(`!!document.querySelector('[data-w="model"] [role="button"]')`, 12000)
+    await openModelPopover(page)
+    check(await openDropdown(page), 'reopened the model dropdown after reload')
+    const reloaded = await mainInfo(page)
+    log('after reload:', JSON.stringify(reloaded))
+    check(reloaded && reloaded.labels.length === 3 && reloaded.labels[0] === 'alpha-model' && reloaded.labels[1] === 'gamma-model',
+      'favorites persist across a reload via the unscoped storage key', reloaded)
+
+    // Unfavorite both: the dropdown returns to the full list with no more row.
+    await page.js(`document.querySelector('[data-dropdown-panel] [data-favorite-model="alpha-model"]').click()`)
+    await page.wait(200)
+    const oneLeft = await mainInfo(page)
+    check(oneLeft && oneLeft.labels.length === 2 && oneLeft.labels[0] === 'gamma-model' && oneLeft.labels[1].includes('更多模型'), 'removing one favorite leaves the other plus more', oneLeft)
+    await page.js(`document.querySelector('[data-dropdown-panel] [data-favorite-model="gamma-model"]').click()`)
+    await page.wait(200)
+    const noneLeft = await mainInfo(page)
+    log('after unfavorite all:', JSON.stringify(noneLeft))
+    check(noneLeft && noneLeft.labels.join(',') === MODELS.join(',') && noneLeft.stars.every((s) => !s.on),
+      'removing the last favorite restores the full model list inline (no more row)', noneLeft)
+  } finally {
+    await page.js(`localStorage.clear()`).catch(() => { })
+    await page.close()
+  }
+}

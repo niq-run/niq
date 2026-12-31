@@ -2295,7 +2295,7 @@ function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbo
           </Modal>
         )}
         {modelOpen && !isMobile && (
-          <div ref={modelPopRef} style={{
+          <div ref={modelPopRef} data-model-popover="" style={{
             // Centred on the model name, not on the whole chip.
             position: 'fixed', left: modelPop?.left, bottom: modelPop?.bottom, transform: 'translateX(-50%)', zIndex: 100,
             width: 320, padding: 12, display: 'flex', flexDirection: 'column', gap: 10,

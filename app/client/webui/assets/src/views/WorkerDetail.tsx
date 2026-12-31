@@ -4,7 +4,7 @@ import remarkGfm from 'remark-gfm'
 import { useTheme, fontSizes } from '../theme'
 import { useI18n } from '../i18n'
 import { isReasonFamilyType, REASONING_EFFORTS, type IssuedWorkerCredential, type WorkerInfo, type WorkerDetailTab, type WorkerContextStatus, type ProviderOption, type ProviderSelection, type ModelCapability, type WatchEntry, type EventPayload } from '../types'
-import { ContextWindowField } from '../components/ui/ModelPicker'
+import { ContextWindowField, ModelSelect } from '../components/ui/ModelPicker'
 import { formatCompact } from '../components/talk/talk-utils'
 import ContextUsageReport from '../components/talk/ContextUsageReport'
 import TextButton from '../components/ui/TextButton'
@@ -1293,9 +1293,10 @@ function ProviderSection({ workerId, onContextChanged }: { workerId: string; onC
           </Field>
 
           <Field label={t('wd.model')} style={{ marginBottom: 10 }}>
-            <SelectInput
+            <ModelSelect
+              provider={selProvider}
+              models={(models.includes(selModel) ? models : [selModel, ...models]).filter(Boolean)}
               value={selModel}
-              options={(models.includes(selModel) ? models : [selModel, ...models]).filter(Boolean)}
               placeholder={t('wd.model')}
               onChange={setSelModel}
               searchable

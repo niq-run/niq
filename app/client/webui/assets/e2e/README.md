@@ -25,6 +25,7 @@ These suites protect the conversation stream's most fragile parts:
 | `activity-popover` | sidebar working-status hover popover: plain accent-colour headings (no chip background/border) left aligned inline with descriptions, all descriptions starting at one x; content-sized panel centred on the row; fades/slides in and out (opacity + transform transitions, exit plays before unmount); tracked tools keep their colored tags; a worker showing an activity pill hides its unread dot while idle unread workers keep theirs |
 | `popup-dismiss` | composer pickers dismiss on outside click/tap, stay open on inside clicks, toggle from their trigger |
 | `composer-triggers` | typing `@` opens the mention popup and `/` opens the command menu (also opened from its `/发送指令` button), while typed `:` stays plain text; Escape/editing/deletion/restored drafts never resurrect popups |
+| `model-favorites` | model dropdown favorites: star toggle, cross-project unscoped localStorage, favorites-only main list plus a side flyout for all models, select from flyout, unfavorite back to the full list |
 | `quick-send` | full-screen reader's quick-send popover outside-click dismissal and trigger toggle |
 | `reply-quote` | reply quote block is upright (non-italic) text; switching the timing-start message via 切换消息 updates the quote body/sender/jump target, and 自动 restores the default trigger |
 | `theme-preview` | Theme Manager preview toggle, switching, exit, and cleanup on close/edit |

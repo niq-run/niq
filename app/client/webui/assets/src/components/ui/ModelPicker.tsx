@@ -1,9 +1,10 @@
-import { useRef, type CSSProperties } from 'react'
+import { useRef, type CSSProperties, type ReactNode } from 'react'
 import { useTheme, fontSizes, type Palette } from '../../theme'
 import { useI18n } from '../../i18n'
 import { REASONING_EFFORTS, type ModelCapability, type ProviderOption, type ProviderSelection } from '../../types'
+import { useFavoriteModels } from '../../favoriteModels'
 import SelectDropdown from './SelectDropdown'
-import Dropdown from './Dropdown'
+import Dropdown, { type DropdownOptionInput } from './Dropdown'
 import { CONTROL_H } from './Form'
 import { formatCompact } from '../talk/talk-utils'
 
@@ -238,6 +239,104 @@ export function ContextWindowField({ modelMax, value, onChange, onCommit, fieldL
   )
 }
 
+const MODEL_MORE = '__favorite_models_more__'
+
+// ModelSelect is the model dropdown with cross-project favorites. Each row has
+// a star toggle; once the active provider has favorites, the main list shows
+// only those plus a "more models" row whose side flyout holds the full list
+// (with a star toggle on every row there too). With no favorites yet the full
+// list is shown directly so the first stars can be picked.
+export function ModelSelect({ provider, models, value, onChange, placeholder, searchable = true, maxHeight = 320, size = 'field', title, disabled, style }: {
+  provider: string
+  models: string[]
+  value: string
+  onChange: (v: string) => void
+  placeholder: string
+  searchable?: boolean
+  maxHeight?: number
+  size?: 'field' | 'compact'
+  title?: string
+  disabled?: boolean
+  style?: CSSProperties
+}) {
+  const { colors, dark } = useTheme()
+  const { t } = useI18n()
+  const { isFavorite, toggle } = useFavoriteModels()
+
+  const all = models.includes(value) || !value ? models : [value, ...models]
+  const favoriteModels = all.filter((m) => isFavorite(provider, m))
+  const hasFavorites = favoriteModels.length > 0
+  const starButton = (model: string): ReactNode => {
+    const on = isFavorite(provider, model)
+    const label = t(on ? 'model.favorite.remove' : 'model.favorite.add')
+    return (
+      <span
+        data-favorite-model={model}
+        data-favorite-on={on ? 'true' : undefined}
+        role="button"
+        tabIndex={0}
+        aria-label={label}
+        aria-pressed={on}
+        title={label}
+        onMouseDown={(e) => e.stopPropagation()}
+        onClick={(e) => { e.stopPropagation(); toggle(provider, model) }}
+        onKeyDown={(e) => {
+          if (e.key !== 'Enter' && e.key !== ' ') return
+          e.preventDefault()
+          e.stopPropagation()
+          toggle(provider, model)
+        }}
+        className="btn-hover"
+        style={{
+          display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+          width: 22, height: 22, borderRadius: 4, cursor: 'pointer', userSelect: 'none',
+          color: on ? colors.accent : (dark ? colors.textDimmed : colors.textMuted),
+        }}
+      >
+        <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true" style={{ display: 'block' }}>
+          <path
+            d="M8 1.6l1.92 3.9 4.3.62-3.11 3.03.73 4.28L8 11.4l-3.84 2.03.73-4.28L1.78 6.12l4.3-.62L8 1.6z"
+            fill={on ? 'currentColor' : 'none'}
+            stroke="currentColor"
+            strokeWidth="1.25"
+            strokeLinejoin="round"
+          />
+        </svg>
+      </span>
+    )
+  }
+
+  const allOptions: DropdownOptionInput<string>[] = all.map((m) => ({
+    value: m,
+    label: m,
+    action: starButton(m),
+  }))
+  const options: DropdownOptionInput<string>[] = hasFavorites
+    ? [
+        ...favoriteModels.map((m) => ({ value: m, label: m, action: starButton(m) })),
+        { value: MODEL_MORE, label: t('model.favorite.more') + ' \u203A', submenu: allOptions },
+      ]
+    : allOptions
+
+  return (
+    <Dropdown
+      size={size}
+      options={options}
+      value={value}
+      onChange={(v) => {
+        if (v === MODEL_MORE) return
+        onChange(v)
+      }}
+      placeholder={placeholder}
+      searchable={searchable}
+      maxHeight={maxHeight}
+      title={title}
+      disabled={disabled}
+      style={style}
+    />
+  )
+}
+
 // ModelPickerFields is the provider / model / thinking-effort / context-window
 // editor shared by the composer model popover and the create-worker form.
 export function ModelPickerFields({ providers, provider, model, effort, contextWindow, onChange, onContextWindowCommit, loading = false, error = '', busy = false, fieldLabelColor }: {
@@ -297,11 +396,10 @@ export function ModelPickerFields({ providers, provider, model, effort, contextW
       </label>
       <label style={fieldLabel}>
         <span>{t('wd.model')}</span>
-        <SelectDropdown
-          size="field"
+        <ModelSelect
+          provider={active?.name ?? provider}
+          models={models}
           value={model}
-          options={models}
-          allowClear={false}
           placeholder={t('wd.model')}
           searchable
           maxHeight={320}
