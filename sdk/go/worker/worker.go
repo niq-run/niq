@@ -29,6 +29,10 @@
 //	})
 //	w.Run(ctx)
 //
+// For a complete program entrypoint — env bootstrap, signal handling and
+// close — use [Main]. The lower-level [New] + [Worker.Run] pair remains
+// available when the caller owns the lifecycle.
+//
 // The bus identity (publish/subscribe grants) is not created here: whoever
 // issues the credential registers it, the same way the WebUI provisions a
 // remote worker. Broadcast delivery depends on that grant, while directed
