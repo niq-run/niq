@@ -649,7 +649,7 @@ export const en = {
   'talk.attach.drop': 'Drop files to attach',
   'talk.attach': 'Attach files (images inline as base64, files upload and reference the path)',
   'talk.mention': '@ Mention resources',
-  'talk.command': 'Send instructions',
+  'talk.command': '/ Send instructions',
   'talk.command.tooltip': 'Open the send-instruction menu',
   'talk.mention.tooltip': 'Mention a worker, experience or attachment',
   'talk.image.open': 'click to open',

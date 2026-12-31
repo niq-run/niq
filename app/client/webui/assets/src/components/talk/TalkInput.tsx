@@ -312,7 +312,8 @@ function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbo
   }, [targetPrompt, pickerOpen, onTargetPrompt])
   const [mentionIndex, setMentionIndex] = useState(0)
   // ── Slash command menu (generic multi-level dropdown) ──
-  // Opens only from the "发送指令" button (source 'button', anchored above
+  // Opens from a "/" typed in the draft (source 'slash', anchored beside the
+  // slash token) or from the "/发送指令" button (source 'button', anchored above
   // the button just like the @ mention picker). `menuPath` is the path into
   // the command menu:
   //   []                                     slash root: direct commands
@@ -601,9 +602,37 @@ function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbo
         const room = window.innerHeight - caret.bottom
         setPickerAnchor({ left: caret.left, top: caret.top, bottom: caret.bottom, above: room < 320 && caret.top > room })
       }
-    } else {
+      return
+    }
+    if (trigger?.kind === 'command') {
       setPickerOpen(false)
-      if (menuOpen && menuSource === 'slash') closeSlashMenu()
+      setModeOpen(false)
+      setMoreOpen(false)
+      setMenuSource('slash')
+      setMenuPath([])
+      setMenuQuery(trigger.query)
+      setMenuIndex(0)
+      setMenuOpen(true)
+      const caret = composerRef.current?.getCaretRect(trigger.pos)
+      if (caret) setSlashAnchor(caret)
+      return
+    }
+    setPickerOpen(false)
+    if (menuOpen && menuSource === 'slash') {
+      // Keep the popup alive while the typed "/query" token still spans to
+      // the caret; whitespace or deleting the slash closes it and leaves the
+      // text behind as ordinary prose.
+      const beforeCursor = val.slice(0, cursorPos)
+      const slashMatch = beforeCursor.match(/(^|\s)\/([^\s]*)$/)
+      if (slashMatch) {
+        setMenuQuery(slashMatch[2])
+        setMenuIndex(0)
+        const tokenStart = (slashMatch.index ?? 0) + slashMatch[1].length
+        const caret = composerRef.current?.getCaretRect(tokenStart)
+        if (caret) setSlashAnchor(caret)
+      } else {
+        closeSlashMenu()
+      }
     }
   }
 
@@ -988,8 +1017,9 @@ function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbo
     setMenuIndex(0)
     setSlashAnchor(null)
   }
-  // The "发送指令" button opens the command menu, anchored above the trigger
-  // like the @ mention button's picker. A keyboard-initiated open highlights
+  // The "/发送指令" button opens the same root command menu as typing "/",
+  // anchored above the trigger like the @ mention button's picker. A
+  // keyboard-initiated open highlights
   // the first command; a mouse click leaves the list unselected until
   // hover/arrow keys.
   const openCommandButtonMenu = (rect: { left: number; top: number; bottom: number }) => {
@@ -1011,9 +1041,28 @@ function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbo
     closeSlashMenu()
     requestAnimationFrame(() => composerRef.current?.focus())
   }
-  // Empty Backspace at the root of the button-opened menu closes it and
-  // returns focus to the composer.
-  const dismissSlashMenuOnEmptyBackspace = closeSlashMenuAndFocus
+  // Empty Backspace at the root of a slash-triggered menu cancels the menu and
+  // removes the "/" token from the composer (a button-triggered menu has no
+  // token to remove, so it only closes and returns to the editor).
+  const dismissSlashMenuOnEmptyBackspace = () => {
+    if (menuSource === 'slash') {
+      const cursorPos = composerRef.current?.getCaret() ?? input.length
+      const before = input.slice(0, cursorPos)
+      const after = input.slice(cursorPos)
+      const m = before.match(/(^|\s)\/([^\s]*)$/)
+      if (m) {
+        const head = before.slice(0, (m.index ?? 0) + m[1].length)
+        onInputChange(head + after)
+        closeSlashMenu()
+        requestAnimationFrame(() => {
+          composerRef.current?.focus()
+          composerRef.current?.setCaret(head.length)
+        })
+        return
+      }
+    }
+    closeSlashMenuAndFocus()
+  }
 
   // Walk back one level of the command tree (never past its root). The slash
   // root shows skills and programs directly, so the first branch page backs
@@ -1128,8 +1177,20 @@ function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbo
     fileInputRef.current?.click()
   }
 
-  // Menu commands dispatch immediately when clicked.
+  // Direct slash commands: consume the typed "/token" and dispatch the
+  // command event instead of putting anything into the draft.
   const runSlashCommand = (command: SlashCommand) => {
+    if (menuSource === 'slash') {
+      const cursorPos = composerRef.current?.getCaret() ?? input.length
+      const beforeCursor = input.slice(0, cursorPos)
+      const afterCursor = input.slice(cursorPos)
+      const tokenMatch = beforeCursor.match(/(^|\s)\/([^\s]*)$/)
+      if (tokenMatch) {
+        const head = beforeCursor.slice(0, (tokenMatch.index ?? 0) + tokenMatch[1].length)
+        onInputChange(head + afterCursor)
+        requestAnimationFrame(() => composerRef.current?.setCaret(head.length))
+      }
+    }
     closeSlashMenuAndFocus()
     onSlashCommand?.(command)
   }
@@ -1545,6 +1606,21 @@ function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbo
   useEffect(() => {
     void prefetchPrograms()
   }, [])
+
+  // Keep the slash popup anchored if the window is resized while it is open.
+  useEffect(() => {
+    if (!menuOpen || menuSource !== 'slash') return
+    const reposition = () => {
+      const pos = composerRef.current?.getCaret() ?? input.length
+      const before = input.slice(0, pos)
+      const m = before.match(/(^|\s)\/([^\s]*)$/)
+      if (!m) return
+      const r = composerRef.current?.getCaretRect((m.index ?? 0) + m[1].length)
+      if (r) setSlashAnchor(r)
+    }
+    window.addEventListener('resize', reposition)
+    return () => window.removeEventListener('resize', reposition)
+  }, [menuOpen, menuSource, input])
 
   const menuQ = menuQuery.trim().toLowerCase()
   // At the worker level a query keeps a worker when it matches the worker
@@ -2875,8 +2951,9 @@ function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbo
         </div>
       </div>
       </div>
-      {/* Command menu: opens above the "发送指令" button and shares the
-          anchored picker panel. */}
+      {/* Command menu: floats beside a typed "/" (source 'slash') or opens
+          above the "/发送指令" button (source 'button'). Both share the same
+          root command page and anchored picker panel. */}
       {menuOpen && (
         <SlashMenu
           page={menuPage}

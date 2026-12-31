@@ -1,7 +1,7 @@
 // Composer trigger detection.
 //
-// Trigger menus (@ mention, and future ones) open only when their
-// trigger character is actually typed into the composer. They do not re-open
+// Trigger menus (@ mention, / command) open only when their trigger
+// character is actually typed into the composer. They do not re-open
 // for trigger characters that are merely present in restored drafts or
 // re-exposed by deleting text, so editing/deleting around a trigger that
 // the user already dismissed never resurrects a popup.
@@ -10,7 +10,7 @@ export interface ComposerEdit {
   insertedText: string
 }
 
-export type ComposerTriggerKind = 'mention'
+export type ComposerTriggerKind = 'mention' | 'command'
 
 export interface ComposerTrigger {
   kind: ComposerTriggerKind
@@ -32,6 +32,9 @@ interface TriggerDef {
 
 const COMPOSER_TRIGGERS: readonly TriggerDef[] = [
   { kind: 'mention', char: '@' },
+  // A slash is a command trigger only at the start of the draft or after
+  // whitespace, so paths and URLs stay ordinary prose.
+  { kind: 'command', char: '/', tokenStartOnly: true },
 ]
 
 export function detectComposerTrigger(

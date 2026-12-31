@@ -1,13 +1,13 @@
-// Composer trigger menus: @ mention opens only when typed into the composer;
-// the command menu opens only from its toolbar button, never from typed text.
-// Escape leaves that character as plain text; typing or deleting around it
-// (including a restored draft after refresh) must never reopen the popup
-// until a fresh trigger character is inserted.
+// Composer trigger menus: @ mention and / command open only when typed into
+// the composer (the command menu also opens from its toolbar button); colon
+// stays plain text. Escape leaves the trigger character as plain text; typing
+// or deleting around it (including a restored draft after refresh) must never
+// reopen the popup until a fresh trigger character is inserted.
 import {
   BASE, openBrowserPage, openTalk, clickAt, pressEscape, pressKey, waitTalkReady,
 } from '../lib/harness.mjs'
 
-export const meta = { name: 'composer-triggers', description: 'composer @ menu triggers only on typed input; command menu opens only from its button; Escape, editing, deletion and reload never resurrect popups' }
+export const meta = { name: 'composer-triggers', description: 'composer @ and / menus trigger only on typed input; command menu also opens from its button; colon stays plain; Escape, editing, deletion and reload never resurrect popups' }
 
 const draftText = (page) => page.js(`document.querySelector('.cm-content')?.textContent ?? ''`)
 const menuOpen = (page) => page.js(`!!document.querySelector('.picker-dropdown')`)
@@ -147,21 +147,19 @@ export default async function run({ check, log }) {
     await page.waitFor(`!!document.querySelector('.cm-content') && !!document.querySelector('[data-picker-trigger="command"]')`, 12000)
     await page.wait(250)
 
-    // Typed "/" and ":" are ordinary text: the command menu now opens only
-    // from its toolbar button.
+    // Typed ":" is ordinary text; "/" opens the command menu like "@" opens
+    // the mention picker.
     await focusComposer(page)
-    for (const ch of ['/', ':']) {
-      await page.send('Input.insertText', { text: ch })
-      await page.wait(180)
-      check(!(await menuOpen(page)), `typing "${ch}" does not open the command menu`)
-      check((await draftText(page)) === ch, `typing "${ch}" stays in the text draft`, await draftText(page))
-      await pressKey(page, 'Backspace', 'Backspace', 8)
-      await page.wait(100)
-    }
+    await page.send('Input.insertText', { text: ':' })
+    await page.wait(180)
+    check(!(await menuOpen(page)), 'typing ":" does not open the command menu')
+    check((await draftText(page)) === ':', 'typing ":" stays in the text draft', await draftText(page))
+    await pressKey(page, 'Backspace', 'Backspace', 8)
+    await page.wait(100)
 
     // Command menu: click the button -> popup opens above it; Escape closes.
     const cmdButtonText = await page.js(`document.querySelector('[data-picker-trigger="command"]')?.textContent?.trim()`)
-    check(cmdButtonText === '发送指令', 'command button label is 发送指令 without a leading colon', cmdButtonText)
+    check(cmdButtonText === '/发送指令', 'command button label starts with a slash', cmdButtonText)
     const cmd = await page.js(`(() => { const b = document.querySelector('[data-picker-trigger="command"]'); const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 } })()`)
     await clickAt(page, cmd.x, cmd.y)
     await page.waitFor(`!!document.querySelector('.picker-dropdown')`, 3000)
@@ -170,20 +168,43 @@ export default async function run({ check, log }) {
       rows: [...document.querySelectorAll('[data-picker-idx]')].map(r => (r.textContent || '').slice(0, 24)),
     }))()`)
     log('command button menu:', JSON.stringify(cmdMenu))
-    check(await menuOpen(page), 'clicking 发送指令 opens the command menu')
+    check(await menuOpen(page), 'clicking /发送指令 opens the command menu')
     check(cmdMenu.header === '发送指令', 'command menu header is 发送指令', cmdMenu)
     check(cmdMenu.rows.length === 3, 'command menu lists continue / stop / compact', cmdMenu)
     await pressEscape(page)
     await page.wait(250)
     check(!(await menuOpen(page)), 'Escape closes the button-opened command menu')
 
+    // Typing "/" opens the same command menu with the search focused and
+    // leaves the slash token in the draft until a command or reference is
+    // picked; typing filters the rows.
+    await focusComposer(page)
+    await page.send('Input.insertText', { text: '/' })
+    await page.waitFor(`!!document.querySelector('.picker-dropdown')`, 3000)
+    await page.wait(200)
+    const slashSearch = await page.js(`({
+      focused: !!document.activeElement?.closest?.('.picker-dropdown'),
+      draft: document.querySelector('.cm-content')?.textContent ?? '',
+    })`)
+    check(slashSearch.focused && slashSearch.draft === '/', 'typing "/" opens the command menu with its search focused and leaves "/" in the draft', slashSearch)
+    await page.send('Input.insertText', { text: 'stop' })
+    await page.wait(200)
+    const slashRows = await page.js(`[...document.querySelectorAll('[data-picker-idx]')].map(r => (r.textContent || ''))`)
+    check(slashRows.length === 1 && slashRows[0].includes('停止'), 'typing in the slash menu filters the command list', slashRows)
+    await pressEscape(page)
+    await page.wait(200)
+    await backspaceMany(page, 1)
+    await page.wait(100)
+
+    await checkTrigger({ check, log }, page, { char: '/', label: 'command', tail: 'hello world' })
     await checkTrigger({ check, log }, page, { char: '@', label: 'mention', tail: 'hello world' })
 
     // Reload: a fresh page has no in-memory dismissal state, so only
-    // stateless "inserted trigger" detection keeps the mention popup quiet.
+    // stateless "inserted trigger" detection keeps the popups quiet.
     await page.navigate(BASE + '/?talk=cluster')
     await waitTalkReady(page)
     await page.waitFor(`!!document.querySelector('.cm-content')`, 12000)
+    await checkRestoredDraft({ check, log }, page, { char: '/', label: 'command', tail: 'keep me' })
     await checkRestoredDraft({ check, log }, page, { char: '@', label: 'mention', tail: 'keep me' })
   } finally {
     await page.close()

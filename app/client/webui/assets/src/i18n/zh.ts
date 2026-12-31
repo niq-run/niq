@@ -646,7 +646,7 @@ export const zh: Record<StringKey, string> = {
   'talk.attach.drop': '松开以添加附件',
   'talk.attach': '添加附件（图片转 base64，文件上传后引用路径）',
   'talk.mention': '@提及资源',
-  'talk.command': '发送指令',
+  'talk.command': '/发送指令',
   'talk.command.tooltip': '打开发送指令菜单',
   'talk.mention.tooltip': '提及工作单元、经验或附件',
   'talk.image.open': '点击放大查看',
