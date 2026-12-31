@@ -921,8 +921,9 @@ function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, usage, in
   useEffect(() => { if (resultEvt) setCancelSent(false) }, [resultEvt])
   const canStop = !resultEvt && !interrupted && !!evt.request_id && !isToolResult(evt.type) && !!ctx.onCancelRequest
   const stopButton = canStop ? (
-    <span
-      role="button"
+    <TextButton
+      size="xs"
+      disabled={cancelSent}
       title={t('talk.stop.tooltip')}
       onClick={(e) => {
         e.stopPropagation()
@@ -930,15 +931,9 @@ function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, usage, in
         setCancelSent(true)
         ctx.onCancelRequest!(evt.request_id!)
       }}
-      style={{
-        cursor: cancelSent ? 'default' : 'pointer', userSelect: 'none', whiteSpace: 'nowrap',
-        color: cancelSent ? colors.textDimmed : colors.toolFailed,
-        border: '1px solid ' + colors.border, borderRadius: 'var(--niq-control-radius)',
-        padding: '0 6px', fontSize: fontSizes.xs,
-      }}
     >
       {cancelSent ? t('talk.stopping') : t('talk.stop')}
-    </span>
+    </TextButton>
   ) : null
   // Accordion state lives in TalkView and arrives as a per-row boolean: putting
   // it in ctx would replace the shared object on every toggle and re-render the
@@ -1171,8 +1166,9 @@ function ProgressRowImpl({ evt, callEvt, alignRight, showBadge, segmented, divid
   useEffect(() => { if (!active) setCancelSent(false) }, [active])
   const canStop = active && !!evt.request_id && !!ctx.onCancelRequest
   const stopButton = canStop ? (
-    <span
-      role="button"
+    <TextButton
+      size="xs"
+      disabled={cancelSent}
       title={t('talk.stop.tooltip')}
       onClick={(e) => {
         e.stopPropagation()
@@ -1180,15 +1176,9 @@ function ProgressRowImpl({ evt, callEvt, alignRight, showBadge, segmented, divid
         setCancelSent(true)
         ctx.onCancelRequest!(evt.request_id!)
       }}
-      style={{
-        cursor: cancelSent ? 'default' : 'pointer', userSelect: 'none', whiteSpace: 'nowrap',
-        color: cancelSent ? colors.textDimmed : colors.toolFailed,
-        border: '1px solid ' + colors.border, borderRadius: 'var(--niq-control-radius)',
-        padding: '0 6px', fontSize: fontSizes.xs,
-      }}
     >
       {cancelSent ? t('talk.stopping') : t('talk.stop')}
-    </span>
+    </TextButton>
   ) : null
   const content = toolContent(evt, true)
   const summary = callEvt ? toolSummary(callEvt) : toolSummary(evt)
