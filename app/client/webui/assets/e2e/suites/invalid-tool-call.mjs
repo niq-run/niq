@@ -1,5 +1,5 @@
 // reason.invalid_tool_call renders as its own terminal failed-call card inside
-// the folded process run: toolFailed styling (left bar + badge, not the yellow
+// the folded process run: standard block border + red badge (not the yellow
 // pending tool card), no elapsed timer, no request_id result pairing; expanding
 // shows the full validation error and copyable raw arguments; the event detail
 // drawer opens from the card; responseOnly hides the process row entirely.
@@ -66,22 +66,37 @@ export default async function run({ check, log }) {
       const row = document.querySelector('[data-evt-id="inv-bad"]')
       const card = row.querySelector('[data-invalid-tool-call]')
       const badge = row.querySelector('[data-invalid-tool-call-badge]')
+      const dot = row.querySelector('[data-invalid-tool-call-dot]')
       const cs = getComputedStyle(card)
       const bs = getComputedStyle(badge)
+      const ds = getComputedStyle(dot)
       const preview = row.querySelector('[data-invalid-tool-call-preview]')
       const rgb = (cs.borderLeftColor.match(/\\d+/g) || []).map(Number)
       return {
         found: !!card,
         borderLeftWidth: cs.borderLeftWidth,
+        borderTopWidth: cs.borderTopWidth,
         borderLeftColor: cs.borderLeftColor,
+        borderTopColor: cs.borderTopColor,
         redDominant: rgb.length >= 3 && rgb[0] > rgb[1] && rgb[0] > rgb[2],
         badgeColor: bs.color,
         badgeBg: bs.backgroundColor,
+        badgeBorderWidth: bs.borderTopWidth,
         badgeText: (badge.innerText || '').trim(),
-        name: (row.querySelector('[data-invalid-tool-call-name]')?.innerText || '').trim(),
+        titleText: (row.querySelector('.tool-head-title')?.innerText || '').trim(),
+        badgeClipped: badge.scrollWidth > badge.clientWidth + 1,
+        dotColor: ds.backgroundColor,
+        dotRedDominant: (() => { const c = (ds.backgroundColor.match(/\\d+/g) || []).map(Number); return c.length >= 3 && c[0] > c[1] && c[0] > c[2] })(),
+        dotWidth: ds.width,
+        dotHeight: ds.height,
+        dotRadius: ds.borderRadius,
+        hasName: !!row.querySelector('[data-invalid-tool-call-name]'),
+        hasPreview: !!preview,
+        headerText: (row.querySelector('[data-invalid-tool-call-head]')?.innerText || '').trim(),
         time: (row.querySelector('[data-invalid-tool-call-time]')?.innerText || '').trim(),
-        preview: (preview?.innerText || '').trim(),
-        previewTitle: preview?.getAttribute('title') || '',
+        cardHeight: card.getBoundingClientRect().height,
+        headHeight: row.querySelector('[data-invalid-tool-call-head]').getBoundingClientRect().height,
+        cardPadding: parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom) + parseFloat(cs.borderTopWidth) + parseFloat(cs.borderBottomWidth),
         errorBlock: !!row.querySelector('[data-invalid-tool-call-error]'),
         hasDetail: !!row.querySelector('[title="在详情抽屉里查看这个事件"]'),
         decoy: row.innerText.includes('DECOY_RESULT_MUST_NOT_PAIR'),
@@ -89,10 +104,11 @@ export default async function run({ check, log }) {
       }
     })()`)
     log('collapsed card:', JSON.stringify(collapsed))
-    check(collapsed.found && collapsed.borderLeftWidth === '3px' && collapsed.borderLeftColor === collapsed.badgeColor && collapsed.redDominant, 'invalid call card uses the toolFailed red left bar and badge', { borderLeftWidth: collapsed.borderLeftWidth, borderLeftColor: collapsed.borderLeftColor, badgeColor: collapsed.badgeColor, redDominant: collapsed.redDominant })
-    check(collapsed.badgeBg !== 'rgba(0, 0, 0, 0)' && collapsed.badgeText === '无效工具调用' && collapsed.name === 'request', 'card shows the invalid badge and called tool name', { badgeText: collapsed.badgeText, name: collapsed.name, badgeBg: collapsed.badgeBg })
+    check(collapsed.found && collapsed.borderLeftWidth === '1px' && collapsed.borderTopWidth === '1px' && collapsed.borderLeftColor === collapsed.borderTopColor && !collapsed.redDominant, 'invalid call card uses the same 1px block border as other process cards', { borderLeftWidth: collapsed.borderLeftWidth, borderTopWidth: collapsed.borderTopWidth, borderLeftColor: collapsed.borderLeftColor, borderTopColor: collapsed.borderTopColor })
+    check(collapsed.badgeBg === 'rgba(0, 0, 0, 0)' && collapsed.badgeBorderWidth === '0px' && collapsed.badgeText === '无效工具调用' && collapsed.titleText === '无效工具调用' && !collapsed.badgeClipped, 'card shows only the plain invalid label in the collapsed header without clipping it', { badgeText: collapsed.badgeText, titleText: collapsed.titleText, badgeClipped: collapsed.badgeClipped, badgeBg: collapsed.badgeBg, badgeBorderWidth: collapsed.badgeBorderWidth })
+    check(collapsed.dotRedDominant && collapsed.dotWidth === '8px' && collapsed.dotHeight === '8px' && collapsed.dotRadius === '4px', 'card uses the unified dot with the red toolFailed colour', { dotColor: collapsed.dotColor, dotWidth: collapsed.dotWidth, dotHeight: collapsed.dotHeight, dotRadius: collapsed.dotRadius })
     check(!!collapsed.time && collapsed.hasDetail, 'card shows event time and the detail action', { time: collapsed.time, hasDetail: collapsed.hasDetail })
-    check(!collapsed.errorBlock && collapsed.preview.includes(marker) && collapsed.previewTitle === longError, 'collapsed card previews the error while keeping the full error for expansion', { preview: collapsed.preview.slice(0, 60), titleLen: collapsed.previewTitle.length })
+    check(!collapsed.errorBlock && !collapsed.hasName && !collapsed.hasPreview && !collapsed.headerText.includes(marker) && Math.abs(collapsed.cardHeight - collapsed.headHeight - collapsed.cardPadding) <= 1, 'collapsed card is a single line with no error or argument details', { titleText: collapsed.titleText, hasName: collapsed.hasName, hasPreview: collapsed.hasPreview, cardHeight: collapsed.cardHeight, headHeight: collapsed.headHeight, cardPadding: collapsed.cardPadding })
     check(!collapsed.decoy && !collapsed.timer, 'card ignores same-request_id results and has no elapsed timer', { decoy: collapsed.decoy, timer: collapsed.timer })
 
     await page.js(`document.querySelector('[data-evt-id="inv-bad"] [data-invalid-tool-call-head]').click()`)
@@ -111,7 +127,7 @@ export default async function run({ check, log }) {
         rawFont: codeEl ? getComputedStyle(codeEl).fontFamily : '',
         callId: (row.querySelector('[data-invalid-tool-call-id]')?.innerText || '').trim(),
         hasCopy: !!copyBtn,
-        previewGone: !row.querySelector('[data-invalid-tool-call-preview]'),
+        noCollapsedPreview: !row.querySelector('[data-invalid-tool-call-preview]'),
         rowText: row.innerText,
         decoy: row.innerText.includes('DECOY_RESULT_MUST_NOT_PAIR'),
         timer: /已用|耗时/.test(row.innerText),
@@ -121,7 +137,7 @@ export default async function run({ check, log }) {
     check(expanded.errorText === longError && expanded.errorText.length > 200, 'expanded card shows the full error text', { got: expanded.errorText.length, want: longError.length })
     check(expanded.rawText.includes(rawArgs) && expanded.rawFont.toLowerCase().includes('mono'), 'expanded card shows raw arguments in a monospace code block', { rawLen: expanded.rawText.length, rawFont: expanded.rawFont })
     check(expanded.callId === callId && expanded.rowText.includes('request'), 'expanded card shows call id and tool name', { callId: expanded.callId })
-    check(expanded.hasCopy && expanded.previewGone, 'expanded card offers copy and replaces the collapsed preview', { hasCopy: expanded.hasCopy, previewGone: expanded.previewGone })
+    check(expanded.hasCopy && expanded.noCollapsedPreview, 'expanded card offers copy and no lingering collapsed preview', { hasCopy: expanded.hasCopy, noCollapsedPreview: expanded.noCollapsedPreview })
     check(!expanded.decoy && !expanded.timer, 'expanded card still has no paired result and no elapsed timer', { decoy: expanded.decoy, timer: expanded.timer })
 
     await page.js(`(() => {

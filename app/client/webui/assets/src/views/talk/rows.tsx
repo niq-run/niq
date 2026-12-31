@@ -1130,7 +1130,7 @@ function InvalidToolCallRowImpl({ evt, alignRight, showBadge, segmented, divider
   toggleTool: (key: string) => void
   ctx: RowCtx
 }) {
-  const { colors, t, dark } = ctx
+  const { colors, t, dark, isMobile } = ctx
   const payload = (evt.payload ?? {}) as Partial<InvalidToolCallPayload>
   const name = typeof payload.name === 'string' ? payload.name : ''
   const error = typeof payload.error === 'string' ? payload.error : payload.error == null ? '' : String(payload.error)
@@ -1152,19 +1152,19 @@ function InvalidToolCallRowImpl({ evt, alignRight, showBadge, segmented, divider
   const outerStyle: CSSProperties = segmented
     ? { marginBottom: 0, width: '100%' }
     : { marginBottom: 6, ...rowBox(ctx, alignRight) }
+  // Same card surface/border as the other process blocks; the failed state
+  // lives in the badge and error text rather than a special left rail.
   const cardStyle: CSSProperties = segmented
     ? {
         textAlign: 'left', boxSizing: 'border-box', width: '100%',
         padding: ctx.tPad, fontSize: ctx.tFontSize, lineHeight: 1.5, color: colors.textDim,
         background: ctx.contentBg,
-        borderLeft: '3px solid ' + colors.toolFailed,
         borderBottom: divider ? '1px dashed ' + colors.borderLight : 'none',
       }
     : {
         ...cardBox(ctx, alignRight),
         textAlign: 'left', boxSizing: 'border-box',
-        border: '1px solid ' + colors.border,
-        borderLeft: '3px solid ' + colors.toolFailed,
+        border: '1px solid ' + (open ? colors.accent : colors.border),
         padding: ctx.tPad, fontSize: ctx.tFontSize, lineHeight: 1.5, color: colors.textDim,
         background: ctx.contentBg,
       }
@@ -1195,58 +1195,38 @@ function InvalidToolCallRowImpl({ evt, alignRight, showBadge, segmented, divider
             } : null),
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-            <span
-              data-invalid-tool-call-badge=""
-              style={{
-                display: 'inline-flex', alignItems: 'center', gap: 5, flexShrink: 0,
-                color: colors.toolFailed,
-                background: withAlphaColor(colors.toolFailed, 0.12),
-                border: '1px solid ' + withAlphaColor(colors.toolFailed, 0.4),
-                borderRadius: 4, padding: '0 6px', fontSize: fontSizes.xs, lineHeight: '18px',
-                whiteSpace: 'nowrap',
-              }}
-            >
-              <span aria-hidden style={{ width: 6, height: 6, borderRadius: 3, background: colors.toolFailed, flexShrink: 0 }} />
-              {t('talk.invalidToolCall.badge')}
-            </span>
-            {name && (
-              <>
-                <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, flexShrink: 0 }}>·</span>
-                <span
-                  data-invalid-tool-call-name=""
-                  title={name}
-                  style={{
-                    fontFamily: 'monospace', color: colors.text, fontSize: ctx.tFontSize,
-                    flex: '1 1 auto', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                  }}
-                >
-                  {name}
+          {isMobile ? (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap', minWidth: 0, flex: '0 1 auto' }}>
+                <span data-invalid-tool-call-dot="" aria-hidden style={{ width: 8, height: 8, borderRadius: 4, background: colors.toolFailed, flexShrink: 0, opacity: 0.5 }} />
+                <span data-invalid-tool-call-badge="" className="tool-head-label" style={{ color: colors.textDim, fontSize: ctx.tFontSize }}>
+                  {t('talk.invalidToolCall.badge')}
                 </span>
-              </>
-            )}
-            <span
-              data-invalid-tool-call-time=""
-              style={{ color: colors.textDimmed, fontSize: fontSizes.xs, whiteSpace: 'nowrap', marginLeft: name ? undefined : 'auto', flexShrink: 0 }}
-            >
-              {formatTime(evt.timestamp)}
-            </span>
-            <span style={{ flexShrink: 0 }}><EventDetailLink evt={evt} ctx={ctx} /></span>
-            <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, flexShrink: 0 }}>{open ? '\u25BE' : '\u25B8'}</span>
-          </div>
+              </span>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, marginLeft: 'auto', flexShrink: 0 }}>
+                <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, whiteSpace: 'nowrap' }}>{open ? '\u25BE' : '\u25B8'}</span>
+              </span>
+            </div>
+          ) : (
+            <div className="tool-card-head">
+              <div
+                style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}
+                title={[t('talk.invalidToolCall.badge'), formatTime(evt.timestamp)].join(' · ')}
+              >
+                <span className="tool-head-title" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                  <span data-invalid-tool-call-dot="" aria-hidden style={{ width: 8, height: 8, borderRadius: 4, background: colors.toolFailed, flexShrink: 0, opacity: 0.5 }} />
+                  <span data-invalid-tool-call-badge="" className="tool-head-label" style={{ color: colors.textDim, fontSize: ctx.tFontSize }}>
+                    {t('talk.invalidToolCall.badge')}
+                  </span>
+                </span>
+                <span className="tool-head-right">
+                  <span data-invalid-tool-call-time="" className="tool-opt tool-opt-time" style={{ color: colors.textDimmed, fontSize: fontSizes.xs }}>{formatTime(evt.timestamp)}</span>
+                  <span className="tool-opt tool-opt-detail"><EventDetailLink evt={evt} ctx={ctx} /></span>
+                </span>
+              </div>
+            </div>
+          )}
         </div>
-        {!open && error && (
-          <div
-            data-invalid-tool-call-preview=""
-            title={error}
-            style={{
-              marginTop: 4, color: colors.textDim, fontSize: fontSizes.sm,
-              overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-            }}
-          >
-            {error}
-          </div>
-        )}
         {open && (
           <div style={{ marginTop: 8, paddingTop: 8, borderTop: '1px solid ' + sepColor }}>
             {(name || callId) && (
@@ -1273,8 +1253,8 @@ function InvalidToolCallRowImpl({ evt, alignRight, showBadge, segmented, divider
                 fontFamily: 'monospace', fontSize: fontSizes.sm, lineHeight: 1.5,
                 color: colors.toolFailed,
                 background: withAlphaColor(colors.toolFailed, 0.08),
-                borderLeft: '2px solid ' + colors.toolFailed,
-                borderRadius: 3, padding: '6px 8px',
+                border: '1px solid ' + withAlphaColor(colors.toolFailed, 0.35),
+                borderRadius: 4, padding: '6px 8px',
               }}
             >
               {error || t('talk.invalidToolCall.error.empty')}
