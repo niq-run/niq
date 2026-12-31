@@ -42,8 +42,8 @@ func TestE2EAsyncBashProgressReachesTranscript(t *testing.T) {
 		text, _ := evt.Payload["text"].(string)
 		return strings.Contains(text, "tick-1") && strings.Contains(text, "tick-2")
 	})
-	if !prog.Transient {
-		t.Fatalf("progress event should be transient: %+v", prog)
+	if prog.Transient {
+		t.Fatalf("progress event should be durable process info, not transient: %+v", prog)
 	}
 	for _, forbidden := range []string{"progress", "total", "partial"} {
 		if _, ok := prog.Payload[forbidden]; ok {

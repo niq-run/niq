@@ -445,9 +445,9 @@ func (e *Engine) persistEvent(ctx context.Context, evt event.Event) {
 		if evt.Transient {
 			// A transient (read-only, human-UI) request: record it so its
 			// request_id-correlated reply is non-durable too. request.progressed is
-			// the exception: it is a transient progress notification ABOUT a durable
-			// request, so it must not taint that request's id and hide its final
-			// request.completed from history/UI replay.
+			// durable stage progress by default; guard against legacy producers that
+			// still mark it Transient, so they cannot taint the request id and hide
+			// its final request.completed from history/UI replay.
 			if evt.Type != event.TypeRequestProgressed {
 				e.noteTransientReq(evt.RequestId)
 			}

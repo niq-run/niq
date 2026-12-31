@@ -218,10 +218,32 @@ func TestTransientRequestReplyPropagation(t *testing.T) {
 	}
 }
 
-// TestTransientProgressKeepsDurableReply verifies a live-only request.progressed
-// notification does not mark its durable request_id transient — otherwise the
-// eventual request.completed reply is kept live but silently dropped from the
-// store, leaving WebUI/history replay with a permanently running tool card.
+// TestRequestProgressedPersists verifies stage progress is durable process info
+// and persists alongside the call and its final reply.
+func TestRequestProgressedPersists(t *testing.T) {
+	st := &recStore{}
+	e := NewEngine(nil, st)
+
+	e.persistEvent(context.Background(), event.Event{Type: "bash", RequestId: "R3"})
+	e.persistEvent(context.Background(), event.Event{Type: event.TypeRequestProgressed, RequestId: "R3"})
+	e.persistEvent(context.Background(), event.Event{Type: event.TypeRequestCompleted, RequestId: "R3"})
+
+	if len(st.evts) != 3 {
+		t.Fatalf("want 3 persisted (call+progress+reply), got %d: %+v", len(st.evts), st.evts)
+	}
+	want := []event.EventType{"bash", event.TypeRequestProgressed, event.TypeRequestCompleted}
+	for i, typ := range want {
+		if st.evts[i].Type != typ {
+			t.Fatalf("persisted[%d] = %q, want %q", i, st.evts[i].Type, typ)
+		}
+	}
+}
+
+// TestTransientProgressKeepsDurableReply verifies a legacy live-only
+// request.progressed notification does not mark its durable request_id transient
+// — otherwise the eventual request.completed reply is kept live but silently
+// dropped from the store, leaving WebUI/history replay with a permanently
+// running tool card.
 func TestTransientProgressKeepsDurableReply(t *testing.T) {
 	st := &recStore{}
 	e := NewEngine(nil, st)

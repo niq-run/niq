@@ -52,8 +52,9 @@ const (
 	// The request-response pairing convention: any invocation of a capability
 	// is answered with one of these, echoing the Event.RequestId of the
 	// request. request.completed carries the result; request.failed /
-	// request.rejected carry the error; request.progressed streams partial
-	// results; request.cancel is sent by the caller to cancel a pending one.
+	// request.rejected carry the error; request.progressed carries meaningful
+	// stage progress for a still-running request; request.cancel is sent by the
+	// caller to cancel a pending one.
 	TypeRequestCompleted  EventType = "request.completed"
 	TypeRequestFailed     EventType = "request.failed"
 	TypeRequestRejected   EventType = "request.rejected"
@@ -267,8 +268,9 @@ type Event struct {
 	ExcludeWorkerID string `json:"exclude_worker_id,omitempty"`
 
 	// Transient marks events that are live-streaming UI transients (streaming
-	// deltas, partial tool output) rather than durable history. The source sets
-	// it; the bus delivers them live to observers but skips them on persistence.
+	// deltas, presence) rather than durable history. The source sets it; the bus
+	// delivers them live to observers but skips them on persistence. Meaningful
+	// stage progress (request.progressed) is durable and must NOT set this.
 	Transient bool `json:"transient,omitempty"`
 }
 

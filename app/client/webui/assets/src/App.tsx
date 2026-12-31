@@ -109,7 +109,7 @@ function loadInputModes(): Record<string, string> {
 // meta tool, …) reaches the timeline by default instead of silently vanishing.
 // Lifecycle presence is filtered from the rows in TalkView; worker.ready stays
 // on the wire because the worker detail derives its watch contract from it.
-const TALK_EXCLUDE = ['reason.thinking_delta', 'reason.text_delta', 'request.progressed']
+const TALK_EXCLUDE = ['reason.thinking_delta', 'reason.text_delta']
 
 // Thresholds for the talk/events list trim. Rather than trimming to a tiny
 // window on every event (which made the pinned bottom visibly bounce as rows
@@ -1606,8 +1606,10 @@ export default function App() {
   // The talk view's blacklist of "invisible" events. It is deliberately short
   // (a blacklist, not a whitelist): anything not named here reaches the
   // timeline, so a newly added event type shows up without touching this list.
-  // Delta partials are hidden unless streaming is on, because the live stream
+  // Streaming deltas are hidden unless streaming is on, because the live stream
   // needs them to render in-flight thinking/text while history never does.
+  // request.progressed is NOT excluded: it is durable process info fetched in
+  // both modes and folded into the running tool's card.
 	const leftTalkExclude: string[] = leftVS.streamingMode ? [] : TALK_EXCLUDE
   const rightTalkExclude: string[] = rightVS.streamingMode ? [] : TALK_EXCLUDE
 

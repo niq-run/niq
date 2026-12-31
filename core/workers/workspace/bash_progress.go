@@ -152,7 +152,8 @@ func (w *WorkspaceWorker) publishBashProgress(tc baseworker.ToolCall, chunk stri
 	evt := event.New(event.TypeRequestProgressed, w.ID(), map[string]any{"text": chunk})
 	evt.RequestId = tc.CallID
 	evt.TraceID = tc.TraceID
-	evt.Transient = true
+	// Stage progress is meaningful process information, not a streaming frame:
+	// keep it durable alongside the call and its final result.
 	if err := w.Channel.Send(context.Background(), evt, tc.CallerID); err != nil {
 		log.Printf("[workspace %s] publish progress %s failed: %v", w.ID(), tc.CallID, err)
 	}

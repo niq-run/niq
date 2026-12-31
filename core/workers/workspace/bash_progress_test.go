@@ -101,8 +101,8 @@ func TestBashProgressAggregatesFromFirstDelta(t *testing.T) {
 		t.Fatalf("progress events = %d, want 1: %+v", len(progs), progs)
 	}
 	p := progs[0]
-	if p.RequestId != "bash-1" || p.TraceID != "trace-1" || !p.Transient {
-		t.Fatalf("progress envelope = %+v", p)
+	if p.RequestId != "bash-1" || p.TraceID != "trace-1" || p.Transient {
+		t.Fatalf("progress envelope should be durable and correlated to the call: %+v", p)
 	}
 	if p.Payload["text"] != "one\ntwo" {
 		t.Fatalf("progress text = %#v, want one\\ntwo", p.Payload["text"])

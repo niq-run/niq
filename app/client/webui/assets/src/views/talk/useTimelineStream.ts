@@ -161,8 +161,8 @@ export function useTimelineStream(cfg: TimelineStreamConfig): TimelineStream {
   // are older history still in the store, so the "no older history" latch is
   // cleared to let the reader page them back.
   //
-  // The window counts DURABLE events only. Stream deltas (thinking/text deltas
-  // and tool partials) never render as rows: counting them let a long in-flight
+  // The window counts DURABLE events only. Stream deltas (thinking/text deltas)
+  // never render as rows: counting them let a long in-flight
   // reply push committed conversation history out of the window, even though
   // the DOM it added was one live block. Deltas of a finalized phase are
   // pruned when the terminal event lands (see the stream handler), so what is
@@ -310,7 +310,7 @@ export function useTimelineStream(cfg: TimelineStreamConfig): TimelineStream {
     // event. Once a trace's thinking phase has a reason.thinking, its
     // thinking_delta frames can never be displayed again (computeStreamingTraces
     // ignores deltas after the terminal); likewise reason.text_delta after
-    // reason.response, and request.progressed after a terminal request answer.
+    // reason.response. request.progressed is durable and is not pruned here.
     // Dropping those frames when the terminal lands keeps the timeline (and the
     // per-render scans over it) proportional to durable events instead of
     // session-lifetime delta traffic. Seeded from the current timeline so a

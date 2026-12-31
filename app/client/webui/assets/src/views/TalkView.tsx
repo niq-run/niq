@@ -296,11 +296,13 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
       // by any other interface worker, and keying on a type string is what let
       // this filter go stale when the worker was renamed.
       if (evt.type === 'worker.readme' && evt.worker_id === humanId) return false
-      // Delta / partial events are never rendered as standalone rows. When
-      // streaming mode is on they're consumed to build the streaming UI;
-      // when off they're dropped entirely — the terminal events (reason.*,
-      // request.*) carry the aggregated content.
-      if (evt.type === 'reason.thinking_delta' || evt.type === 'reason.text_delta' || evt.type === 'request.progressed') return false
+      // Delta events are never rendered as standalone rows. When streaming
+      // mode is on they're consumed to build the streaming UI; when off they're
+      // dropped entirely — the terminal events carry the aggregated content.
+      if (evt.type === 'reason.thinking_delta' || evt.type === 'reason.text_delta') return false
+      // request.progressed is durable stage progress for its tool call; fold it
+      // into that call's card rather than rendering a duplicate invocation row.
+      if (evt.type === 'request.progressed') return false
       // Approval chains ride on the originating caller, not the envelope
       // (workspace → approver): include when that caller is in scope. UI-
       // initiated chains (caller = the human UI) are outside the reason
@@ -360,15 +362,17 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
   }, [events])
   const { results: resultByRequestId, decisions: decisionByRequestId } = requestMaps
 
-  // Streaming content (reason.*_delta and request.progressed) recomputed
-  // directly whenever its inputs change; empty when streamingMode is off. The
-  // backend throttles delta bursts, so no client-side coalescing interval.
+  // Streaming text/thinking deltas recomputed directly whenever inputs change;
+  // empty when streamingMode is off. The backend throttles delta bursts, so no
+  // client-side coalescing interval.
   const streamingTraces = useMemo<StreamTrace[]>(() => (
     streamingMode ? computeStreamingTraces(events, talkWorkers, deliveries) : []
   ), [events, talkWorkers, deliveries, streamingMode])
-  const toolPartials = useMemo<Record<string, string>>(() => (
-    streamingMode ? computeToolPartials(events, talkWorkers, deliveries) : {}
-  ), [events, talkWorkers, deliveries, streamingMode])
+  // request.progressed is durable process info, so fold it into tool cards in
+  // both normal and streaming modes (not just the live-stream toggle).
+  const toolPartials = useMemo<Record<string, string>>(() =>
+    computeToolPartials(events, talkWorkers, deliveries),
+  [events, talkWorkers, deliveries])
   // Live trigger quotes are only rendered for the streaming tail, so skip the
   // full-list scan whenever no tail is on screen.
   const liveQuotes = useMemo(() => (

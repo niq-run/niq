@@ -1,15 +1,16 @@
 // Streaming-content accumulation for the talk view: reason.*_delta traces and
-// request.progressed tool partials. Pure functions over the event list, so
-// TalkView can memoize them on their inputs.
+// durable request.progressed tool progress. Pure functions over the event list,
+// so TalkView can memoize them on their inputs.
 import type { EventPayload } from '../../types'
 
 // isStreamDelta reports whether an event is a transient streaming frame (a
-// text/thinking delta or a tool partial) rather than a durable timeline event.
-// Deltas never render as standalone rows: they fold into a live block while
-// their trace/request is in flight, and are dead weight once it finalizes.
+// text/thinking delta) rather than a durable timeline event. Deltas never
+// render as standalone rows: they fold into a live block while their trace is
+// in flight, and are dead weight once it finalizes. request.progressed is NOT
+// a transient delta: it is durable process info folded into its tool card.
 export function isStreamDelta(evt: EventPayload): boolean {
   const t = evt.type
-  return t === 'reason.thinking_delta' || t === 'reason.text_delta' || t === 'request.progressed'
+  return t === 'reason.thinking_delta' || t === 'reason.text_delta'
 }
 
 // isToolTerminal reports whether a request type closes a tool call: its
@@ -35,7 +36,6 @@ export interface StreamFinalizer {
 export function createStreamFinalizer(seed: readonly EventPayload[] = []): StreamFinalizer {
   const thinking = new Set<string>()
   const text = new Set<string>()
-  const calls = new Set<string>()
   const finalizeFrom = (e: EventPayload): boolean => {
     if (e.type === 'reason.thinking' && e.trace_id) {
       if (thinking.has(e.trace_id)) return false
@@ -47,18 +47,12 @@ export function createStreamFinalizer(seed: readonly EventPayload[] = []): Strea
       text.add(e.trace_id)
       return true
     }
-    if (isToolTerminal(e.type) && e.request_id) {
-      if (calls.has(e.request_id)) return false
-      calls.add(e.request_id)
-      return true
-    }
     return false
   }
   const isDeadDelta = (e: EventPayload): boolean => {
     const t = e.type
     if (t === 'reason.thinking_delta') return !e.trace_id || thinking.has(e.trace_id)
     if (t === 'reason.text_delta') return !e.trace_id || text.has(e.trace_id)
-    if (t === 'request.progressed') return !e.request_id || calls.has(e.request_id)
     return false
   }
   for (const e of seed) finalizeFrom(e)
@@ -136,8 +130,8 @@ function progressDelta(payload: Record<string, any> | undefined): { text: string
   return { text: '', joinLines: false }
 }
 
-// computeToolPartials accumulates request.progressed output by request_id, and
-// clears a call's partial once it reaches a terminal event.
+// computeToolPartials accumulates durable request.progressed stage output by
+// request_id, and clears a call's partial once it reaches a terminal event.
 export function computeToolPartials(events: EventPayload[], talkWorkers: Set<string>, deliveries: Record<string, string[]>): Record<string, string> {
   const map: Record<string, string> = {}
   for (const evt of events) {
