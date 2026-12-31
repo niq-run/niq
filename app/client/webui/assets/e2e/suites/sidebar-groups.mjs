@@ -119,7 +119,16 @@ export default async function run({ check, log }) {
         branchRect: { l: br.left, r: br.right, w: br.width, h: br.height, t: br.top, b: br.bottom },
         label: label ? label.textContent : null,
         labelRect: lr ? { l: lr.left, r: lr.right, t: lr.top, b: lr.bottom, w: lr.width, h: lr.height } : null,
-        labelStyle: label ? { whiteSpace: getComputedStyle(label).whiteSpace, overflowWrap: getComputedStyle(label).overflowWrap, textOverflow: getComputedStyle(label).textOverflow } : null,
+        labelStyle: label ? {
+          whiteSpace: getComputedStyle(label).whiteSpace,
+          overflow: getComputedStyle(label).overflow,
+          overflowWrap: getComputedStyle(label).overflowWrap,
+          textOverflow: getComputedStyle(label).textOverflow,
+        } : null,
+        labelClipped: label ? label.getAttribute('data-workspace-branch-clipped') : null,
+        labelMask: label ? getComputedStyle(label).maskImage : '',
+        labelBoxW: label ? label.clientWidth : 0,
+        labelScrollW: label ? label.scrollWidth : 0,
         labelOverflow: label ? (label.scrollWidth > label.clientWidth + 1 || label.scrollHeight > label.clientHeight + 1) : false,
         hasSvg: !!branch.querySelector('svg'),
         hasSecondLine: !!row.querySelector('[data-workspace-branch-line]'),
@@ -129,6 +138,7 @@ export default async function run({ check, log }) {
           title: mount.getAttribute('title'),
           clipped: mount.getAttribute('data-workspace-mount-clipped'),
           mask: getComputedStyle(mount).maskImage,
+          whiteSpace: getComputedStyle(mount).whiteSpace,
           rect: { l: mr.left, r: mr.right, t: mr.top, b: mr.bottom, w: mr.width, h: mr.height },
           boxW: mount.clientWidth,
           textW: mtr.width,
@@ -232,8 +242,9 @@ export default async function run({ check, log }) {
       'Cmd/Ctrl hint overlays without shifting the header and clears on release',
       { before: singleCmd.before, during: singleCmd.during, after: singleCmd.after })
 
-    // ── Double-line layout: the full branch moves to its own second line,
-    // wrapping when needed; the title keeps the first line to itself. ──
+    // ── Double-line layout: the branch moves to its own second line; both the
+    // branch and the primary mount stay on one line, fading out at the clipped
+    // edge instead of wrapping or cutting hard. ──
     await setLayout('double')
     const double = await headerInfo()
     log('double-line header:', JSON.stringify(double))
@@ -241,8 +252,12 @@ export default async function run({ check, log }) {
     if (!double) return
     check(double.branchMode === 'line' && double.hasSvg && double.hasSecondLine, 'double-line group header places the branch on a second line with its icon', double)
     check(double.label === BRANCH && double.branchText === BRANCH, 'double-line branch label carries the full branch name', { label: double.label, text: double.branchText })
-    check(double.labelStyle && double.labelStyle.whiteSpace !== 'nowrap' && double.labelStyle.textOverflow !== 'ellipsis' && !double.labelOverflow && !double.rowOverflow,
-      'double-line branch name is fully visible instead of truncated', { style: double.labelStyle, labelOverflow: double.labelOverflow, rowOverflow: double.rowOverflow, labelRect: double.labelRect })
+    const branchClipped = double.labelScrollW > double.labelBoxW + 1
+    check(double.labelStyle && double.labelStyle.whiteSpace === 'nowrap' && double.labelStyle.overflow === 'hidden' && double.labelStyle.textOverflow !== 'ellipsis' &&
+      double.labelRect && double.labelRect.h <= 18 && !double.rowOverflow,
+      'double-line branch stays on one line instead of wrapping', { style: double.labelStyle, labelRect: double.labelRect, rowOverflow: double.rowOverflow })
+    check(branchClipped ? (double.labelClipped === 'true' && double.labelMask.includes('linear-gradient')) : double.labelClipped === null,
+      'a too-long branch fades its hidden tail instead of cutting it hard', { boxW: double.labelBoxW, textW: double.labelScrollW, clipped: double.labelClipped, mask: double.labelMask })
     check(double.labelRect && double.labelRect.t >= double.titleRect.b - 1 && Math.abs(double.branchRect.l - double.titleRect.l) <= 1,
       'double-line branch sits below and aligns with the workspace title', { titleRect: double.titleRect, branchRect: double.branchRect })
     check(!double.titleOverflow, 'double-line workspace title is not truncated by the branch', { title: double.title, titleRect: double.titleRect })
@@ -253,8 +268,8 @@ export default async function run({ check, log }) {
         'primary mount sits to the right of the branch on the same second line', { mount: double.mount.rect, branch: double.labelRect })
       check(Math.abs(double.mount.rect.r - (double.rowRight - 20)) <= 1,
         'primary mount is flush with the header content right edge', { mountRight: double.mount.rect.r, contentRight: double.rowRight - 20 })
-      check(double.mount.textW > double.mount.boxW && Math.abs(double.mount.textRight - double.mount.rect.r) <= 1,
-        'a too-long primary mount keeps its tail visible and hides the beginning', { boxW: double.mount.boxW, textW: double.mount.textW, mountRight: double.mount.rect.r, textRight: double.mount.textRight })
+      check(double.mount.whiteSpace === 'nowrap' && double.mount.textW > double.mount.boxW && Math.abs(double.mount.textRight - double.mount.rect.r) <= 1,
+        'a too-long primary mount stays on one line, keeps its tail visible and hides the beginning', { whiteSpace: double.mount.whiteSpace, boxW: double.mount.boxW, textW: double.mount.textW, mountRight: double.mount.rect.r, textRight: double.mount.textRight })
       check(double.mount.clipped === 'true' && double.mount.mask.includes('linear-gradient'),
         'a clipped primary mount fades its hidden beginning instead of cutting it hard', double.mount)
 

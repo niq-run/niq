@@ -295,6 +295,45 @@ function primaryMountDir(w?: WorkerInfo): string | undefined {
   return undefined
 }
 
+// The branch label on a workspace group's second line: never wraps; when it
+// is wider than its slot the tail fades out instead of cutting mid-glyph. The
+// full branch stays available through the hover tooltip and click-to-copy.
+const WorkspaceBranchLabel = memo(function WorkspaceBranchLabel({ text }: { text: string }) {
+  const ref = useRef<HTMLSpanElement>(null)
+  const [clipped, setClipped] = useState(false)
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const measure = () => {
+      const next = el.scrollWidth > el.clientWidth + 0.5
+      setClipped((prev) => (prev === next ? prev : next))
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', measure)
+      return () => window.removeEventListener('resize', measure)
+    }
+    const ro = new ResizeObserver(measure)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [text])
+  const fade = 'linear-gradient(to right, #000 calc(100% - 16px), transparent)'
+  return (
+    <span
+      ref={ref}
+      className="workspace-branch-copy-label"
+      data-workspace-branch-clipped={clipped ? 'true' : undefined}
+      style={{
+        flex: '0 1 auto', minWidth: 0, overflow: 'hidden',
+        whiteSpace: 'nowrap', lineHeight: '16px',
+        ...(clipped ? { maskImage: fade, WebkitMaskImage: fade } : null),
+      }}
+    >
+      {text}
+    </span>
+  )
+})
+
 // The primary mount shown at the right of a workspace group's branch line.
 // When the path is wider than its slot, the line is packed against the right
 // edge so the meaningful tail stays visible; the hidden beginning fades out
@@ -2902,11 +2941,10 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
           copyWorkspaceBranch(g.id, branchPayload)
         }}
         style={{
-          flexShrink: 0,
           minWidth: 0,
           ...(secondLine
-            ? { display: 'flex', alignItems: 'flex-start', gap: 4, maxWidth: '100%' }
-            : { padding: 2, margin: -2, display: 'inline-flex', alignItems: 'center', gap: 3 }),
+            ? { display: 'flex', alignItems: 'flex-start', gap: 4, maxWidth: '100%', flexShrink: 1 }
+            : { padding: 2, margin: -2, display: 'inline-flex', alignItems: 'center', gap: 3, flexShrink: 0 }),
           color: withAlphaColor(colors.textDimmed, 0.65), fontSize: fontSizes.xs,
           lineHeight: '16px', cursor: 'pointer', whiteSpace: 'nowrap',
         }}
@@ -2924,17 +2962,7 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
           )}
         </svg>
         {secondLine && branchLabel && (
-          <span
-            className="workspace-branch-copy-label"
-            style={{
-              minWidth: 0, lineHeight: '16px',
-              ...(multiRepo
-                ? { whiteSpace: 'nowrap' }
-                : { whiteSpace: 'normal', overflowWrap: 'anywhere' }),
-            }}
-          >
-            {branchLabel}
-          </span>
+          <WorkspaceBranchLabel text={branchLabel} />
         )}
         {headerTip?.kind === 'branch' && headerTip.id === g.id && headerTipMounted && createPortal(
           <span
