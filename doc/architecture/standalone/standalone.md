@@ -2,7 +2,7 @@
 
 **English** · [简体中文](standalone.zh-CN.md)
 
-> Status: as-built (2026-12-30). Covers `app/standalone/`.
+> Status: as-built (2026-12-31). Covers `app/standalone/`.
 >
 > This document describes how the single-machine deployment form assembles core contracts and mechanisms.
 > Shared core parts are in [core.md](../core.md); the distributed form is in [distributed.md](../distributed.md); gateway internals are in [gateway.md](gateway.md).
@@ -49,7 +49,7 @@ flowchart TB
   end
 
   subgraph GW["gateway process (single-machine HTTP control plane)"]
-    gateway["Provide the single HTTP entry, control APIs and inbound auth<br/>gateway: projects · templates · providers · context<br/>Basic Auth / API tokens / sessions · gateway/auth (client.json / worker.json)<br/>worker credential auth · UI mount · /p/{id}/ proxy"]
+    gateway["Provide the single HTTP entry, control APIs and inbound auth<br/>gateway: projects · templates · providers · vault · storage · onboarding<br/>client auth (Basic / token / session) · worker credential auth · UI mount<br/>/p/{id}/api proxy · /p/{id}/bus proxy · gateway/auth (client.json / worker.json)"]
     launcher["Manage project instance processes and run state<br/>launcher: list / start / stop / restart (durable port in project.json)"]
   end
 
@@ -65,6 +65,7 @@ flowchart TB
     builtin["Build workers by type and inject capabilities<br/>builtin.Registry + Builders (mailbox / credential resolver / hooks)"]
     identity["Manage worker identity / ACL and runtime projection<br/>busidentity.Controller (identity + ACL only)"]
     process["Supervise local worker child processes<br/>worker/process.Supervisor: spawn · supervise · restart"]
+    credclient["Request/revoke inbound worker credentials over loopback HTTP<br/>project/credentials.go → gateway/auth.Client"]
   end
 
   subgraph RT["Project process · Worker runtime layer (core reused)"]
@@ -78,20 +79,21 @@ flowchart TB
   end
 
   subgraph STORE["Local disk"]
-    hostDisk[("Persist gateway-managed host configuration<br/>niq home: templates · provider config · gateway/auth (client.json · worker.json)")]
+    hostDisk[("Persist gateway-managed host configuration<br/>niq home: templates · providers · vault · WebUI storage · gateway/auth (client.json · worker.json)")]
     disk[("Persist project instance runtime state<br/>project directory: project.json · workers.json · identities.json<br/>state/ · events.db")]
   end
 
   human -->|"HTTP / SSE · /login · /p/{id}/..."| gateway
   gateway -->|"project operations: list / create / link / start / stop / restart"| launcher
   gateway -->|"/p/{id}/api/* reverse proxy (per-request port · unbuffered SSE)"| api
-  gateway -->|"templates / provider config / gateway/auth"| hostDisk
+  gateway -->|"host resources: templates · providers · vault · WebUI storage · gateway/auth"| hostDisk
   launcher -->|"read/write project.json / durable port"| disk
   launcher -->|"exec / stop / restart project process"| api
 
   api -->|"human input / events / approvals"| userw
   api -->|"worker control / declaration requests"| host
   api -->|"ACL edits"| identity
+  api -->|"issue inbound credential for unmanaged worker"| credclient
   api -->|"read events / history"| eventbus
   api -->|"read worker declarations / state"| manifest
   eventbus -->|"live SSE events"| api
@@ -110,6 +112,8 @@ flowchart TB
   lifecycleMgr -->|"Builder: connect / build / start"| builtin
   lifecycle -->|"managed-process: hand to supervisor"| process
   lifecycle -->|"managed/unmanaged-process: ensure identity"| identity
+  lifecycle -->|"destroy revokes inbound credentials"| credclient
+  credclient -->|"/internal/projects/{id}/worker-credentials"| gateway
   builtin -->|"build worker"| workers
   builtin -->|"inject MailboxOpener"| inbox
   process -->|"spawn / supervise"| child
@@ -126,7 +130,7 @@ flowchart TB
   gateway -->|"/p/{id}/bus/* reverse proxy"| transport
 
   class human,third,child,llm external
-  class gateway,launcher,api,manifest,lifecycle,local,builtin,identity,process standalone
+  class gateway,launcher,api,manifest,lifecycle,local,builtin,identity,process,credclient standalone
   class eventbus,transport,lifecycleMgr,inbox,host,userw,workers core
   class hostDisk,disk storage
 ```
@@ -136,8 +140,8 @@ flowchart TB
 | Module | Layer | Responsibility |
 |---|---|---|
 | `project.runAssembly` | Assembly (composition root) | Open project stores, create and wire modules in both layers, register built-in types, recover active workers |
-| `gateway` | Surrounding edge (single HTTP entry) | UI static asset mounting; control APIs (projects / templates / providers / context); inbound auth: client Basic Auth / tokens / login sessions (loopback bypass) and worker credential auth; `/p/{id}/` proxies project `/api/*` and `/p/{id}/bus/*` (worker auth + trusted upstream header); startup template seeding/migration and port-conflict detection |
-| `gateway/auth` | Gateway credential module | Owns `client.json` (kind `basic` / `token`) and `worker.json` (project-scoped worker credentials): issue, verify, rotate, revoke, digest storage; closes matching worker sessions on revoke; internal loopback API for local project processes |
+| `gateway` | Surrounding edge (single HTTP entry) | UI static asset mounting and SPA shell; control APIs (projects / templates / providers / vault / storage / onboarding / context); client auth (Basic Auth / tokens / login sessions, loopback bypass) and worker credential auth; inbound worker-credential client + internal loopback APIs; `/p/{id}/api/*` and `/p/{id}/bus/*` proxies (per-request port, SSE flush, trusted upstream header); startup template seeding/compatibility migration and port-conflict detection. Details: [gateway.md](gateway.md) |
+| `gateway/auth` | Gateway credential module | Owns `client.json` (kind `basic` / `token`) and `worker.json` (project-scoped worker credentials): issue, verify, rotate, revoke, digest storage, ephemeral in-memory records; loopback HTTP client used by local project processes. Gateway's `worker_credentials.go` exposes the client/internal APIs and closes matching worker sessions on revoke |
 | `launcher` | Assembly (control plane) | Project instance list / start / stop / restart; probe and switch via durable port in `project.json`; keeps no parent/child table |
 | `project/api.Server` | Assembly (entry) | Project HTTP / SSE data port: read events and worker views; write input, events, approvals, ACLs, and worker control requests |
 | `worker.ControlPlane` | Assembly | Worker control plane: `manifestController` owns declarations, `lifecycleController` owns running instances, `localState` provides shared dependencies and locks |
@@ -150,7 +154,7 @@ flowchart TB
 | `mailbox + baseworker Inbox` | Worker runtime | Per-activation inbox: bounded FIFO, window 1, expiry filtering, full-queue rejection, Ack advancement |
 | `host worker` / `user worker` | Worker runtime (built-in / app-hosted) | Control protocol entry / human-voice handle; both are workers on the bus |
 | Other `core/workers/*` | Worker runtime | Built-in finished workers: directory, history, timer, program, reason, workspace, mcp, niq, credential, etc. |
-| `niq home` | Persistence | Templates, provider config, and auth/token stores managed by gateway |
+| `niq home` | Persistence | Templates, provider config, shared vault, WebUI storage, and `gateway/auth` (`client.json` / `worker.json`) managed by gateway |
 | Project directory | Persistence | Project instance state: `project.json`, declarations, identities, snapshots, events |
 
 ### Main runtime paths
@@ -161,10 +165,14 @@ flowchart TB
    and register unmanaged identity.
 3. **Worker send/receive**: workers send events through transport to eventbus; after routing, eventbus delivers through
    transport into the target activation's mailbox, and the Inbox dispatches and calls `Ack(seq)` when done.
-4. **External workers**: managed-process children are spawned and supervised by the supervisor and connect to transport
-   over the HTTP bus; third-party/unmanaged workers dial into the HTTP bus themselves.
+4. **External workers**: managed-process children are spawned and supervised by the supervisor and connect directly to
+the project's loopback-only trusted HTTP bus without a worker credential; third-party/unmanaged workers dial into
+`/p/{id}/bus/*` through the gateway with a gateway-issued worker credential.
 5. **Startup and recovery**: `runAssembly` opens stores, creates modules in both layers, registers built-in types, then
    recovers workers from active manifests.
+6. **Inbound credential provisioning**: creating an unmanaged/remote worker asks the project credential client to
+   call the gateway's loopback internal API; the one-time secret is returned to the caller. Destroy revokes worker
+   credentials, `worker.gone` revokes ephemeral credentials, and revocation closes matching active SSE streams.
 
 ## 3. Assembly layer
 
@@ -175,11 +183,11 @@ flowchart TB
 - Each project instance process runs `runAssembly` (`app/standalone/project/run.go`):
   1. open the identity store, manifest store, event store, and state store;
   2. create the local `busidentity.Controller` and project durable identities;
-  3. create `eventbus.Engine` and transports (in-process listener plus optional HTTP bus);
+  3. create `eventbus.Engine` and transports (in-process listener plus loopback-only trusted HTTP bus when enabled);
   4. create `ControlPlane` and local controllers;
   5. register built-in types and direct builtins;
   6. recover workers for active manifests and mount app-hosted user/credential workers;
-  7. start the HTTP bus and WebUI API server according to configuration.
+  7. start the loopback trusted HTTP bus (`httptrans.NewTrustedServer`) and WebUI API server according to configuration.
 
 ### 3.2 ControlPlane and local controllers
 
@@ -202,7 +210,7 @@ ControlPlane.CreateWorker(ctx, manifest, opts) → coreworker.WorkerCreator (met
 - `lifecycleController`: implements the runtime plane `EnsureActive/Deactivate/Suspend/Resume/Restart/Checkpoint/Destroy`,
   dispatching by placement to the instance manager, process supervisor, or external-worker semantics.
 - `ControlPlane.CreateWorker` (defined in `controlplane.go`) is the single create transaction:
-  resolve/validate manifest → seed bus identity through the identity module (`SeedIdentity` with type/placement defaults + `CreateOptions.Identity`) → write manifest → activate → compensate on failure (delete manifest / unregister identity). `Ephemeral` skips the manifest and durable identity and registers only a temporary runtime identity; its credential is issued by `gateway/auth`. It is a method on `ControlPlane`, not a separate controller abstraction.
+  resolve/validate manifest → seed bus identity through the identity module (`SeedIdentity` with type/placement defaults + `CreateOptions.Identity`) → write manifest → activate → compensate on failure (delete manifest / unregister identity). `Ephemeral` skips the manifest and durable identity and registers only a temporary runtime identity; its gateway credential is requested by the project API through the gateway's loopback internal API after creation (the control plane itself mints no credentials). It is a method on `ControlPlane`, not a separate controller abstraction.
 - The controllers share only `localState` dependencies and low-level state; there is no combined backend facade. Host worker calls `Creator.CreateWorker` (implemented by `ControlPlane`) instead of composing controllers.
 
 ### 3.3 Identity, ACL, and inbound auth boundary
@@ -220,10 +228,11 @@ ControlPlane.CreateWorker(ctx, manifest, opts) → coreworker.WorkerCreator (met
 - `busidentity.Controller.SeedIdentity` is the bus ACL initializer: it resolves type defaults + explicit seed,
   fills only nil grants, preserves an existing durable ACL (including explicit deny-all), and re-projects the identity.
   Creation and recovery call it; connect closures only call `ProjectIdentity` to re-apply existing durable grants.
-- `gateway/auth` (`app/standalone/gateway/auth`) owns both credential files and the lifecycle:
+- `gateway/auth` (`app/standalone/gateway/auth`) owns both credential files and their lifecycle:
   - `client.json`: `kind=basic` (operator) and `kind=token` (global API token), digests only for tokens;
-  - `worker.json`: every record binds `project_id + worker_id`, stores only a SHA-256 digest, supports rotation/revocation, and ephemeral records stay in memory;
-  - revocation closes matching active worker streams; local `worker.gone` revokes ephemeral credentials.
+  - `worker.json`: every record binds `project_id + worker_id`, stores only a SHA-256 digest, supports issue/list/revoke, and ephemeral records stay in memory;
+  - the gateway serves client credential APIs and loopback-only internal APIs (`/internal/projects/{id}/worker-credentials...`) used by project processes;
+  - revocation closes matching active worker streams; `Destroy` revokes credentials and local `worker.gone` revokes ephemeral credentials.
 - `busidentity.Controller` stores no credentials; `httptrans.NewTrustedServer` is used for the loopback project bus and does not verify worker tokens.
 - `TokenSigner` remains only for non-standalone transports/tests; standalone project processes no longer mint or verify bus tokens.
 - `RefreshIdentity` is used for code-declared builtins (host/directory/user/credential, etc.) whose ACL is code-owned;
@@ -256,7 +265,7 @@ ControlPlane.CreateWorker(ctx, manifest, opts) → coreworker.WorkerCreator (met
 |---|---|---|---|
 | `in-process` | current project process | `core/runtime/lifecycle.Controller` + mailbox | Built by the type builder; supports snapshot/suspend/resume/restart |
 | `managed-process` | local OS child process | `worker/process.Supervisor` | Started from `command/cwd/params`; connects to the project loopback bus without a worker credential |
-| `unmanaged-process` | external process/service | Declaration identity + gateway worker credential | Third parties dial into the HTTP bus through gateway `/p/{id}/bus/*`; ephemeral is a one-off temporary worker with an in-memory gateway credential |
+| `unmanaged-process` | external process/service | Declaration identity + gateway worker credential | Third parties dial into the project bus through gateway `/p/{id}/bus/*`; ephemeral is a one-off temporary worker with an in-memory gateway credential |
 
 All three placements are dispatched by standalone's `lifecycleController`;
 core workers are unaware of placement.
@@ -265,7 +274,7 @@ core workers are unaware of placement.
 
 1. `EnsureActive` reads the manifest and starts according to placement:
    - in-process: `lifecycle.Manager` calls `Builder` to get a `SpawnSpec`, connects to create a channel, builds the worker, and starts it;
-   - managed/unmanaged: ensure identity, then start a child process or wait for an external connection; unmanaged credentials are issued by `gateway/auth` when declared.
+   - managed/unmanaged: ensure identity, then start a child process or wait for an external connection. Managed children connect to the project loopback trusted bus without a worker credential; unmanaged workers receive a gateway worker credential through the project API/gateway internal API when declared.
 2. The worker's `Start` establishes the mailbox for this activation through `BaseWorker.OpenInbox(ctx)`:
    - the `MailboxOpener` injected by `builtin` creates a `core/runtime/mailbox`;
    - the mailbox wraps the receive side of the same `WorkerSideChannel`;
@@ -301,7 +310,7 @@ All state for a project instance lives in the project directory (`~/.niq/project
 
 `store` owns paths and layout; `migrate` owns legacy schema/field migration; core knows none of these paths.
 
-Gateway credentials live outside project directories under `<niq home>/gateway/auth/`: `client.json` (basic + token) and `worker.json` (project-scoped worker credentials). Legacy `gateway/host/auth.json` + `tokens.json` and old per-project worker credentials are not migrated; they must be re-issued/reconfigured.
+Gateway credentials live outside project directories under `<niq home>/gateway/auth/`: `client.json` (`kind=basic` / `kind=token`) and `worker.json` (project-scoped worker credentials, SHA-256 digests only; ephemeral records stay in gateway memory). Gateway's internal credential API is loopback-only; project processes call it through `project/credentials.go` (`gateway/auth.Client`). Legacy `gateway/host/auth.json` + `tokens.json` and old per-project worker credentials are not migrated; they must be re-issued/reconfigured. See [gateway.md](gateway.md) for the full HTTP/auth/proxy architecture.
 
 ---
 
@@ -313,15 +322,14 @@ Gateway credentials live outside project directories under `<niq home>/gateway/a
   - `/api/events/...` reads events;
   - `/api/workers/{id}/...` goes through the host worker/lifecycle control;
   - SSE `/api/stream` pushes live events.
-- Gateway (`app/standalone/gateway`) is the single HTTP entry:
-  - UI mounting: serves the embedded SPA/static assets by the longest `UIMount` prefix; `/api/context` reports control mode;
-  - control APIs: `/api/projects` (list, directory picker, link, create/start, stop, restart, template preview),
-    `/api/templates` (CRUD, zip import, preview), `/api/providers` (read/write provider config);
-  - auth and sessions: `gateway/auth` owns `client.json` (`kind=basic` / `kind=token`, token digests, revocable/rotatable) and `worker.json` (project-scoped worker credentials); `/login` and HttpOnly cookies; loopback control APIs are trusted;
-  - `/p/{id}/bus/*`: gateway verifies the worker credential, injects trusted `X-Niq-Worker-ID`, and proxies to the project loopback bus; revocation closes matching streams;
-  - `/p/{id}/` proxy: proxies only project `/api/*` (preserves query, `X-Forwarded-*`, unbuffered SSE, resolves port per request);
-    other paths always fall back to the embedded project UI, so even a stopped project renders its shell with a start button;
-  - seeds built-in templates and runs a one-time compatibility migration at startup, detects port conflicts; delegates project process operations to `launcher` and never runs a project in the gateway process.
+- Gateway (`app/standalone/gateway`) is the single HTTP entry (details in [gateway.md](gateway.md)):
+  - UI mounting: serves embedded SPA/static assets by the longest `UIMount` prefix, with gzip/ETag cache and SPA shell fallback; `/api/context` reports control mode;
+  - control APIs: `/api/projects` (list, directory picker, link, create/start, stop, restart), `/api/templates` (CRUD, zip import, preview), `/api/providers` (read/write provider config, live model discovery), `/api/vault` (shared outbound secret metadata/CRUD), `/api/storage` and `/api/onboarding` (WebUI-owned state);
+  - auth and sessions: one client realm (Basic Auth with loopback bypass, `kind=token` Bearer/cookie, signed login session cookie; `/login` and HttpOnly cookies) and one worker realm (`worker.json`, project-scoped digests, ephemeral in gateway memory). The realms never fall back to each other;
+  - inbound credentials: client APIs under `/api/projects/{id}/worker-credentials` (list/issue/revoke by credential or worker id; default TTL 180 days) and loopback-only internal APIs under `/internal/projects/{id}/worker-credentials` used by project processes; issue returns the plaintext secret once;
+  - `/p/{id}/bus/*`: gateway verifies the worker credential against the path project, strips caller-supplied identity/credential, injects trusted `X-Niq-Worker-ID`, and proxies only `/events` and `/publish` to the project's loopback trusted bus; revocation closes matching active SSE streams;
+  - `/p/{id}/` proxy: proxies only project `/api/*` (preserves query, `X-Forwarded-*`, unbuffered SSE, resolves port per request); other paths fall back to the embedded project UI shell even when the project is stopped;
+  - startup seeds built-in templates, runs compatibility migrations for projects/templates/secrets, opens the credential module, warns on unauthenticated non-loopback binds, detects port conflicts, and delegates project process operations to `launcher`; it never runs a project in the gateway process. Legacy credential files are not migrated.
 - CLI/TUI/WebUI all connect through the HTTP contract exposed by the gateway and do not depend directly on project internal packages.
 
 ---
@@ -333,6 +341,7 @@ Gateway credentials live outside project directories under `<niq home>/gateway/a
   `SnapshotAll` persists on shutdown; lazy-restore workers load snapshots only on first need.
 - **Process recovery**: `managed-process` restarts with backoff under the supervisor;
   for `unmanaged-process`, `worker.gone` clears the runtime projection; an ephemeral worker's gateway credential is revoked at the same time.
+- **Credential lifecycle compensation**: creating an unmanaged/remote worker issues a gateway credential after identity creation; if issuance fails, the create handler compensates with a destroy call. `Destroy` revokes all credentials for the worker; `worker.gone` asynchronously revokes ephemeral credentials and clears the temporary identity. Revoking a credential cancels matching live SSE worker sessions.
 - **Failure isolation**: worker offline or call failure only appears as a failed request or `worker.gone` and does not affect other workers.
 - **Mailbox backpressure**: the per-activation queue isolates slow workers from the bus;
   when full, new events are dropped and requests receive `request.rejected`, preventing unbounded memory growth.
@@ -346,6 +355,7 @@ Gateway credentials live outside project directories under `<niq home>/gateway/a
 | `ManifestStore` | `store` / in-memory test implementation | Declaration persistence |
 | `lifecycle.WorkerStore` | `store.State` | Runtime state/snapshots |
 | `corebus.IdentityController` | `busidentity.Controller` | Identity, ACL only; worker credential auth lives in `gateway/auth` |
+| `WorkerCredentialManager` | `project/credentials.go` → `gateway/auth.Client` | Project-side issue/revoke calls to the gateway's loopback credential API |
 | `coreworker.ConfigPatcher` | `builtin.NewConfigPatcher` | Worker self-service declaration update |
 | `baseworker.MailboxOpener` | `builtin.MailboxOpener` | Inject the real mailbox |
 | `coreworker.Directory` | Standalone uses local state/roster directly; distributed uses an HTTP directory | Location/activation |
