@@ -143,6 +143,10 @@ func (w *BaseReasonWorker) prepareReasoning() (traceID string, req *llm.Completi
 
 	traceID = w.currentTraceID
 	tools := w.LLMToolDefs()
+	if !w.toolSchemaLogged {
+		w.toolSchemaLogged = true
+		logRequestToolSchema(w, tools)
+	}
 	// Snapshot the exact view this request is built from. The cursor anchors
 	// the round's output: when it finishes, the output is placed here, before
 	// any events that arrived while the request was in flight. That keeps the

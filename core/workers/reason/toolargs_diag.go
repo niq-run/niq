@@ -291,6 +291,22 @@ func logDispatchToolArgs(w *BaseReasonWorker, traceID string, tc llm.ContentBloc
 // logRequestNestedPayload records an empty nested payload object on the generic
 // request tool: the outer request payload is valid (target/event present),
 // but the capability being invoked receives no payload at all.
+// logRequestToolSchema records the request tool schema the worker sends to the
+// LLM, once per worker process. It makes schema-injection bugs distinguishable
+// from a model omitting an optional argument.
+func logRequestToolSchema(w *BaseReasonWorker, tools []llm.ToolDef) {
+	for _, t := range tools {
+		if t.Name != "request" {
+			continue
+		}
+		props, _ := t.Parameters["properties"].(map[string]any)
+		log.Printf("[reason %s] request tool schema: properties=%v required=%v additional_properties=%v",
+			w.ID(), sortedArgKeys(props), t.Parameters["required"], t.Parameters["additionalProperties"])
+		return
+	}
+	log.Printf("[reason %s] request tool schema missing from LLM tool list", w.ID())
+}
+
 // logRequestDispatch records every request tool dispatch's control fields. The
 // raw tool arguments stay in the assistant transcript; this log makes it
 // visible whether the model actually supplied async/timeout (the common

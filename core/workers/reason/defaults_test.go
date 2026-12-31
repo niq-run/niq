@@ -232,6 +232,10 @@ func TestRequestToolSchemaShape(t *testing.T) {
 	if _, ok := props["timeout_ms"]; ok {
 		t.Fatalf("legacy timeout_ms property should be gone: %#v", props)
 	}
+	asyncProp, _ := props["async"].(map[string]any)
+	if asyncProp["type"] != "boolean" {
+		t.Fatalf("async schema type = %v, want boolean", asyncProp["type"])
+	}
 	timeout, _ := props["timeout"].(map[string]any)
 	if timeout["type"] != "integer" {
 		t.Fatalf("timeout schema type = %v, want integer", timeout["type"])

@@ -969,6 +969,8 @@ type BaseReasonWorker struct {
 	// prepareReasoning from the exact request that was sent and carried on the
 	// round's reason.response (see contextbreakdown.go). Guarded by w.mu.
 	roundBreakdown []contextSection
+	// toolSchemaLogged gates the once-per-process request tool schema log.
+	toolSchemaLogged bool
 	// contextUsage is the last completed round's accounting, carried into the
 	// snapshot so the state survives a restart (see contextstatus.go). Guarded
 	// by w.mu.
