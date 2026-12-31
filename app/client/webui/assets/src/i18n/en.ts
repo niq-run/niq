@@ -1730,7 +1730,7 @@ export const en = {
   'wd.model': 'Model',
   'model.favorite.add': 'Favorite model',
   'model.favorite.remove': 'Remove from favorites',
-  'model.favorite.more': 'More models…',
+  'model.favorite.more': 'More models',
   'wd.updating': 'Updating…',
   'wd.updateProvider': 'Update model settings',
   'wd.effort': 'thinking effort',

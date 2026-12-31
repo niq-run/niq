@@ -314,7 +314,7 @@ export function ModelSelect({ provider, models, value, onChange, placeholder, se
   const options: DropdownOptionInput<string>[] = hasFavorites
     ? [
         ...favoriteModels.map((m) => ({ value: m, label: m, action: starButton(m) })),
-        { value: MODEL_MORE, label: t('model.favorite.more') + ' \u203A', submenu: allOptions },
+        { value: MODEL_MORE, label: t('model.favorite.more'), submenu: allOptions },
       ]
     : allOptions
 

@@ -391,13 +391,15 @@ export default function Dropdown<T extends string = string>({
     window.clearTimeout(submenuCloseTimer.current)
     const rowRect = rowEl.getBoundingClientRect()
     const panelRect = panelEl.getBoundingClientRect()
-    const width = Math.min(260, Math.max(180, panelRect.width))
+    const width = Math.min(280, Math.max(180, window.innerWidth - 16))
     const spaceRight = window.innerWidth - panelRect.right - 8
     const left = spaceRight >= width + 6
       ? panelRect.right + 4
       : Math.max(8, Math.min(panelRect.left - width - 4, window.innerWidth - width - 8))
-    const top = Math.max(8, Math.min(rowRect.top, window.innerHeight - 160))
-    const maxHeight = Math.min(360, Math.max(120, window.innerHeight - top - 8))
+    // Match the shared CascadePicker side panels: anchored just above the row
+    // top and capped to the same 320px visible list.
+    const top = Math.max(8, Math.min(rowRect.top - 6, window.innerHeight - 160))
+    const maxHeight = Math.min(320, Math.max(120, window.innerHeight - top - 8))
     const z = (pos?.z ?? 200) + 1
     setSubmenuValue(o.value)
     setSubmenuPos({ left, top, width, maxHeight, z })
@@ -656,8 +658,11 @@ export default function Dropdown<T extends string = string>({
               </span>
             )}
             {!multiple && o.align !== 'center' && (
-              <span style={{ width: 14, flexShrink: 0, textAlign: 'right', color: colors.accent, lineHeight: 1 }}>
-                {on ? '\u2713' : ''}
+              <span style={{
+                width: 14, flexShrink: 0, textAlign: 'right', lineHeight: 1,
+                color: o.submenu?.length && !on ? colors.textDim : colors.accent,
+              }}>
+                {o.submenu?.length && !on ? '\u203a' : on ? '\u2713' : ''}
               </span>
             )}
           </div>
@@ -718,7 +723,7 @@ export default function Dropdown<T extends string = string>({
                 display: 'flex', alignItems: 'center', gap: 8,
                 cursor: o.disabled ? 'default' : 'pointer',
                 userSelect: 'none',
-                padding: isMobile ? '13px 16px' : '7px 12px', fontSize: fontSizes.md,
+                padding: isMobile ? '13px 16px' : '7px 12px', fontSize: fontSizes.base,
                 color: on ? colors.accent : colors.text,
                 opacity: o.disabled ? 0.45 : 1,
               }}
@@ -732,7 +737,7 @@ export default function Dropdown<T extends string = string>({
                 </span>
               )}
               {!multiple && (
-                <span style={{ width: 14, flexShrink: 0, textAlign: 'right', color: colors.accent, lineHeight: 1 }}>
+                <span style={{ width: 16, flexShrink: 0, textAlign: 'right', color: on ? colors.accent : colors.textDim, lineHeight: 1 }}>
                   {on ? '\u2713' : ''}
                 </span>
               )}

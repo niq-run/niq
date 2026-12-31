@@ -114,6 +114,24 @@ export default async function run({ check, log }) {
     log('after first star:', JSON.stringify(one))
     check(one && one.labels.length === 2 && one.labels[0] === 'alpha-model' && one.labels[1].includes('更多模型'), 'favoriting a model keeps the panel open and restricts the main list to favorites plus more', one)
     check(one.stars.length === 1 && one.stars[0].model === 'alpha-model' && one.stars[0].on, 'the favorite star turns filled in the main list', one.stars)
+    const moreStyle = await page.js(`(() => {
+      const row = [...document.querySelectorAll('[data-dropdown-panel] [data-dd-row]')].find((r) => (r.textContent || '').includes('更多模型'))
+      if (!row) return null
+      const rr = row.getBoundingClientRect()
+      const arrow = row.lastElementChild
+      const ar = arrow.getBoundingClientRect()
+      return {
+        label: (row.firstElementChild?.textContent || '').trim(),
+        arrow: (arrow.textContent || '').trim(),
+        arrowRightGap: Math.round(rr.right - ar.right),
+        arrowLeft: Math.round(ar.left - rr.left),
+        rowWidth: Math.round(rr.width),
+      }
+    })()`)
+    log('more row style:', JSON.stringify(moreStyle))
+    check(!!moreStyle && moreStyle.label === '更多模型' && !/[.…]/.test(moreStyle.label), 'the more row has no trailing ellipsis in its label', moreStyle)
+    check(!!moreStyle && moreStyle.arrow === '\u203a' && moreStyle.arrowRightGap <= 16 && moreStyle.arrowLeft > moreStyle.rowWidth * 0.7,
+      'the more row arrow sits in the right-hand check column like the shared cascade menu', moreStyle)
     const stored = await page.js(`(() => {
       const raw = localStorage.getItem('niq.favorite-models')
       return { raw, hasProjectSuffix: Object.keys(localStorage).some((k) => k.startsWith('niq.favorite-models:')) }

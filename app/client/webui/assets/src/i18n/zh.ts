@@ -1716,7 +1716,7 @@ export const zh: Record<StringKey, string> = {
   'wd.model': '模型',
   'model.favorite.add': '收藏模型',
   'model.favorite.remove': '取消收藏',
-  'model.favorite.more': '更多模型…',
+  'model.favorite.more': '更多模型',
   'wd.updating': '更新中…',
   'wd.updateProvider': '更新模型配置',
   'wd.effort': '思考强度',
