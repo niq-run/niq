@@ -452,9 +452,10 @@ function crtCss(r: number, g: number, b: number, light = false): string {
   const glow = (a: number) => `rgba(${r}, ${g}, ${b}, ${a})`
   const ink = light ? '24, 44, 72' : '0, 0, 0'
   // Alphas below are tuned for the default intensity of 100% (see
-  // CRT_VAR_SCHEMA); the scanline alpha is raised ~1.5x over the original
-  // tube so 100% reads clearly, while 0% still turns them off.
-  const scan = light ? 0.145 : 0.22
+  // CRT_VAR_SCHEMA); the scanline alpha is raised so both 100% and the 150%
+  // top stop read stronger. The opacity factor stays below 1 at 150% so the
+  // whole slider range keeps scaling instead of saturating around 143%.
+  const scan = light ? 0.16 : 0.24
   const corner = light ? 0.28 : 0.58
   const edge = light ? 0.155 : 0.43
   const edgeStart = light ? 62 : 60
@@ -481,7 +482,7 @@ body::before {
     transparent 0.5px,
     transparent 3px
   );
-  opacity: calc(${scanStrength} * 0.007);
+  opacity: calc(${scanStrength} * 0.0065);
 }
 body::after {
   content: '';
