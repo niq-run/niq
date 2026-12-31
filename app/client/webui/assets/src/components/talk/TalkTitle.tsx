@@ -12,8 +12,8 @@ export default function TalkTitle({ ids, labels, accent }: {
   ids: string[]
   // Display labels by worker id (remark names).
   labels?: Record<string, string>
-  // Paints the names in the theme accent: in a split view this marks the pane
-  // the sidebar and composer act on (the header line stays neutral).
+  // Paints the names in the sidebar highlight colour: in a split view this
+  // matches the active sidebar row (the header line stays neutral).
   accent?: boolean
 }) {
   const { colors } = useTheme()
@@ -23,7 +23,7 @@ export default function TalkTitle({ ids, labels, accent }: {
   // No worker selected means the whole bus, not a nameless "Talk" -- but it
   // is still this pane's title, so the active-pane accent applies to it too.
   if (ids.length === 0) {
-    return <span style={{ color: accent ? colors.accent : undefined }}>{t('talk.title.all')}</span>
+    return <span style={{ color: accent ? colors.sidebarAccent : undefined }}>{t('talk.title.all')}</span>
   }
 
   return (
@@ -32,7 +32,7 @@ export default function TalkTitle({ ids, labels, accent }: {
       style={{
         display: 'block', minWidth: 0,
         overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-        color: accent ? colors.accent : undefined,
+        color: accent ? colors.sidebarAccent : undefined,
       }}
     >
       {ids.map(nameOf).join(' · ')}

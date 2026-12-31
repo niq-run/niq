@@ -719,7 +719,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
       title={(
         <PaneViewTitle current="talk" viewSwitch={viewSwitch} accent={split && active && focusOwner === paneIndex}>
           {awaitingWorker ? (
-            <span style={{ color: split && active && focusOwner === paneIndex ? colors.accent : undefined }}>
+            <span style={{ color: split && active && focusOwner === paneIndex ? colors.sidebarAccent : undefined }}>
               {t('emptyPane.talk')}
             </span>
           ) : (

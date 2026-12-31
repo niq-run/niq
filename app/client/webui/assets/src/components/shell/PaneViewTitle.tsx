@@ -87,7 +87,7 @@ export default function PaneViewTitle({
         style={{
           cursor: 'pointer', userSelect: 'none', display: 'flex', alignItems: 'center',
           gap: 6, minWidth: 0, flex: '0 1 auto', padding: '2px 6px',
-          marginLeft: -6, borderRadius: 4, color: accent ? colors.accent : undefined,
+          marginLeft: -6, borderRadius: 4, color: accent ? colors.sidebarAccent : undefined,
         }}
       >
         <span style={{

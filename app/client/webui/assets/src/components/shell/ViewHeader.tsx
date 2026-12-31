@@ -19,9 +19,10 @@ import ViewBackButton from './ViewBack'
 // conversation column's edges instead of the screen edges. The header keeps the
 // same side gutters as the conversation scroller: a percentage cap must be
 // measured against the same inner width, or the two columns drift apart.
-// `accent` paints the header's own bottom border in the theme accent instead
-// of the neutral divider -- the same 1px line, just coloured: in a split view
-// it marks which pane the sidebar and the composer are acting on.
+// `accent` paints the header's own bottom border in the sidebar highlight
+// colour instead of the neutral divider -- the same 1px line, just coloured:
+// in a split view it matches the active sidebar row and marks which pane the
+// sidebar and the composer are acting on.
 export default function ViewHeader({ title, count, after, right, center, leading, contentWidth, accent, hideSidebarReveal }: {
   title: ReactNode
   count?: number
@@ -123,7 +124,7 @@ export default function ViewHeader({ title, count, after, right, center, leading
       position: 'relative',
       height: viewHeaderHeight(), flexShrink: 0, boxSizing: 'border-box',
       background: headerBg,
-      borderBottom: '1px solid ' + (accent ? colors.accent : colors.border),
+      borderBottom: '1px solid ' + (accent ? colors.sidebarAccent : colors.border),
       fontSize: macChrome ? fontSizes.lg : fontSizes.xl + 2, color: colors.text,
       // The same gutters as the talk scroller and composer, plus room for the
       // leading button (and the folded-sidebar traffic lights on macOS) so the
