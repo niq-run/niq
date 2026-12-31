@@ -49,7 +49,10 @@ Persistence is a hook: `persistEvent` writes to `store.Append` when configured a
 always fans out to `onEvent`. `Transient` events (streaming deltas, presence) are
 delivered live but never written, so they do not crowd durable history; a reply
 echoing a transient `request_id` inherits that non-durability for a
-`transientReqTTL` window. `PersistStats` exposes `(total, dropped)` counters;
+`transientReqTTL` window. `request.progressed` is the exception: although it is
+transient and correlated by `request_id`, it is progress about a durable call
+and must not taint that id, or the final `request.completed` would be dropped
+from the store. `PersistStats` exposes `(total, dropped)` counters;
 `MemoryEventStore` is an in-memory `AppendStore`/`EventStore` with the same
 filter and pagination rules as the durable stores.
 

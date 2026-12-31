@@ -125,6 +125,17 @@ export function computeStreamingTraces(events: EventPayload[], talkWorkers: Set<
     .map(([traceId, v]) => ({ traceId, thinking: v.thinking, text: v.text, workerId: v.workerId, lastTs: v.lastTs, thinkingDone: v.thinkingDone, textDone: v.textDone }))
 }
 
+// progressDelta extracts the text carried by a request.progressed event. Older
+// partial-streaming tools used `partial`; current stage progress (workspace bash
+// windows, etc.) uses `text`, with `message` as a generic fallback.
+function progressDelta(payload: Record<string, any> | undefined): { text: string; joinLines: boolean } {
+  if (!payload) return { text: '', joinLines: false }
+  if (typeof payload.partial === 'string') return { text: payload.partial, joinLines: false }
+  if (typeof payload.text === 'string') return { text: payload.text, joinLines: true }
+  if (typeof payload.message === 'string') return { text: payload.message, joinLines: true }
+  return { text: '', joinLines: false }
+}
+
 // computeToolPartials accumulates request.progressed output by request_id, and
 // clears a call's partial once it reaches a terminal event.
 export function computeToolPartials(events: EventPayload[], talkWorkers: Set<string>, deliveries: Record<string, string[]>): Record<string, string> {
@@ -135,8 +146,13 @@ export function computeToolPartials(events: EventPayload[], talkWorkers: Set<str
     if (!callId) continue
     // Respect the same talkWorkers scope as relevantEvents.
     if (!matchesSelectedWorker(evt, talkWorkers, deliveries)) continue
-    const partial = (evt.payload?.partial as string) || ''
-    map[callId] = (map[callId] || '') + partial
+    const { text, joinLines } = progressDelta(evt.payload)
+    if (!text) continue
+    const prev = map[callId] || ''
+    // Stage-progress windows are line-oriented chunks from separate flushes;
+    // preserve the line break the backend did not include at the chunk edge.
+    const sep = joinLines && prev && !prev.endsWith('\n') && !text.startsWith('\n') ? '\n' : ''
+    map[callId] = prev + sep + text
   }
   // Once a tool reaches a terminal event (completed/failed/rejected/cancel),
   // its result card takes over and the live streaming content in the

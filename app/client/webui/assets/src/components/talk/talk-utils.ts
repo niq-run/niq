@@ -306,8 +306,10 @@ export function toolContent(evt: EventPayload, formatted: boolean): string {
   const format = (v: any): string =>
     formatted ? JSON.stringify(v, null, 2) : JSON.stringify(v)
   if (evt.type === 'request.progressed') {
-    const partial = evt.payload?.partial
-    if (typeof partial === 'string') return partial
+    const payload = evt.payload
+    if (typeof payload?.partial === 'string') return payload.partial
+    if (typeof payload?.text === 'string') return payload.text
+    if (typeof payload?.message === 'string') return payload.message
     return ''
   }
   if (evt.type === 'request.completed') {

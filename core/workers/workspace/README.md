@@ -142,7 +142,10 @@ starting at the first chunk**; a later chunk starts a new window. The event is
 directed to the caller with `RequestId = call id`, carries free-form `text`
 (no structured progress fields, capped at 4KB), and is `Transient=true`. A tail
 shorter than a full window is not sent separately because the final
-`request.completed` result carries the complete bounded output.
+`request.completed` result carries the complete bounded output. Because the
+progress is only a transient notification about the durable bash call, it does
+not taint the call's request id: the final `request.completed` remains durable
+in the event store for history replay and WebUI pairing.
 
 ## EmbeddedBackend
 

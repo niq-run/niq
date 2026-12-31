@@ -217,3 +217,23 @@ func TestTransientRequestReplyPropagation(t *testing.T) {
 		t.Fatalf("expected only the non-transient pair persisted, got %+v", st.evts)
 	}
 }
+
+// TestTransientProgressKeepsDurableReply verifies a live-only request.progressed
+// notification does not mark its durable request_id transient — otherwise the
+// eventual request.completed reply is kept live but silently dropped from the
+// store, leaving WebUI/history replay with a permanently running tool card.
+func TestTransientProgressKeepsDurableReply(t *testing.T) {
+	st := &recStore{}
+	e := NewEngine(nil, st)
+
+	e.persistEvent(context.Background(), event.Event{Type: "bash", RequestId: "R3"})
+	e.persistEvent(context.Background(), event.Event{Type: event.TypeRequestProgressed, RequestId: "R3", Transient: true})
+	e.persistEvent(context.Background(), event.Event{Type: event.TypeRequestCompleted, RequestId: "R3"})
+
+	if len(st.evts) != 2 {
+		t.Fatalf("want 2 persisted (durable request+reply, no progress), got %d: %+v", len(st.evts), st.evts)
+	}
+	if st.evts[0].Type != "bash" || st.evts[1].Type != event.TypeRequestCompleted {
+		t.Fatalf("unexpected persisted events: %+v", st.evts)
+	}
+}
