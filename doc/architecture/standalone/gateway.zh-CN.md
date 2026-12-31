@@ -53,7 +53,7 @@ flowchart TB
   end
 
   launcher["启动/停止/重启/列出项目实例<br/>app/standalone/launcher"]
-  disk[("持久化 host 与项目文件<br/>niq home: gateway/host/auth · common · projects/<id>/...")]
+  disk[("持久化 host 与项目文件<br/>niq home: gateway/inbound/auth · common · projects/<id>/...")]
 
   browser -->|"HTTP / SSE · /login · /p/{id}/..."| gate
   extworker -->|"/p/{id}/bus/{events,publish}"| gate
@@ -166,7 +166,7 @@ Gateway 拥有两个彼此隔离的凭据 realm，都由单一凭据模块 `app/
 
 ### 6.1 存储模型
 
-位于 `<niq home>/gateway/host/auth/`：
+位于 `<niq home>/gateway/inbound/auth/`：
 
 - `client.json` — gateway 调用方凭据，按 `kind` 区分：
   - `kind="basic"`：操作者 Basic Auth 用户名/密码，修改时替换；
@@ -177,7 +177,7 @@ Gateway 拥有两个彼此隔离的凭据 realm，都由单一凭据模块 `app/
   - ephemeral worker 凭据只存在 gateway 进程内存（`Store.ephemeral`），永不写 `worker.json`；
   - 明文 secret 只在签发时返回一次。
 
-两个文件都使用原子临时文件 + rename 写入，权限 `0600`。读写操作会重新读取文件，因此 CLI 的外部修改可立即感知；写操作由互斥锁串行化。不自动迁移旧 `gateway/host/auth.json`/`tokens.json`，也不迁移旧项目 `identities.json` 中的 credential 字段。
+两个文件都使用原子临时文件 + rename 写入，权限 `0600`。读写操作会重新读取文件，因此 CLI 的外部修改可立即感知；写操作由互斥锁串行化。不自动迁移旧 `gateway/inbound/auth.json`/`tokens.json`，也不迁移旧项目 `identities.json` 中的 credential 字段。
 
 ### 6.2 客户端 realm（谁可以调用 gateway）
 
@@ -215,7 +215,7 @@ Gateway 拥有两个彼此隔离的凭据 realm，都由单一凭据模块 `app/
   - `POST /internal/projects/{id}/worker-credentials`（签发）；
   - `POST /internal/projects/{id}/worker-credentials/revoke`（按 `worker_id` 或 `credential_id` 吊销）。
 
-项目进程通过 `project/credentials.go` 中的 `gateway/auth.Client` 调用内部接口。Gateway 地址解析顺序为：`NIQ_GATEWAY_URL` > `gateway/host/runtime.json` 的 bound 地址 > 默认 `http://127.0.0.1:9527`。`project/api` 创建 unmanaged/remote worker 时在声明 identity 后向 gateway 申请一次性凭据；签发失败则调用 destroy 补偿回滚。Worker destroy 会吊销凭据，`worker.gone` 会异步吊销 ephemeral worker 的凭据。
+项目进程通过 `project/credentials.go` 中的 `gateway/auth.Client` 调用内部接口。Gateway 地址解析顺序为：`NIQ_GATEWAY_URL` > `gateway/inbound/runtime.json` 的 bound 地址 > 默认 `http://127.0.0.1:9527`。`project/api` 创建 unmanaged/remote worker 时在声明 identity 后向 gateway 申请一次性凭据；签发失败则调用 destroy 补偿回滚。Worker destroy 会吊销凭据，`worker.gone` 会异步吊销 ephemeral worker 的凭据。
 
 对 `/events` SSE 流，gateway 记录 `workerSession`（project、credential_id、worker_id、cancel 函数）。按 credential id 或 worker id 吊销时会取消匹配的 session，从而切断上游流；被吊销凭据不能重新建立流。`/publish` 请求每次独立认证。
 

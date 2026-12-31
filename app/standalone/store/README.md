@@ -40,11 +40,11 @@ Every path in this table derives from one root: `NIQ_HOME` when set, otherwise
 | `…/programs` | the project's default program mount |
 | `…/root_secret` | the project's token-signing secret |
 | `…/logs/niq-YYYY-MM-DD.log` | the project log; the date is the rotation |
-| `<root>/gateway/host/auth/client.json` | gateway caller credentials: `kind=basic` + `kind=token` digests (`NIQ_CLIENT_CREDENTIALS_CONFIG` overrides it) |
-| `<root>/gateway/host/auth/worker.json` | project-scoped inbound worker credential digests (`NIQ_WORKER_CREDENTIALS_CONFIG` overrides it) |
-| `<root>/gateway/host/config.json` | remembered listen-address preference |
-| `<root>/gateway/host/runtime.json` | local gateway daemon runtime record |
-| `<root>/gateway/client/gateways.json` | client gateway list (`NIQ_GATEWAYS_CONFIG` overrides it) |
+| `<root>/gateway/inbound/auth/client.json` | gateway caller credentials: `kind=basic` + `kind=token` digests (`NIQ_CLIENT_CREDENTIALS_CONFIG` overrides it) |
+| `<root>/gateway/inbound/auth/worker.json` | project-scoped inbound worker credential digests (`NIQ_WORKER_CREDENTIALS_CONFIG` overrides it) |
+| `<root>/gateway/inbound/config.json` | remembered listen-address preference |
+| `<root>/gateway/inbound/runtime.json` | local gateway daemon runtime record |
+| `<root>/gateway/outbound/gateways.json` | client gateway list (`NIQ_GATEWAYS_CONFIG` overrides it) |
 | `<root>/common/webui/onboarding.json` | WebUI first-run guide state |
 | `<root>/common/providers/provider.json` | provider config (`NIQ_PROVIDER_CONFIG` overrides it) |
 | `<root>/common/vault/` | shared credential vault |

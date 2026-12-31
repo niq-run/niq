@@ -17,7 +17,7 @@ import (
 
 // AuthConfig is the operator basic-auth credential used to protect both the
 // control plane and project WebUIs from non-loopback (remote) access. It is a
-// kind="basic" record in <niq root>/gateway/host/auth/client.json (owner-only).
+// kind="basic" record in <niq root>/gateway/inbound/auth/client.json (owner-only).
 type AuthConfig struct {
 	User string `json:"user"`
 	Pass string `json:"pass"`

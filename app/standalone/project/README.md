@@ -55,7 +55,7 @@ resolves ports, and `runAssembly` builds the process in this order:
 
 | step | built from |
 |---|---|
-| identity registry | layered registry; credentials live in `gateway/host/auth` |
+| identity registry | layered registry; credentials live in `gateway/inbound/auth` |
 | bus identity control plane | `identities.json` + `busidentity`, seeded for archived ids before serving |
 | event store and engine | SQLite at `events/events.db` (else in-memory); an `EventLog` feeds SSE |
 | in-process listener and state store | host-managed workers attached to the engine; `store.NewState` over `workers/` |

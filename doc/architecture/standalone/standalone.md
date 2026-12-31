@@ -49,7 +49,7 @@ flowchart TB
   end
 
   subgraph GW["gateway process (single-machine HTTP control plane)"]
-    gateway["Provide the single HTTP entry, control APIs and inbound auth<br/>gateway: projects · templates · providers · vault · storage · onboarding<br/>client auth (Basic / token / session) · worker credential auth · UI mount<br/>/p/{id}/api proxy · /p/{id}/bus proxy · gateway/host/auth (client.json / worker.json)"]
+    gateway["Provide the single HTTP entry, control APIs and inbound auth<br/>gateway: projects · templates · providers · vault · storage · onboarding<br/>client auth (Basic / token / session) · worker credential auth · UI mount<br/>/p/{id}/api proxy · /p/{id}/bus proxy · gateway/inbound/auth (client.json / worker.json)"]
     launcher["Manage project instance processes and run state<br/>launcher: list / start / stop / restart (durable port in project.json)"]
   end
 
@@ -79,14 +79,14 @@ flowchart TB
   end
 
   subgraph STORE["Local disk"]
-    hostDisk[("Persist gateway-managed host configuration<br/>niq home: templates · providers · vault · WebUI storage · gateway/host/auth (client.json · worker.json)")]
+    hostDisk[("Persist gateway-managed host configuration<br/>niq home: templates · providers · vault · WebUI storage · gateway/inbound/auth (client.json · worker.json)")]
     disk[("Persist project instance runtime state<br/>project directory: project.json · workers.json · identities.json<br/>state/ · events.db")]
   end
 
   human -->|"HTTP / SSE · /login · /p/{id}/..."| gateway
   gateway -->|"project operations: list / create / link / start / stop / restart"| launcher
   gateway -->|"/p/{id}/api/* reverse proxy (per-request port · unbuffered SSE)"| api
-  gateway -->|"host resources: templates · providers · vault · WebUI storage · gateway/host/auth"| hostDisk
+  gateway -->|"host resources: templates · providers · vault · WebUI storage · gateway/inbound/auth"| hostDisk
   launcher -->|"read/write project.json / durable port"| disk
   launcher -->|"exec / stop / restart project process"| api
 
@@ -154,7 +154,7 @@ flowchart TB
 | `mailbox + baseworker Inbox` | Worker runtime | Per-activation inbox: bounded FIFO, window 1, expiry filtering, full-queue rejection, Ack advancement |
 | `host worker` / `user worker` | Worker runtime (built-in / app-hosted) | Control protocol entry / human-voice handle; both are workers on the bus |
 | Other `core/workers/*` | Worker runtime | Built-in finished workers: directory, history, timer, program, reason, workspace, mcp, niq, credential, etc. |
-| `niq home` | Persistence | Templates, provider config, shared vault, WebUI storage, and `gateway/host/auth` (`client.json` / `worker.json`) managed by gateway |
+| `niq home` | Persistence | Templates, provider config, shared vault, WebUI storage, and `gateway/inbound/auth` (`client.json` / `worker.json`) managed by gateway |
 | Project directory | Persistence | Project instance state: `project.json`, declarations, identities, snapshots, events |
 
 ### Main runtime paths
@@ -310,7 +310,7 @@ All state for a project instance lives in the project directory (`~/.niq/project
 
 `store` owns paths and layout; `migrate` owns legacy schema/field migration; core knows none of these paths.
 
-Gateway credentials live outside project directories under `<niq home>/gateway/host/auth/`: `client.json` (`kind=basic` / `kind=token`) and `worker.json` (project-scoped worker credentials, SHA-256 digests only; ephemeral records stay in gateway memory). Gateway's internal credential API is loopback-only; project processes call it through `project/credentials.go` (`gateway/auth.Client`). Legacy `gateway/host/auth.json` + `tokens.json` and old per-project worker credentials are not migrated; they must be re-issued/reconfigured. See [gateway.md](gateway.md) for the full HTTP/auth/proxy architecture.
+Gateway credentials live outside project directories under `<niq home>/gateway/inbound/auth/`: `client.json` (`kind=basic` / `kind=token`) and `worker.json` (project-scoped worker credentials, SHA-256 digests only; ephemeral records stay in gateway memory). Gateway's internal credential API is loopback-only; project processes call it through `project/credentials.go` (`gateway/auth.Client`). Legacy `gateway/inbound/auth.json` + `tokens.json` and old per-project worker credentials are not migrated; they must be re-issued/reconfigured. See [gateway.md](gateway.md) for the full HTTP/auth/proxy architecture.
 
 ---
 

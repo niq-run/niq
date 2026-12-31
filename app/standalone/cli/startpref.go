@@ -30,7 +30,7 @@ import (
 	"github.com/niq-run/niq/app/standalone/store"
 )
 
-// startPref is the persisted start preference, <root>/gateway/host/config.json. An
+// startPref is the persisted start preference, <root>/gateway/inbound/config.json. An
 // empty DefaultAddr means "not decided": the next interactive start asks again.
 //
 // It is deliberately not runtime.json — that record is the live pid/bound

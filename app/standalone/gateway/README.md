@@ -53,11 +53,11 @@ unbuffered. An unknown id is a 404; no assigned port is a 502.
 ## Credentials and where they live
 
 The credential module (`app/standalone/gateway/auth`) owns two files under
-`<niq root>/gateway/host/auth/`:
+`<niq root>/gateway/inbound/auth/`:
 
 - `client.json` — gateway callers: `kind="basic"` (operator Basic Auth,
   configured by `StartupAuth`/`Options.Auth`) and `kind="token"` (global API
-  tokens, digest only). Legacy `gateway/host/auth.json` + `tokens.json` are
+  tokens, digest only). Legacy `gateway/inbound/auth.json` + `tokens.json` are
   not auto-migrated; configure the new file (or use `niq token` / `--auth`).
 - `worker.json` — project-scoped external worker credentials. Each record binds
   `project_id + worker_id` and stores only a SHA-256 digest; ephemeral records

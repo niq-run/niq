@@ -36,7 +36,7 @@ func TestEnsureHomeLayoutMovesLegacyFiles(t *testing.T) {
 		}
 	}
 	// A pre-existing destination wins and keeps the legacy file untouched.
-	existing := filepath.Join(root, "gateway", "client", "gateways.json")
+	existing := filepath.Join(root, "gateway", "outbound", "gateways.json")
 	if err := os.MkdirAll(filepath.Dir(existing), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -49,11 +49,11 @@ func TestEnsureHomeLayoutMovesLegacyFiles(t *testing.T) {
 	}
 
 	moved := map[string]string{
-		filepath.Join("gateway", "host", "auth.json"):       `{"user":"u","pass":"p"}`,
-		filepath.Join("gateway", "host", "tokens.json"):     `{"tokens":[]}`,
-		filepath.Join("gateway", "host", "config.json"):     `{"default_addr":":9527"}`,
-		filepath.Join("gateway", "host", "runtime.json"):    `{"pid":1}`,
-		filepath.Join("gateway", "client", "acp.json"):      `{"project":"demo"}`,
+		filepath.Join("gateway", "inbound", "auth.json"):    `{"user":"u","pass":"p"}`,
+		filepath.Join("gateway", "inbound", "tokens.json"):  `{"tokens":[]}`,
+		filepath.Join("gateway", "inbound", "config.json"):  `{"default_addr":":9527"}`,
+		filepath.Join("gateway", "inbound", "runtime.json"): `{"pid":1}`,
+		filepath.Join("gateway", "outbound", "acp.json"):    `{"project":"demo"}`,
 		filepath.Join("common", "webui", "onboarding.json"): `{"done":true}`,
 		filepath.Join("logs", "niq.log"):                    "log line\n",
 		filepath.Join("cache", "update-check.json"):         `{"checked":"now"}`,
@@ -76,9 +76,9 @@ func TestEnsureHomeLayoutMovesLegacyFiles(t *testing.T) {
 	}
 	// Moved credential files are owner-only.
 	for _, rel := range []string{
-		filepath.Join("gateway", "host", "auth.json"),
-		filepath.Join("gateway", "host", "tokens.json"),
-		filepath.Join("gateway", "client", "acp.json"),
+		filepath.Join("gateway", "inbound", "auth.json"),
+		filepath.Join("gateway", "inbound", "tokens.json"),
+		filepath.Join("gateway", "outbound", "acp.json"),
 	} {
 		info, err := os.Stat(filepath.Join(root, rel))
 		if err != nil {
@@ -102,11 +102,11 @@ func TestDefaultPathsUseGatewayLayout(t *testing.T) {
 		t.Setenv(k, "")
 	}
 	cases := map[string]string{
-		AuthConfigPath():     filepath.Join(root, "gateway", "host", "auth.json"),
-		TokensPath():         filepath.Join(root, "gateway", "host", "tokens.json"),
-		ConfigPath():         filepath.Join(root, "gateway", "host", "config.json"),
-		GatewayRuntimePath(): filepath.Join(root, "gateway", "host", "runtime.json"),
-		GatewaysPath():       filepath.Join(root, "gateway", "client", "gateways.json"),
+		AuthConfigPath():     filepath.Join(root, "gateway", "inbound", "auth.json"),
+		TokensPath():         filepath.Join(root, "gateway", "inbound", "tokens.json"),
+		ConfigPath():         filepath.Join(root, "gateway", "inbound", "config.json"),
+		GatewayRuntimePath(): filepath.Join(root, "gateway", "inbound", "runtime.json"),
+		GatewaysPath():       filepath.Join(root, "gateway", "outbound", "gateways.json"),
 		OnboardingPath():     filepath.Join(root, "common", "webui", "onboarding.json"),
 		ProviderConfigPath(): filepath.Join(root, "common", "providers", "provider.json"),
 		SecretsDir():         filepath.Join(root, "common", "vault"),

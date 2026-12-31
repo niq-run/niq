@@ -69,21 +69,21 @@ func LogPath(id string) string {
 	return filepath.Join(ProjectDir(id), "logs", "niq-"+time.Now().Format("2006-01-02")+".log")
 }
 
-// GatewayClientDir returns the directory holding this machine's outbound
-// gateway connection files (the client role): <root>/gateway/client.
-func GatewayClientDir() string { return filepath.Join(Root(), "gateway", "client") }
+// GatewayOutboundDir returns the directory holding this machine's outbound
+// gateway connection files (the client role): <root>/gateway/outbound.
+func GatewayOutboundDir() string { return filepath.Join(Root(), "gateway", "outbound") }
 
-// GatewayHostDir returns the directory holding this machine's inbound gateway
-// host files (the server role): <root>/gateway/host.
-func GatewayHostDir() string { return filepath.Join(Root(), "gateway", "host") }
+// GatewayInboundDir returns the directory holding this machine's inbound gateway
+// host files (the server role): <root>/gateway/inbound.
+func GatewayInboundDir() string { return filepath.Join(Root(), "gateway", "inbound") }
 
 // GatewayAuthDir returns the gateway credential module directory:
-// <root>/gateway/host/auth. It holds client.json (gateway callers) and
+// <root>/gateway/inbound/auth. It holds client.json (gateway callers) and
 // worker.json (external worker credentials); both are credentials issued by us
 // in the host role.
-func GatewayAuthDir() string { return filepath.Join(GatewayHostDir(), "auth") }
+func GatewayAuthDir() string { return filepath.Join(GatewayInboundDir(), "auth") }
 
-// ClientCredentialsPath returns <root>/gateway/host/auth/client.json (or the
+// ClientCredentialsPath returns <root>/gateway/inbound/auth/client.json (or the
 // NIQ_CLIENT_CREDENTIALS_CONFIG override). It stores both basic-auth and token
 // records, discriminated by kind.
 func ClientCredentialsPath() string {
@@ -93,7 +93,7 @@ func ClientCredentialsPath() string {
 	return filepath.Join(GatewayAuthDir(), "client.json")
 }
 
-// WorkerCredentialsPath returns <root>/gateway/host/auth/worker.json (or the
+// WorkerCredentialsPath returns <root>/gateway/inbound/auth/worker.json (or the
 // NIQ_WORKER_CREDENTIALS_CONFIG override). Every worker credential is
 // project-scoped; only digests are persisted.
 func WorkerCredentialsPath() string {
@@ -104,34 +104,34 @@ func WorkerCredentialsPath() string {
 }
 
 // AuthConfigPath is the legacy WebUI basic-auth file:
-// <root>/gateway/host/auth.json, or the NIQ_AUTH_CONFIG override. New code
+// <root>/gateway/inbound/auth.json, or the NIQ_AUTH_CONFIG override. New code
 // reads the basic record from client.json; kept only for old-layout helpers.
 func AuthConfigPath() string {
 	if p := os.Getenv("NIQ_AUTH_CONFIG"); p != "" {
 		return p
 	}
-	return filepath.Join(GatewayHostDir(), "auth.json")
+	return filepath.Join(GatewayInboundDir(), "auth.json")
 }
 
 // TokensPath is the legacy gateway API-token file:
-// <root>/gateway/host/tokens.json, or the NIQ_TOKENS_CONFIG override. New code
+// <root>/gateway/inbound/tokens.json, or the NIQ_TOKENS_CONFIG override. New code
 // uses client.json; kept only for old-layout helpers.
 func TokensPath() string {
 	if p := os.Getenv("NIQ_TOKENS_CONFIG"); p != "" {
 		return p
 	}
-	return filepath.Join(GatewayHostDir(), "tokens.json")
+	return filepath.Join(GatewayInboundDir(), "tokens.json")
 }
 
 // GatewaysPath returns the shared gateway list:
-// <root>/gateway/client/gateways.json, or the NIQ_GATEWAYS_CONFIG override.
+// <root>/gateway/outbound/gateways.json, or the NIQ_GATEWAYS_CONFIG override.
 // Entries carry credentials, so the file is owner-only. The client-side
 // gateways package owns the schema.
 func GatewaysPath() string {
 	if p := os.Getenv("NIQ_GATEWAYS_CONFIG"); p != "" {
 		return p
 	}
-	return filepath.Join(GatewayClientDir(), "gateways.json")
+	return filepath.Join(GatewayOutboundDir(), "gateways.json")
 }
 
 // ProviderConfigPath returns provider.json: <root>/common/providers/provider.json,
@@ -144,15 +144,15 @@ func ProviderConfigPath() string {
 }
 
 // ConfigPath returns the shell's start preference:
-// <root>/gateway/host/config.json. Only the CLI front-end reads it (see
+// <root>/gateway/inbound/config.json. Only the CLI front-end reads it (see
 // cli/startpref.go); by the time the gateway runs, its address has already been
 // decided and passed as --addr.
-func ConfigPath() string { return filepath.Join(GatewayHostDir(), "config.json") }
+func ConfigPath() string { return filepath.Join(GatewayInboundDir(), "config.json") }
 
 // GatewayRuntimePath returns the local gateway daemon's live runtime record:
-// <root>/gateway/host/runtime.json (pid, bound address, start time). It is
+// <root>/gateway/inbound/runtime.json (pid, bound address, start time). It is
 // cleared on stop and a stale record is treated as "not running".
-func GatewayRuntimePath() string { return filepath.Join(GatewayHostDir(), "runtime.json") }
+func GatewayRuntimePath() string { return filepath.Join(GatewayInboundDir(), "runtime.json") }
 
 // GatewayLogPath returns the local gateway daemon's log: <root>/logs/niq.log.
 func GatewayLogPath() string { return filepath.Join(Root(), "logs", "niq.log") }

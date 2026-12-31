@@ -53,7 +53,7 @@ flowchart TB
   end
 
   launcher["Start, stop, restart and list project instances<br/>app/standalone/launcher"]
-  disk[("Persist host and project files<br/>niq home: gateway/host/auth · common · projects/<id>/...")]
+  disk[("Persist host and project files<br/>niq home: gateway/inbound/auth · common · projects/<id>/...")]
 
   browser -->|"HTTP / SSE · /login · /p/{id}/..."| gate
   extworker -->|"/p/{id}/bus/{events,publish}"| gate
@@ -166,7 +166,7 @@ The gateway owns two credential realms and keeps them separate. Both are backed 
 
 ### 6.1 Storage model
 
-Under `<niq home>/gateway/host/auth/`:
+Under `<niq home>/gateway/inbound/auth/`:
 
 - `client.json` — gateway caller credentials with `kind`:
   - `kind="basic"`: operator Basic Auth pair (`user`, `pass`); replaced on change.
@@ -177,7 +177,7 @@ Under `<niq home>/gateway/host/auth/`:
   - ephemeral worker credentials live only in the gateway process memory (`Store.ephemeral`) and never enter `worker.json`;
   - plaintext secrets are returned only at issue time.
 
-Both files use atomic temp-file + rename writes with `0600` permissions. The store re-reads the files on operations so out-of-band CLI edits are observed; mutating operations serialize through a mutex. There is no automatic migration from legacy `gateway/host/auth.json`/`tokens.json` or from old project `identities.json` credential fields.
+Both files use atomic temp-file + rename writes with `0600` permissions. The store re-reads the files on operations so out-of-band CLI edits are observed; mutating operations serialize through a mutex. There is no automatic migration from legacy `gateway/inbound/auth.json`/`tokens.json` or from old project `identities.json` credential fields.
 
 ### 6.2 Client realm (who may call the gateway)
 
@@ -215,7 +215,7 @@ Credential lifecycle has two control surfaces:
   - `POST /internal/projects/{id}/worker-credentials` (issue),
   - `POST /internal/projects/{id}/worker-credentials/revoke` (by `worker_id` or `credential_id`).
 
-Project processes use `gateway/auth.Client` through `project/credentials.go` for the internal calls. The project process discovers the gateway base URL in this order: `NIQ_GATEWAY_URL`, the bound address in `gateway/host/runtime.json`, then `http://127.0.0.1:9527`. Unmanaged/remote worker creation in `project/api` asks the gateway for a one-time credential after spawning the identity; if issuance fails, it compensates with a destroy call. Worker destroy revokes credentials, and `worker.gone` revokes ephemeral worker credentials asynchronously.
+Project processes use `gateway/auth.Client` through `project/credentials.go` for the internal calls. The project process discovers the gateway base URL in this order: `NIQ_GATEWAY_URL`, the bound address in `gateway/inbound/runtime.json`, then `http://127.0.0.1:9527`. Unmanaged/remote worker creation in `project/api` asks the gateway for a one-time credential after spawning the identity; if issuance fails, it compensates with a destroy call. Worker destroy revokes credentials, and `worker.gone` revokes ephemeral worker credentials asynchronously.
 
 For `/events` SSE streams the gateway tracks a `workerSession` record (`project`, `credential_id`, `worker_id`, cancel function). Revoking by credential or worker id cancels matching sessions, which tears down the upstream stream. A revoked credential cannot open a new stream. `/publish` requests are authenticated independently on every request.
 

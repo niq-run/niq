@@ -65,13 +65,13 @@ type File struct {
 	Entries []Entry `json:"entries"`
 }
 
-// Path returns <root>/gateway/client/gateways.json or the NIQ_GATEWAYS_CONFIG
+// Path returns <root>/gateway/outbound/gateways.json or the NIQ_GATEWAYS_CONFIG
 // override.
 func Path() string {
 	if p := strings.TrimSpace(os.Getenv("NIQ_GATEWAYS_CONFIG")); p != "" {
 		return p
 	}
-	return filepath.Join(root(), "gateway", "client", "gateways.json")
+	return filepath.Join(root(), "gateway", "outbound", "gateways.json")
 }
 
 // Load reads the file. A missing file is an empty list — clients fall back to

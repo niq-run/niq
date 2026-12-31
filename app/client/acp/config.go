@@ -51,7 +51,7 @@ type authConfig struct {
 	Token string `json:"token,omitempty"`
 }
 
-// loadConfig reads <root>/gateway/client/acp.json (or $NIQ_ACP_CONFIG), then
+// loadConfig reads <root>/gateway/outbound/acp.json (or $NIQ_ACP_CONFIG), then
 // applies environment overrides. A missing file means local mode: the same
 // machine's default gateway.
 func loadConfig() (config, error) {
@@ -179,7 +179,7 @@ func configPath() string {
 	if p := strings.TrimSpace(os.Getenv("NIQ_ACP_CONFIG")); p != "" {
 		return p
 	}
-	return filepath.Join(niqRoot(), "gateway", "client", "acp.json")
+	return filepath.Join(niqRoot(), "gateway", "outbound", "acp.json")
 }
 
 // niqRoot mirrors store.Root() without importing the standalone layer: NIQ_HOME
