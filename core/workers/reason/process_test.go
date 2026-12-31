@@ -522,3 +522,95 @@ func TestToolResultCarriesElapsed(t *testing.T) {
 		t.Fatalf("late result footer = %q, want the since-dispatch wording", f)
 	}
 }
+
+// TestAsyncProgressConvertsToUserMessage verifies request.progressed for a
+// parked async call becomes a trailing user message with free-form progress
+// text, queues the next gate gently, and leaves the call parked for its final
+// late result.
+func TestAsyncProgressConvertsToUserMessage(t *testing.T) {
+	w := newTestWorker(nil, nil)
+	w.requestTracker.AddEvent("workspace", "bash", []llm.ContentBlock{{
+		Type: llm.ContentToolCall, ToolCallID: "c1", ToolName: "request",
+	}})
+	w.requestTracker.Park("c1", requesttracker.PreemptCauseAsync)
+
+	evt := event.New(event.TypeRequestProgressed, "workspace", map[string]any{
+		"message": "step 1: compiling",
+	})
+	evt.RequestId = "c1"
+	before := len(w.transcript.Render())
+	w.process(context.Background(), evt)
+
+	msgs := w.transcript.Render()
+	if len(msgs) != before+1 {
+		t.Fatalf("async progress should append one message, got %d -> %d", before, len(msgs))
+	}
+	last := msgs[len(msgs)-1]
+	if last.Role != llm.RoleUser || len(last.Content) != 1 || last.Content[0].Type != llm.ContentText {
+		t.Fatalf("progress message = %+v, want one user text block", last)
+	}
+	for _, want := range []string{"async task progress", "call c1", "bash", "workspace", "step 1: compiling"} {
+		if !strings.Contains(last.Content[0].Text, want) {
+			t.Fatalf("progress message missing %q: %q", want, last.Content[0].Text)
+		}
+	}
+	if w.requestTracker.LookupParkedAsync("c1") == nil {
+		t.Fatal("progress must not resolve the async call")
+	}
+	w.mu.Lock()
+	unhandled := w.unhandledCount
+	w.mu.Unlock()
+	if unhandled != 1 {
+		t.Fatalf("async progress queued unhandled = %d, want 1", unhandled)
+	}
+
+	// The final result still resolves as a late result after the progress note.
+	late := event.New(event.TypeRequestCompleted, "workspace", map[string]any{"result": "done"})
+	late.RequestId = "c1"
+	w.process(context.Background(), late)
+	if w.requestTracker.LookupParkedAsync("c1") != nil {
+		t.Fatal("final result should retire the async call")
+	}
+	msgs = w.transcript.Render()
+	last = msgs[len(msgs)-1]
+	if last.Role != llm.RoleUser {
+		t.Fatalf("late async result should be a user message: %+v", last)
+	}
+	foundDone := false
+	for _, b := range last.Content {
+		if strings.Contains(b.Text, "done") {
+			foundDone = true
+		}
+	}
+	if !foundDone {
+		t.Fatalf("late async result missing after progress: %+v", last)
+	}
+}
+
+// TestProgressIgnoredUnlessAsyncParked verifies sync pending calls, non-async
+// parked calls and unknown ids ignore request.progressed without writing the
+// transcript or queueing work.
+func TestProgressIgnoredUnlessAsyncParked(t *testing.T) {
+	w := newTestWorker(nil, nil)
+	w.requestTracker.AddEvent("workspace", "bash", []llm.ContentBlock{
+		{Type: llm.ContentToolCall, ToolCallID: "pending", ToolName: "bash"},
+		{Type: llm.ContentToolCall, ToolCallID: "timeout", ToolName: "bash"},
+	})
+	w.requestTracker.Park("timeout", requesttracker.PreemptCauseTimeout)
+
+	before := len(w.transcript.Render())
+	for _, id := range []string{"pending", "timeout", "unknown"} {
+		evt := event.New(event.TypeRequestProgressed, "workspace", map[string]any{"text": "nope"})
+		evt.RequestId = id
+		w.process(context.Background(), evt)
+	}
+	if got := len(w.transcript.Render()); got != before {
+		t.Fatalf("ignored progress wrote transcript: %d -> %d", before, got)
+	}
+	w.mu.Lock()
+	unhandled := w.unhandledCount
+	w.mu.Unlock()
+	if unhandled != 0 {
+		t.Fatalf("ignored progress queued %d unhandled item(s)", unhandled)
+	}
+}

@@ -281,6 +281,7 @@ Other events are dispatched by `process`:
 | timer.timeout | park leftover tools (cause=timeout) + schedule | yes | yes |
 | worker.ready/gone | record/forget the peer's type (presence only) | no | no |
 | request.completed/failed/rejected | resolve or park-late + update transcript + queue the result | yes | no (the gate opens when the last Pending settles) |
+| request.progressed | async parked calls only: convert free-form progress (text/message) into a trailing user message and queue it; the call stays parked for its late result | yes (for accepted async progress) | no |
 | capability event (send_message, context.compress, provider.*, ...) | dispatch to the registered extension by event type (own Internal events arrive addressed to self); a context.compress starts or joins the single compaction flight and schedules nothing itself | no (the flight's completion note queues the round) | no |
 | worker.input | handle per the three input_mode levels (an ordinary reminder timer — `at` / `interval` / a model-armed `elapse` — fires here too; a 429 backoff timer delivers `worker.retry` instead) | yes | depends on level |
 

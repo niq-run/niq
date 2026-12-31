@@ -229,6 +229,25 @@ func (m *RequestTracker) Park(callID string, cause PreemptCause) *TrackedRequest
 	return call
 }
 
+// LookupParkedAsync returns a copy of the Parked request for callID only when
+// it was parked by async (fire-and-forget) dispatch. It does not remove or
+// mutate the tracked call: progress events are non-terminal and the final late
+// result still resolves it later. Returns nil for pending, non-async parked or
+// unknown calls.
+func (m *RequestTracker) LookupParkedAsync(callID string) *TrackedRequest {
+	if callID == "" {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	run, ok := m.pending[callID]
+	if !ok || run.Status != RequestParked || run.ParkCause != PreemptCauseAsync {
+		return nil
+	}
+	cp := *run
+	return &cp
+}
+
 // ResolveLate matches a tool result event against a Parked request — a late
 // result. The request is removed from the tracker and returned so the caller
 // can build a contextualized late-result message. Returns nil if no Parked

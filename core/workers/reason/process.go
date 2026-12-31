@@ -60,6 +60,8 @@ func (w *BaseReasonWorker) process(_ context.Context, evt event.Event) {
 		w.HandleWorkerReady(evt)
 	case evt.Type == event.TypeWorkerGone:
 		w.handleWorkerGone(evt)
+	case evt.Type == event.TypeRequestProgressed:
+		w.handleToolProgress(evt)
 	case isToolResultEvent(evt.Type):
 		w.handleToolResult(evt)
 	case evt.Type == event.TypeWorkerInput:
@@ -175,6 +177,60 @@ func (w *BaseReasonWorker) handleTimeout(evt event.Event) {
 		}
 		w.appendInput([]llm.Message{msg}, requesttracker.PreemptCauseTimeout)
 	}
+}
+
+// handleToolProgress converts a request.progressed event into a user-visible
+// stage update only when it belongs to an async (fire-and-forget) tracked call.
+// Progress is non-terminal: the call stays parked and its final result still
+// arrives through request.completed / ResolveLate. Sync pending calls and
+// non-async parked calls ignore progress here (their display streaming is a
+// separate concern). The progress payload is free-form text/message; no
+// structured progress counters are required.
+func (w *BaseReasonWorker) handleToolProgress(evt event.Event) {
+	tr := w.requestTracker.LookupParkedAsync(evt.RequestId)
+	if tr == nil {
+		return
+	}
+	content := progressText(evt.Payload)
+	if content == "" {
+		return
+	}
+	detail := tr.Name
+	if detail == "" {
+		detail = "request"
+	}
+	if tr.Event != "" && tr.Event != detail {
+		detail += " (" + tr.Event + ")"
+	}
+	if tr.TargetID != "" {
+		detail += " on " + tr.TargetID
+	}
+	log.Printf("[reason %s] async progress %s from %s", w.ID(), tr.CallID, evt.WorkerId)
+	w.transcript.Apply(transcript.InputPatch{Messages: []llm.Message{{
+		Role: llm.RoleUser,
+		Content: []llm.ContentBlock{{Type: llm.ContentText,
+			Text: fmt.Sprintf("[async task progress] %s, call %s is still running:\n%s", detail, tr.CallID, content)}},
+	}}})
+	w.enqueue()
+}
+
+// progressText extracts the free-form progress update from a progressed event:
+// prefer text, then message, and fall back to the JSON payload so custom
+// producers are not silently dropped.
+func progressText(payload map[string]any) string {
+	for _, key := range []string{"text", "message"} {
+		if s, ok := payload[key].(string); ok && strings.TrimSpace(s) != "" {
+			return s
+		}
+	}
+	if len(payload) == 0 {
+		return ""
+	}
+	b, err := json.Marshal(payload)
+	if err != nil || string(b) == "{}" || string(b) == "null" {
+		return ""
+	}
+	return string(b)
 }
 
 // handleToolResult processes a request.completed/failed/rejected event.

@@ -406,3 +406,34 @@ func TestRequestTrackerRestoreLegacyNoIssuedAt(t *testing.T) {
 		t.Fatalf("legacy call should have unknown IssuedAt, got %v (%s)", tr.IssuedAt, tr.Elapsed())
 	}
 }
+
+// TestRequestTrackerLookupParkedAsync verifies non-terminal progress lookup:
+// only async-parked calls match, the call remains tracked for its late result,
+// and pending / non-async parked / unknown ids return nil.
+func TestRequestTrackerLookupParkedAsync(t *testing.T) {
+	m := NewRequestTracker()
+	m.AddEvent("workspace", "bash", []llm.ContentBlock{
+		tcBlock("async", "request"), tcBlock("pending", "bash"), tcBlock("timeout", "bash"),
+	})
+	m.Park("async", PreemptCauseAsync)
+	m.Park("timeout", PreemptCauseTimeout)
+
+	got := m.LookupParkedAsync("async")
+	if got == nil || got.CallID != "async" || got.Event != "bash" || got.TargetID != "workspace" ||
+		got.Status != RequestParked || got.ParkCause != PreemptCauseAsync {
+		t.Fatalf("LookupParkedAsync(async) = %+v", got)
+	}
+	if m.LookupParkedAsync("pending") != nil {
+		t.Fatal("pending call must not match async progress")
+	}
+	if m.LookupParkedAsync("timeout") != nil {
+		t.Fatal("non-async parked call must not match async progress")
+	}
+	if m.LookupParkedAsync("unknown") != nil {
+		t.Fatal("unknown call must not match async progress")
+	}
+	// Lookup is non-terminal: the late result still resolves the call.
+	if m.ResolveLate(resultEvent(event.TypeRequestCompleted, "async")) == nil {
+		t.Fatal("async call should still accept its late result after lookup")
+	}
+}
