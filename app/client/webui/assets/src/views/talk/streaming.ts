@@ -30,16 +30,36 @@ export interface StreamFinalizer {
 export function createStreamFinalizer(seed: readonly EventPayload[] = []): StreamFinalizer {
   const thinking = new Set<string>()
   const text = new Set<string>()
+  const finishRound = (traceId: string): boolean => {
+    let changed = false
+    if (!thinking.has(traceId)) { thinking.add(traceId); changed = true }
+    if (!text.has(traceId)) { text.add(traceId); changed = true }
+    return changed
+  }
   const finalizeFrom = (e: EventPayload): boolean => {
-    if (e.type === 'reason.thinking' && e.trace_id) {
-      if (thinking.has(e.trace_id)) return false
-      thinking.add(e.trace_id)
+    if (!e.trace_id) return false
+    const tid = e.trace_id
+    // A new round on the same conversation trace starts fresh live phases; the
+    // trace id is the turn's, not the round's, so a terminal in round 1 must not
+    // retire round 2's deltas.
+    if (e.type === 'reason.start') {
+      thinking.delete(tid)
+      text.delete(tid)
+      return false
+    }
+    if (e.type === 'reason.thinking') {
+      if (thinking.has(tid)) return false
+      thinking.add(tid)
       return true
     }
-    if (e.type === 'reason.response' && e.trace_id) {
-      if (text.has(e.trace_id)) return false
-      text.add(e.trace_id)
-      return true
+    // reason.response closes the whole LLM round (thinking is emitted before
+    // it), so any still-streaming thinking belongs to a terminal that never
+    // arrived; drop it with the response. A round with no response (pure tool
+    // call / error / interrupt) closes on reason.end. Otherwise a live thinking
+    // or answer frame can linger past the reply as an empty trailing process
+    // run until the page is refreshed.
+    if (e.type === 'reason.response' || e.type === 'reason.end' || e.type === 'reason.interrupted') {
+      return finishRound(tid)
     }
     return false
   }
@@ -83,12 +103,18 @@ export function computeStreamingTraces(events: EventPayload[], talkWorkers: Set<
   const map: Record<string, { thinking: string; text: string; workerId: string; lastTs: number; thinkingDone: boolean; textDone: boolean }> = {}
   for (const evt of events) {
     const t = evt.type
-    if (t !== 'reason.thinking_delta' && t !== 'reason.text_delta' &&
-        t !== 'reason.thinking' && t !== 'reason.response') continue
+    if (t !== 'reason.start' && t !== 'reason.thinking_delta' && t !== 'reason.text_delta' &&
+        t !== 'reason.thinking' && t !== 'reason.response' &&
+        t !== 'reason.end' && t !== 'reason.interrupted') continue
     const tid = evt.trace_id
     if (!tid) continue
     // Respect the same talkWorkers scope as relevantEvents.
     if (!matchesSelectedWorker(evt, talkWorkers, deliveries)) continue
+    if (t === 'reason.start') {
+      // The trace id spans the whole turn; each round starts new live phases.
+      map[tid] = { thinking: '', text: '', workerId: evt.worker_id, lastTs: evt.timestamp, thinkingDone: false, textDone: false }
+      continue
+    }
     const entry = map[tid]
     if (!entry) {
       map[tid] = { thinking: '', text: '', workerId: evt.worker_id, lastTs: evt.timestamp, thinkingDone: false, textDone: false }
@@ -96,11 +122,15 @@ export function computeStreamingTraces(events: EventPayload[], talkWorkers: Set<
       entry.lastTs = evt.timestamp
     }
     const cur = map[tid]
-    // Terminal events flip only their own phase; don't return early here so the
-    // peer phase (e.g. text streams arriving after reason.thinking) keeps
-    // building the live block.
+    // thinking settles on its own terminal, while reason.response / reason.end
+    // close the entire round (any still-live peer phase is stale). Don't return
+    // early on reason.thinking: response text can still stream after it.
     if (t === 'reason.thinking') { cur.thinkingDone = true; continue }
-    if (t === 'reason.response') { cur.textDone = true; continue }
+    if (t === 'reason.response' || t === 'reason.end' || t === 'reason.interrupted') {
+      cur.thinkingDone = true
+      cur.textDone = true
+      continue
+    }
     // A phase never resumes after its terminal: later stray deltas (possible
     // across eventbus reordering) are ignored.
     if (t === 'reason.thinking_delta' && !cur.thinkingDone) cur.thinking += (evt.payload?.delta as string) || ''
