@@ -1118,6 +1118,9 @@ type WorkerView struct {
 	// UI derives "working" from them; absent for workers that do not report
 	// activity (non-reason workers, offline workers, or before the first query).
 	Activity *reason.ActivityFacts `json:"activity,omitempty"`
+	// Timers are the future timer tasks this worker scheduled on the timer
+	// worker, mapped by caller id. Absent when none are pending.
+	Timers []worker.ScheduledTimer `json:"timers,omitempty"`
 }
 
 // WorkerActivity is the read side of the activity stamp a worker records when it
@@ -1180,6 +1183,7 @@ func workerViewFromRoster(e worker.WorkerRosterEntry) WorkerView {
 			v.Activity = &facts
 		}
 	}
+	v.Timers = e.Timers
 	return v
 }
 

@@ -76,6 +76,17 @@ export interface TrackedTool {
   issued_at?: number
 }
 
+// ScheduledTimer is one future timer task the worker scheduled on the timer
+// worker, mapped onto the caller's roster entry by the backend.
+export interface ScheduledTimer {
+  timer_id: string
+  tick_type: string
+  purpose?: string
+  fire_at: string
+  duration_ms?: number
+  interval_ms?: number
+}
+
 // WorkerActivity is the reason worker's self-reported activity facts
 // (worker.activity.status / worker.activity.changed), merged onto its entry in
 // GET /api/workers. Raw facts only: the UI derives "working" itself.
@@ -137,6 +148,8 @@ export interface WorkerInfo {
   // Activity facts for reason workers; absent for workers that do not report
   // them or are offline.
   activity?: WorkerActivity
+  // Future timer tasks this worker has scheduled on the timer worker.
+  timers?: ScheduledTimer[]
 }
 
 // USER_WORKER_ID is the id of the human's own worker: the user worker the
@@ -196,6 +209,20 @@ export function canToggleWorkerSleep(w: WorkerInfo): boolean {
   if (w.builtin || w.protected) return false
   if (w.managed) return w.state === 'running' || w.state === 'suspended'
   return !!w.unmanaged && !w.remote && (w.unmanaged_state === 'running' || w.unmanaged_state === 'stopped')
+}
+
+// workerTimers returns the worker's still-future timers, soonest first.
+// Backend already filters to future tasks; the frontend re-checks against its
+// clock so a timer that has just fired stops marking the row before the next
+// roster poll.
+export function workerTimers(w: WorkerInfo): ScheduledTimer[] {
+  const now = Date.now()
+  return (w.timers ?? [])
+    .filter(timer => {
+      const at = Date.parse(timer.fire_at)
+      return Number.isFinite(at) && at > now
+    })
+    .sort((a, b) => Date.parse(a.fire_at) - Date.parse(b.fire_at))
 }
 
 // isWorkerWorking is the sidebar's "工作中" verdict: any activity fact that

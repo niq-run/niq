@@ -12,6 +12,7 @@ import (
 	coreworker "github.com/niq-run/niq/core/itfs/worker"
 	"github.com/niq-run/niq/core/runtime/eventbus"
 	"github.com/niq-run/niq/core/workers/reason"
+	"github.com/niq-run/niq/core/workers/timer"
 )
 
 type fakeRosterEngine struct {
@@ -153,5 +154,90 @@ func TestRosterListMergesFacetsAndSorts(t *testing.T) {
 	}
 	if e := byID["idle"]; e.Online || e.Type != "workspace" || e.State != "stopped" {
 		t.Fatalf("idle entry = %+v", e)
+	}
+}
+
+type fakeTimerRequester struct {
+	fakeRequester
+	target string
+	timers []map[string]any
+}
+
+func (f *fakeTimerRequester) Request(_ context.Context, target string, evt event.Event) (event.Event, error) {
+	f.seen <- evt
+	if evt.Type == timer.TypeList {
+		f.target = target
+		return event.New(event.TypeRequestCompleted, target, map[string]any{"timers": f.timers}), nil
+	}
+	return event.New(event.TypeRequestCompleted, target, map[string]any{
+		"result": `{"reasoning":false,"pending_tools":1,"compacting":true}`,
+	}), nil
+}
+
+func TestRosterListMapsFutureTimersToWorkers(t *testing.T) {
+	reg := eventbus.NewMemoryIdentityRegistry()
+	for _, id := range []corebus.Identity{
+		{WorkerID: "alpha", Type: "reason"},
+		{WorkerID: "timer", Type: "timer"},
+	} {
+		if err := reg.Register(id); err != nil {
+			t.Fatalf("register %s: %v", id.WorkerID, err)
+		}
+	}
+	eng := &fakeRosterEngine{online: []string{"alpha", "timer"}}
+	manifests := fakeManifests{infos: []coreworker.WorkerInfo{
+		{ID: "alpha", Type: "reason", Placement: coreworker.PlacementInProcess, State: "running"},
+		{ID: "timer", Type: "timer", Placement: coreworker.PlacementInProcess, State: "running"},
+	}}
+	future := time.Now().Add(5 * time.Minute).UTC()
+	later := time.Now().Add(10 * time.Minute).UTC()
+	requester := &fakeTimerRequester{
+		fakeRequester: fakeRequester{seen: make(chan event.Event, 8)},
+		timers: []map[string]any{
+			{"timer_id": "late", "caller_id": "alpha", "tick_type": "reminder", "purpose": "later", "fire_at": later.Format(time.RFC3339)},
+			{"timer_id": "next", "caller_id": "alpha", "tick_type": "tool_call_timeout", "fire_at": future.Format(time.RFC3339)},
+			{"timer_id": "past", "caller_id": "alpha", "tick_type": "reminder", "fire_at": time.Now().Add(-time.Minute).UTC().Format(time.RFC3339)},
+			{"timer_id": "orphan", "caller_id": "missing", "tick_type": "reminder", "fire_at": future.Format(time.RFC3339)},
+		},
+	}
+	c := NewWorkerRosterController(RosterConfig{Engine: eng, Registry: reg, Manifests: manifests})
+	c.SetRequester(requester)
+
+	entries, err := c.List(context.Background(), coreworker.WorkerRosterQuery{})
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	byID := map[string]coreworker.WorkerRosterEntry{}
+	for _, e := range entries {
+		byID[e.ID] = e
+	}
+	got := byID["alpha"].Timers
+	if len(got) != 2 {
+		t.Fatalf("alpha timers = %+v, want two future timers", got)
+	}
+	if got[0].TimerID != "next" || got[1].TimerID != "late" {
+		t.Fatalf("timers order = %s, %s; want next, late", got[0].TimerID, got[1].TimerID)
+	}
+	if got[0].TickType != "tool_call_timeout" || !got[0].FireAt.Equal(future.Truncate(time.Second)) {
+		t.Fatalf("first timer = %+v", got[0])
+	}
+	if len(byID["timer"].Timers) != 0 {
+		t.Fatalf("timer worker must not receive its own caller markers: %+v", byID["timer"].Timers)
+	}
+	if requester.target != "timer" {
+		t.Fatalf("timer list target = %q, want timer", requester.target)
+	}
+	found := false
+	for len(requester.seen) > 0 {
+		evt := <-requester.seen
+		if evt.Type == timer.TypeList {
+			found = true
+			if !evt.Transient || evt.WorkerId != "user" {
+				t.Fatalf("timer list query = %+v, want transient request from user", evt)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("roster did not send a timer list query")
 	}
 }

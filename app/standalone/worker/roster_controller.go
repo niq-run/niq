@@ -12,6 +12,7 @@ import (
 	coreworker "github.com/niq-run/niq/core/itfs/worker"
 	"github.com/niq-run/niq/core/runtime/eventbus"
 	"github.com/niq-run/niq/core/workers/reason"
+	"github.com/niq-run/niq/core/workers/timer"
 )
 
 // RosterManifestReader is the declaration/runtime slice the roster merges.
@@ -90,7 +91,8 @@ func (c *WorkerRosterController) SetActivity(a RosterActivityReader) {
 	c.mu.Unlock()
 }
 
-// SetRequester installs the bus handle used for lazy activity queries.
+// SetRequester installs the bus handle used for lazy worker queries (activity
+// facts and the timer worker's pending task list).
 func (c *WorkerRosterController) SetRequester(r RosterRequester) {
 	c.mu.Lock()
 	c.requester = r
@@ -236,6 +238,7 @@ func (c *WorkerRosterController) List(ctx context.Context, query coreworker.Work
 	}
 
 	c.fillActivity(ctx, entries, online)
+	c.fillTimers(ctx, entries, online)
 
 	sort.Slice(entries, func(i, j int) bool {
 		a, aOK := active[entries[i].ID]
@@ -298,5 +301,95 @@ func (c *WorkerRosterController) fillActivity(ctx context.Context, entries []cor
 		if raw, ok := c.cachedActivity(e.ID); ok {
 			e.Activity = raw
 		}
+	}
+}
+
+// timerListWait bounds one timer-worker list request. The lazy activity fetch
+// uses the same budget, so a stuck timer worker cannot hold up the roster.
+const timerListWait = 800 * time.Millisecond
+
+// fillTimers asks every online timer worker for its pending task list and maps
+// each future task onto the worker named by caller_id. Queries are transient
+// and best-effort: a timer worker that is offline, slow or returns malformed
+// data simply contributes no markers.
+func (c *WorkerRosterController) fillTimers(ctx context.Context, entries []coreworker.WorkerRosterEntry, online map[string]bool) {
+	req := c.currentRequester()
+	if req == nil {
+		return
+	}
+	var timerIDs []string
+	for _, e := range entries {
+		if online[e.ID] && (e.Type == "timer" || e.ID == "timer") {
+			timerIDs = append(timerIDs, e.ID)
+		}
+	}
+	if len(timerIDs) == 0 {
+		return
+	}
+
+	type listedTimer struct {
+		TimerID    string `json:"timer_id"`
+		CallerID   string `json:"caller_id"`
+		TickType   string `json:"tick_type"`
+		Purpose    string `json:"purpose"`
+		FireAt     string `json:"fire_at"`
+		DurationMs int64  `json:"duration_ms"`
+		IntervalMs int64  `json:"interval_ms"`
+	}
+	type timerList struct {
+		Timers []listedTimer `json:"timers"`
+	}
+
+	var listed []listedTimer
+	for _, id := range timerIDs {
+		qctx, cancel := context.WithTimeout(ctx, timerListWait)
+		evt := event.New(timer.TypeList, req.ID(), map[string]any{})
+		evt.Transient = true
+		reply, err := req.Request(qctx, id, evt)
+		cancel()
+		if err != nil || reply.Type != event.TypeRequestCompleted {
+			continue
+		}
+		text := event.ReplyText(reply.Payload)
+		if text == "" {
+			continue
+		}
+		var snapshot timerList
+		if json.Unmarshal([]byte(text), &snapshot) != nil {
+			continue
+		}
+		listed = append(listed, snapshot.Timers...)
+	}
+	if len(listed) == 0 {
+		return
+	}
+
+	now := time.Now()
+	byCaller := map[string][]coreworker.ScheduledTimer{}
+	for _, t := range listed {
+		if t.TimerID == "" || t.CallerID == "" {
+			continue
+		}
+		fireAt, err := time.Parse(time.RFC3339, t.FireAt)
+		if err != nil || !fireAt.After(now) {
+			continue
+		}
+		byCaller[t.CallerID] = append(byCaller[t.CallerID], coreworker.ScheduledTimer{
+			TimerID: t.TimerID, TickType: t.TickType, Purpose: t.Purpose,
+			FireAt: fireAt.UTC(), DurationMs: t.DurationMs, IntervalMs: t.IntervalMs,
+		})
+	}
+	for i := range entries {
+		ts := byCaller[entries[i].ID]
+		if len(ts) == 0 {
+			continue
+		}
+		sort.SliceStable(ts, func(i, j int) bool {
+			if ts[i].FireAt.Equal(ts[j].FireAt) {
+				return ts[i].TimerID < ts[j].TimerID
+			}
+			return ts[i].FireAt.Before(ts[j].FireAt)
+		})
+		entries[i].Timers = ts
 	}
 }

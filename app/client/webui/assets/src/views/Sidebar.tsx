@@ -2,7 +2,7 @@ import { Fragment, memo, useState, useRef, useEffect, useLayoutEffect, type CSSP
 import { createPortal } from 'react-dom'
 import {useTheme, fontSizes, VIEW_HEADER_HEIGHT, sidebarHeaderHeight, SIDEBAR_SLIDE_MS, SIDEBAR_SLIDE_EASE, type Palette, type ColorScheme, POPUP_RADIUS, withAlphaColor } from '../theme'
 import { useI18n } from '../i18n'
-import { isTalkPartnerType, isTalkVisibleType, isReasonFamilyType, isWorkerAsleep, isWorkerWorking, asyncTrackedTools, canToggleWorkerSleep, type EventPayload, type WorkerInfo, type WorkerDetailTab, type ViewMode } from '../types'
+import { isTalkPartnerType, isTalkVisibleType, isReasonFamilyType, isWorkerAsleep, isWorkerWorking, asyncTrackedTools, workerTimers, canToggleWorkerSleep, type EventPayload, type WorkerInfo, type WorkerDetailTab, type ViewMode } from '../types'
 import WorkerViewMenu from '../components/worker/WorkerViewMenu'
 import ActivityStatusLabel from '../components/worker/ActivityStatusLabel'
 import { searchFieldStyle } from '../components/ui/MenuSearchInput'
@@ -767,13 +767,16 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
   // reasoning / awaiting tools / queued work is what "working" means here.
   const workerActivityLabel = (w: WorkerInfo) => {
     const a = w.activity
-    if (!a || w.online === false) return ''
     const working = isWorkerWorking(w)
     const parts: string[] = []
-    if (a.rate_limit_pending) parts.push(t('worker.activity.label.rateLimit'))
-    if (a.compacting) parts.push(t('worker.activity.label.compacting'))
-    if (working) parts.push(t('worker.activity.label.working'))
-    else if (asyncTrackedTools(w).length > 0) parts.push(t('worker.activity.label.async'))
+    if (a && w.online !== false) {
+      if (a.rate_limit_pending) parts.push(t('worker.activity.label.rateLimit'))
+      if (a.compacting) parts.push(t('worker.activity.label.compacting'))
+      if (working) parts.push(t('worker.activity.label.working'))
+      else if (asyncTrackedTools(w).length > 0) parts.push(t('worker.activity.label.async'))
+    }
+    const timers = workerTimers(w)
+    if (timers.length > 0) parts.push(t('worker.activity.timer', { n: timers.length }))
     return parts.join(' · ')
   }
   // While compacting / rate-limited the label says the whole state (and these
@@ -834,15 +837,18 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
   }
   const workerActivityTooltip = (w: WorkerInfo) => {
     const a = w.activity
-    if (!a) return ''
     const parts: string[] = []
-    if (a.reasoning) parts.push(t('worker.activity.reasoning'))
-    if (a.pending_tools > 0) parts.push(t('worker.activity.tools', { n: a.pending_tools }))
-    if (a.unhandled > 0) parts.push(t('worker.activity.unhandled', { n: a.unhandled }))
-    if (a.compacting) parts.push(t('worker.activity.compacting'))
-    if (a.rate_limit_pending) parts.push(t('worker.activity.rateLimit', { n: a.rate_limit_remaining }))
+    if (a) {
+      if (a.reasoning) parts.push(t('worker.activity.reasoning'))
+      if (a.pending_tools > 0) parts.push(t('worker.activity.tools', { n: a.pending_tools }))
+      if (a.unhandled > 0) parts.push(t('worker.activity.unhandled', { n: a.unhandled }))
+      if (a.compacting) parts.push(t('worker.activity.compacting'))
+      if (a.rate_limit_pending) parts.push(t('worker.activity.rateLimit', { n: a.rate_limit_remaining }))
+    }
     const asyncCount = asyncTrackedTools(w).length
     if (asyncCount > 0) parts.push(t('worker.activity.async', { n: asyncCount }))
+    const timers = workerTimers(w)
+    if (timers.length > 0) parts.push(t('worker.activity.timer', { n: timers.length }))
     return parts.join(' · ')
   }
   // One row's name slot: the display name, or the inline rename input while
@@ -881,8 +887,9 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
     }
     const label = (w.label || '').trim()
     const status = workerActivityLabel(w)
-    const statusNode = status && w.activity
-      ? <ActivityStatusLabel workerId={w.id} workerName={label || w.id} workerType={w.type} label={status} activity={w.activity} tools={w.activity.tracked_tools ?? []} onOpenEvent={onOpenEvent} />
+    const timers = workerTimers(w)
+    const statusNode = status && (w.activity || timers.length > 0)
+      ? <ActivityStatusLabel workerId={w.id} workerName={label || w.id} workerType={w.type} label={status} activity={w.activity} timers={timers} tools={w.activity?.tracked_tools ?? []} onOpenEvent={onOpenEvent} />
       : undefined
     return (
       <WorkerRowHead

@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/niq-run/niq/core/itfs/worker"
 )
@@ -47,8 +48,12 @@ func TestWorkerViewFromRosterAttachesReasonActivity(t *testing.T) {
 
 	// Non-matching generic JSON must not break the list entry.
 	other := workerViewFromRoster(worker.WorkerRosterEntry{ID: "w", Type: "other",
-		Placement: worker.PlacementManagedProcess, State: "stopped", Activity: json.RawMessage(`"generic"`)})
+		Placement: worker.PlacementManagedProcess, State: "stopped", Activity: json.RawMessage(`"generic"`),
+		Timers: []worker.ScheduledTimer{{TimerID: "t1", TickType: "reminder", Purpose: "ping", FireAt: time.Date(2026, 12, 31, 10, 0, 0, 0, time.UTC)}}})
 	if other.Activity != nil || !other.Unmanaged || other.UnmanagedState != "stopped" {
 		t.Fatalf("managed-process mapping/activity fallback = %+v", other)
+	}
+	if len(other.Timers) != 1 || other.Timers[0].TimerID != "t1" || other.Timers[0].TickType != "reminder" {
+		t.Fatalf("timer mapping = %+v", other.Timers)
 	}
 }

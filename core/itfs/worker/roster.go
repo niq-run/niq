@@ -40,6 +40,22 @@ type WorkerRosterEntry struct {
 	Archived       bool                   `json:"archived,omitempty"`
 	LastActiveAt   *time.Time             `json:"last_active_at,omitempty"`
 	Activity       json.RawMessage        `json:"activity,omitempty"`
+	// Timers are the pending future timer tasks this worker scheduled on the
+	// timer worker, mapped by the timer's caller id. Absent when none are due
+	// in the future.
+	Timers []ScheduledTimer `json:"timers,omitempty"`
+}
+
+// ScheduledTimer is one pending future timer task belonging to a worker. The
+// roster maps timer-worker list entries onto the calling worker so a UI can
+// mark workers that have work scheduled to wake them later.
+type ScheduledTimer struct {
+	TimerID    string    `json:"timer_id"`
+	TickType   string    `json:"tick_type"`
+	Purpose    string    `json:"purpose,omitempty"`
+	FireAt     time.Time `json:"fire_at"`
+	DurationMs int64     `json:"duration_ms,omitempty"`
+	IntervalMs int64     `json:"interval_ms,omitempty"`
 }
 
 // WorkerRosterController is the read-only management-plane roster view. It

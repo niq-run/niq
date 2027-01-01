@@ -1,10 +1,11 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useTheme, fontSizes } from '../../theme'
 import { useI18n } from '../../i18n'
 import { fetchEventsByRequest } from '../../services/api'
-import type { EventPayload, TrackedTool, WorkerActivity } from '../../types'
+import type { EventPayload, ScheduledTimer, TrackedTool, WorkerActivity } from '../../types'
 import { formatDateTime, formatTime, getTypeColor, summaryText, toolContent } from '../talk/talk-utils'
+import { useAnimatedWidth } from './useAnimatedWidth'
 
 interface ActivityStatusLabelProps {
   workerId: string
@@ -13,8 +14,11 @@ interface ActivityStatusLabelProps {
   workerType?: string
   // Full status string shown on the pill (joined when several facts apply).
   label: string
-  activity: WorkerActivity
-  tools: TrackedTool[]
+  // Reason activity facts; absent for workers that only have scheduled timers.
+  activity?: WorkerActivity
+  // Future timer tasks scheduled by this worker on the timer worker.
+  timers?: ScheduledTimer[]
+  tools?: TrackedTool[]
   onOpenEvent?: (evt: EventPayload) => void
 }
 
@@ -65,6 +69,55 @@ interface PanelPos {
   maxHeight: number
   shiftX: number
   shiftY: number
+}
+
+// FadeSwap cross-fades live-updated popover content: when switchKey changes
+// the old snapshot fades out, then the newest children fade in. Updates within
+// the same key (e.g. a tool's event details arriving) render in place, so the
+// same list does not blink on every poll.
+function FadeSwap({ switchKey, ms = 130, style, children }: {
+  switchKey: string
+  ms?: number
+  style?: React.CSSProperties
+  children: ReactNode
+}) {
+  const [shownKey, setShownKey] = useState(switchKey)
+  const [visible, setVisible] = useState(true)
+  const currentRef = useRef<ReactNode>(children)
+  const committedRef = useRef<ReactNode>(children)
+  currentRef.current = children
+
+  useEffect(() => {
+    if (shownKey === switchKey) {
+      setVisible(true)
+      return
+    }
+    setVisible(false)
+    const timer = window.setTimeout(() => {
+      committedRef.current = currentRef.current
+      setShownKey(switchKey)
+      setVisible(true)
+    }, ms)
+    return () => window.clearTimeout(timer)
+  }, [switchKey, shownKey, ms])
+
+  useEffect(() => {
+    if (shownKey === switchKey) committedRef.current = children
+  }, [children, shownKey, switchKey])
+
+  return (
+    <div
+      data-fade-swap=""
+      style={{
+        ...style,
+        opacity: visible ? 1 : 0,
+        transition: `opacity ${ms}ms ease`,
+        pointerEvents: visible ? undefined : 'none',
+      }}
+    >
+      {shownKey === switchKey ? children : committedRef.current}
+    </div>
+  )
 }
 
 function isReplyType(type: string): boolean {
@@ -138,6 +191,7 @@ function EventPreviewCard({ preview }: { preview: PreviewState }) {
   return (
     <div
       ref={ref}
+      className="fade-in"
       data-popover="async-task-preview"
       style={{
         position: 'fixed',
@@ -164,24 +218,26 @@ function EventPreviewCard({ preview }: { preview: PreviewState }) {
           </span>
         )}
       </div>
-      {preview.loading ? (
-        <div style={{ marginTop: 6, color: colors.textDim }}>{t('worker.async.loading')}</div>
-      ) : preview.error ? (
-        <div style={{ marginTop: 6, color: colors.toolFailed }}>{t('worker.async.error')}</div>
-      ) : !evt ? (
-        <div style={{ marginTop: 6, color: colors.textDim }}>{t('worker.async.empty')}</div>
-      ) : (
-        <>
-          <div style={{ marginTop: 6, color: colors.textDimmed, fontSize: fontSizes.xs }}>
-            {formatDateTime(evt.timestamp)}
-          </div>
-          {briefEventText(evt) && (
-            <div style={{ marginTop: 6, color: colors.text, whiteSpace: 'pre-wrap', wordBreak: 'break-word', maxHeight: 110, overflow: 'hidden' }}>
-              {briefEventText(evt)}
+      <FadeSwap switchKey={preview.loading ? 'loading' : preview.error ? 'error' : evt ? `event:${evt.id || `${evt.type}:${evt.timestamp}`}` : 'empty'} ms={110}>
+        {preview.loading ? (
+          <div style={{ marginTop: 6, color: colors.textDim }}>{t('worker.async.loading')}</div>
+        ) : preview.error ? (
+          <div style={{ marginTop: 6, color: colors.toolFailed }}>{t('worker.async.error')}</div>
+        ) : !evt ? (
+          <div style={{ marginTop: 6, color: colors.textDim }}>{t('worker.async.empty')}</div>
+        ) : (
+          <>
+            <div style={{ marginTop: 6, color: colors.textDimmed, fontSize: fontSizes.xs }}>
+              {formatDateTime(evt.timestamp)}
             </div>
-          )}
-        </>
-      )}
+            {briefEventText(evt) && (
+              <div style={{ marginTop: 6, color: colors.text, whiteSpace: 'pre-wrap', wordBreak: 'break-word', maxHeight: 110, overflow: 'hidden' }}>
+                {briefEventText(evt)}
+              </div>
+            )}
+          </>
+        )}
+      </FadeSwap>
     </div>
   )
 }
@@ -192,10 +248,14 @@ function EventPreviewCard({ preview }: { preview: PreviewState }) {
 // the still-relevant tracked tools (pending waits + parked async tasks).
 // Hovering a tool item fetches that call's persisted events by call id and
 // shows a brief preview; clicking opens the event detail drawer.
-export default function ActivityStatusLabel({ workerId, workerName, workerType, label, activity, tools, onOpenEvent }: ActivityStatusLabelProps) {
+export default function ActivityStatusLabel({ workerId, workerName, workerType, label, activity, timers = [], tools = [], onOpenEvent }: ActivityStatusLabelProps) {
   const { colors } = useTheme()
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
+  // The pill owns its background and border, so it must be the element whose
+  // width is explicit; the inner label supplies the unconstrained target width
+  // so switches like "工作中 · 定时 1" -> "定时 1" ease instead of snapping.
+  const { ref: pillContentRef, width: pillWidth } = useAnimatedWidth<HTMLSpanElement>()
   // present keeps the portal mounted through the exit transition; shown
   // drives the open state after the panel has been measured and centred, so
   // it first paints at opacity 0 / offset and then eases into place.
@@ -210,6 +270,13 @@ export default function ActivityStatusLabel({ workerId, workerName, workerType, 
   // preempted waits kept only for late-result matching.
   const visibleTools = tools.filter(tool => tool.status === 'pending' || tool.park_cause === 'async')
   const visibleToolKey = visibleTools.map(tool => `${tool.call_id}:${tool.event ?? ''}:${tool.name}`).join('|')
+  const now = Date.now()
+  const futureTimers = timers
+    .filter(timer => {
+      const at = Date.parse(timer.fire_at)
+      return Number.isFinite(at) && at > now
+    })
+    .sort((a, b) => Date.parse(a.fire_at) - Date.parse(b.fire_at))
   const triggerRef = useRef<HTMLSpanElement>(null)
   const rowRef = useRef<HTMLElement | null>(null)
   const panelRef = useRef<HTMLDivElement>(null)
@@ -491,6 +558,14 @@ export default function ActivityStatusLabel({ workerId, workerName, workerType, 
     setPreview(cur => (cur && cur.callID === callID ? null : cur))
   }, [])
 
+  // A live roster update can remove the call while its nested preview is still
+  // open. Drop the preview instead of leaving it pinned to a vanished row.
+  useEffect(() => {
+    setPreview(cur => (cur && !visibleTools.some(tool => tool.call_id === cur.callID) ? null : cur))
+    // visibleToolKey captures the listed calls; visibleTools is recreated each render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visibleToolKey])
+
   const openTool = useCallback(async (tool: TrackedTool) => {
     if (!tool.call_id || !onOpenEvent) return
     try {
@@ -514,14 +589,27 @@ export default function ActivityStatusLabel({ workerId, workerName, workerType, 
   // same line, so the popover can be scanned by heading instead of reading
   // every sentence.
   const details: { title: string; desc: string }[] = []
-  if (activity.reasoning) details.push({ title: t('worker.activity.detail.reasoning.title'), desc: t('worker.activity.detail.reasoning') })
-  if (activity.pending_tools > 0) details.push({ title: t('worker.activity.detail.tools.title'), desc: t('worker.activity.detail.tools', { n: activity.pending_tools }) })
-  if (activity.unhandled > 0) details.push({ title: t('worker.activity.detail.unhandled.title'), desc: t('worker.activity.detail.unhandled', { n: activity.unhandled }) })
-  if (activity.urgent > 0) details.push({ title: t('worker.activity.detail.urgent.title'), desc: t('worker.activity.detail.urgent', { n: activity.urgent }) })
-  if (activity.compacting) details.push({ title: t('worker.activity.detail.compacting.title'), desc: t('worker.activity.detail.compacting') })
-  if (activity.rate_limit_pending) details.push({ title: t('worker.activity.detail.rateLimit.title'), desc: t('worker.activity.detail.rateLimit', { n: activity.rate_limit_remaining }) })
+  if (activity?.reasoning) details.push({ title: t('worker.activity.detail.reasoning.title'), desc: t('worker.activity.detail.reasoning') })
+  if (activity && activity.pending_tools > 0) details.push({ title: t('worker.activity.detail.tools.title'), desc: t('worker.activity.detail.tools', { n: activity.pending_tools }) })
+  if (activity && activity.unhandled > 0) details.push({ title: t('worker.activity.detail.unhandled.title'), desc: t('worker.activity.detail.unhandled', { n: activity.unhandled }) })
+  if (activity && activity.urgent > 0) details.push({ title: t('worker.activity.detail.urgent.title'), desc: t('worker.activity.detail.urgent', { n: activity.urgent }) })
+  if (activity?.compacting) details.push({ title: t('worker.activity.detail.compacting.title'), desc: t('worker.activity.detail.compacting') })
+  if (activity?.rate_limit_pending) details.push({ title: t('worker.activity.detail.rateLimit.title'), desc: t('worker.activity.detail.rateLimit', { n: activity.rate_limit_remaining }) })
+  if (futureTimers.length > 0) details.push({ title: t('worker.activity.detail.timers.title'), desc: t('worker.activity.detail.timers', { n: futureTimers.length }) })
   const asyncCount = visibleTools.filter(tool => tool.park_cause === 'async').length
   if (asyncCount > 0) details.push({ title: t('worker.activity.detail.async.title'), desc: t('worker.activity.detail.async', { n: asyncCount }) })
+  // The hovered panel stays open across roster polls; when the facts or the
+  // tracked-tool list actually change, cross-fade the body instead of snapping.
+  const detailsKey = details.map(item => `${item.title}\u0000${item.desc}`).join('\u0001')
+  const toolsKey = visibleTools.map(tool => [
+    tool.call_id, tool.name, tool.event ?? '', tool.target_id ?? '',
+    tool.status, tool.park_cause ?? '', tool.issued_at ?? '',
+  ].join('\u0000')).join('\u0001')
+  const timersKey = futureTimers.map(timer => [
+    timer.timer_id, timer.tick_type, timer.purpose ?? '', timer.fire_at,
+    timer.duration_ms ?? '', timer.interval_ms ?? '',
+  ].join('\u0000')).join('\u0001')
+  const bodyKey = detailsKey + '\u0002' + timersKey + '\u0002' + toolsKey
   const mono = 'ui-monospace, SFMono-Regular, Menlo, monospace'
   // Plain highlighted heading: accent colour, semibold, no chip chrome. The
   // grid column is sized to the widest heading, so every heading stays left
@@ -554,14 +642,23 @@ export default function ActivityStatusLabel({ workerId, workerName, workerType, 
         style={{
           background: colors.sidebarAccent,
           color: colors.onAccent,
-          padding: '0 6px',
+          width: pillWidth,
+          overflow: 'hidden',
           borderRadius: 4,
           fontWeight: 500,
           cursor: 'pointer',
           userSelect: 'none',
         }}
       >
-        {label}
+        <span
+          ref={pillContentRef}
+          style={{
+            display: 'inline-flex', alignItems: 'center', flexShrink: 0,
+            height: '100%', padding: '0 6px', whiteSpace: 'nowrap',
+          }}
+        >
+          {label}
+        </span>
       </span>
       {present && pos && createPortal(
         <div
@@ -609,106 +706,152 @@ export default function ActivityStatusLabel({ workerId, workerName, workerType, 
             </div>
             <span style={{ marginLeft: 'auto', flexShrink: 0, color: colors.textDimmed, fontSize: fontSizes.xs }}>{t('worker.activity.details')}</span>
           </div>
-          {details.length > 0 && (
-            // Heading + explanation per row share one line; the heading column
-            // is sized to the widest heading so every explanation starts at the
-            // same x. A long explanation wraps in its own column.
-            <div style={{
-              padding: '8px 10px', display: 'grid',
-              gridTemplateColumns: 'max-content minmax(0, 1fr)',
-              columnGap: 6, rowGap: 5, alignItems: 'baseline',
-              borderBottom: visibleTools.length > 0 ? '1px solid ' + colors.borderLight : undefined,
-            }}>
-              {details.map((item, idx) => (
-                <Fragment key={idx}>
-                  <span data-activity-detail-title="" style={detailTitleStyle}>{item.title}</span>
-                  <span data-activity-detail-desc="" style={{ color: colors.textDim, fontSize: fontSizes.xs, lineHeight: '16px', minWidth: 0, wordBreak: 'break-word' }}>{item.desc}</span>
-                </Fragment>
-              ))}
-            </div>
-          )}
-          {visibleTools.length > 0 && visibleTools.map((tool, idx) => {
-            const info = tool.call_id ? toolEvents[tool.call_id] : undefined
-            const evt = info?.event
-            // Prefer the persisted invocation's real type. Fall back to the
-            // tracker's event, and only then to a meaningful non-generic tool
-            // name (the generic "request" wrapper says nothing to a reader).
-            const evtName = evt?.type || tool.event || (tool.name && tool.name !== 'request' ? tool.name : '')
-            const tagColor = getTypeColor(evtName || tool.name || '', colors)
-            const payloadPreview = evt ? inlineEventPayload(evt) : ''
-            return (
-              <div
-                key={tool.call_id || idx}
-                role="button"
-                tabIndex={0}
-                className="btn-hover"
-                data-tracked-tool={tool.call_id}
-                onMouseEnter={(e) => { cancelClose(); showPreview(tool, rectOf(e.currentTarget)) }}
-                onMouseLeave={() => leavePreview(tool.call_id)}
-                onFocus={(e) => { cancelClose(); showPreview(tool, rectOf(e.currentTarget)) }}
-                onBlur={() => leavePreview(tool.call_id)}
-                onClick={(e) => { e.stopPropagation(); void openTool(tool) }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault()
-                    e.stopPropagation()
-                    void openTool(tool)
-                  }
-                }}
-                style={{
-                  padding: '8px 10px',
-                  borderBottom: idx === visibleTools.length - 1 ? undefined : '1px solid ' + colors.borderLight,
-                  cursor: 'pointer',
-                  userSelect: 'none',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, minWidth: 0 }}>
-                  {evtName && (
+          <FadeSwap switchKey={bodyKey}>
+            {details.length > 0 && (
+              // Heading + explanation per row share one line; the heading column
+              // is sized to the widest heading so every explanation starts at the
+              // same x. A long explanation wraps in its own column.
+              <div style={{
+                padding: '8px 10px', display: 'grid',
+                gridTemplateColumns: 'max-content minmax(0, 1fr)',
+                columnGap: 6, rowGap: 5, alignItems: 'baseline',
+                borderBottom: futureTimers.length > 0 || visibleTools.length > 0 ? '1px solid ' + colors.borderLight : undefined,
+              }}>
+                {details.map((item, idx) => (
+                  <Fragment key={idx}>
+                    <span data-activity-detail-title="" style={detailTitleStyle}>{item.title}</span>
+                    <span data-activity-detail-desc="" style={{ color: colors.textDim, fontSize: fontSizes.xs, lineHeight: '16px', minWidth: 0, wordBreak: 'break-word' }}>{item.desc}</span>
+                  </Fragment>
+                ))}
+              </div>
+            )}
+            {futureTimers.length > 0 && futureTimers.map((timer, idx) => {
+              const fireMs = Date.parse(timer.fire_at)
+              const tickLabel = timer.tick_type === 'tool_call_timeout'
+                ? t('worker.timer.tick.timeout')
+                : timer.tick_type === 'interval'
+                  ? t('worker.timer.tick.interval')
+                  : timer.tick_type === 'reminder'
+                    ? t('worker.timer.tick.reminder')
+                    : timer.tick_type
+              const title = timer.purpose || timer.timer_id
+              return (
+                <div
+                  key={timer.timer_id || idx}
+                  data-scheduled-timer={timer.timer_id}
+                  title={[title, Number.isFinite(fireMs) ? formatDateTime(fireMs) : timer.fire_at].filter(Boolean).join(' · ')}
+                  style={{
+                    padding: '8px 10px',
+                    borderBottom: idx === futureTimers.length - 1 && visibleTools.length === 0 ? undefined : '1px solid ' + colors.borderLight,
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, minWidth: 0 }}>
                     <span style={{
                       display: 'inline-block', flexShrink: 0, padding: '0 5px', borderRadius: 4,
-                      fontSize: fontSizes.xs, lineHeight: '16px', color: tagColor,
-                      background: tagColor + '1f', border: '1px solid ' + tagColor + '55', whiteSpace: 'nowrap',
+                      fontSize: fontSizes.xs, lineHeight: '16px', color: colors.sidebarAccent,
+                      background: colors.sidebarAccent + '1f', border: '1px solid ' + colors.sidebarAccent + '55', whiteSpace: 'nowrap',
                     }}>
-                      {evtName}
+                      {tickLabel}
                     </span>
-                  )}
-                  {tool.target_id && (
-                    <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: colors.textDim, fontSize: fontSizes.xs }}>
-                      {tool.target_id}
+                    <span style={{ flex: '1 1 auto', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: colors.textDim, fontSize: fontSizes.xs }}>
+                      {title}
                     </span>
-                  )}
-                  {tool.issued_at ? (
                     <span style={{ marginLeft: 'auto', flexShrink: 0, color: colors.textDimmed, fontSize: fontSizes.xs }}>
-                      {formatTime(tool.issued_at)}
+                      {Number.isFinite(fireMs) ? formatTime(fireMs) : timer.fire_at}
                     </span>
-                  ) : null}
+                  </div>
                 </div>
-                <div style={{ marginTop: 4, display: 'flex', alignItems: 'baseline', gap: 6, minWidth: 0, fontSize: fontSizes.xs }}>
-                  <span
-                    title={payloadPreview || undefined}
-                    style={{
-                      flex: '1 1 auto', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                      color: info?.error ? colors.toolFailed : colors.textDimmed,
-                      fontFamily: payloadPreview ? mono : undefined,
-                    }}
-                  >
-                    {info?.loading
-                      ? t('worker.async.loading')
-                      : info?.error
-                        ? t('worker.async.error')
-                        : payloadPreview || (evt ? '' : t('worker.async.empty'))}
-                  </span>
-                  <span style={{ marginLeft: 'auto', flexShrink: 0, color: colors.textDimmed }}>
-                    {tool.park_cause === 'async' ? t('worker.activity.tool.async') : t('worker.activity.tool.pending')}
-                  </span>
+              )
+            })}
+            {visibleTools.length > 0 && visibleTools.map((tool, idx) => {
+              const info = tool.call_id ? toolEvents[tool.call_id] : undefined
+              const evt = info?.event
+              // Prefer the persisted invocation's real type. Fall back to the
+              // tracker's event, and only then to a meaningful non-generic tool
+              // name (the generic "request" wrapper says nothing to a reader).
+              const evtName = evt?.type || tool.event || (tool.name && tool.name !== 'request' ? tool.name : '')
+              const tagColor = getTypeColor(evtName || tool.name || '', colors)
+              const payloadPreview = evt ? inlineEventPayload(evt) : ''
+              return (
+                <div
+                  key={tool.call_id || idx}
+                  role="button"
+                  tabIndex={0}
+                  className="btn-hover"
+                  data-tracked-tool={tool.call_id}
+                  onMouseEnter={(e) => { cancelClose(); showPreview(tool, rectOf(e.currentTarget)) }}
+                  onMouseLeave={() => leavePreview(tool.call_id)}
+                  onFocus={(e) => { cancelClose(); showPreview(tool, rectOf(e.currentTarget)) }}
+                  onBlur={() => leavePreview(tool.call_id)}
+                  onClick={(e) => { e.stopPropagation(); void openTool(tool) }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault()
+                      e.stopPropagation()
+                      void openTool(tool)
+                    }
+                  }}
+                  style={{
+                    padding: '8px 10px',
+                    borderBottom: idx === visibleTools.length - 1 ? undefined : '1px solid ' + colors.borderLight,
+                    cursor: 'pointer',
+                    userSelect: 'none',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, minWidth: 0 }}>
+                    {evtName && (
+                      <span style={{
+                        display: 'inline-block', flexShrink: 0, padding: '0 5px', borderRadius: 4,
+                        fontSize: fontSizes.xs, lineHeight: '16px', color: tagColor,
+                        background: tagColor + '1f', border: '1px solid ' + tagColor + '55', whiteSpace: 'nowrap',
+                      }}>
+                        {evtName}
+                      </span>
+                    )}
+                    {tool.target_id && (
+                      <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: colors.textDim, fontSize: fontSizes.xs }}>
+                        {tool.target_id}
+                      </span>
+                    )}
+                    {tool.issued_at ? (
+                      <span style={{ marginLeft: 'auto', flexShrink: 0, color: colors.textDimmed, fontSize: fontSizes.xs }}>
+                        {formatTime(tool.issued_at)}
+                      </span>
+                    ) : null}
+                  </div>
+                  <div style={{ marginTop: 4, display: 'flex', alignItems: 'baseline', gap: 6, minWidth: 0, fontSize: fontSizes.xs }}>
+                    <FadeSwap
+                      switchKey={info?.loading ? 'loading' : info?.error ? `error:${info.error}` : payloadPreview ? `payload:${payloadPreview}` : 'empty'}
+                      ms={100}
+                      style={{ flex: '1 1 auto', minWidth: 0 }}
+                    >
+                      <span
+                        title={payloadPreview || undefined}
+                        style={{
+                          display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                          color: info?.error ? colors.toolFailed : colors.textDimmed,
+                          fontFamily: payloadPreview ? mono : undefined,
+                        }}
+                      >
+                        {info?.loading
+                          ? t('worker.async.loading')
+                          : info?.error
+                            ? t('worker.async.error')
+                            : payloadPreview || (evt ? '' : t('worker.async.empty'))}
+                      </span>
+                    </FadeSwap>
+                    <span style={{ marginLeft: 'auto', flexShrink: 0, color: colors.textDimmed }}>
+                      {tool.park_cause === 'async' ? t('worker.activity.tool.async') : t('worker.activity.tool.pending')}
+                    </span>
+                  </div>
                 </div>
-              </div>
-            )
-          })}
+              )
+            })}
+          </FadeSwap>
         </div>,
         document.body,
       )}
-      {open && preview && createPortal(<EventPreviewCard preview={preview} />, document.body)}
+      {open && preview && createPortal(<EventPreviewCard key={preview.callID} preview={preview} />, document.body)}
     </>
   )
 }
