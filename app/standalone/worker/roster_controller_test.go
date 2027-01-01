@@ -196,6 +196,11 @@ func TestRosterListMapsFutureTimersToWorkers(t *testing.T) {
 		timers: []map[string]any{
 			{"timer_id": "late", "caller_id": "alpha", "tick_type": "reminder", "purpose": "later", "fire_at": later.Format(time.RFC3339)},
 			{"timer_id": "next", "caller_id": "alpha", "tick_type": "tool_call_timeout", "fire_at": future.Format(time.RFC3339)},
+			// Mechanism watchdog timers share the working round and must not
+			// surface as a user-visible timer marker.
+			{"timer_id": "niq_wd_123", "caller_id": "alpha", "tick_type": "tool_call_timeout", "purpose": "round watchdog: no reply", "fire_at": future.Format(time.RFC3339)},
+			// Rate-limit backoff timers have their own activity status too.
+			{"timer_id": "niq_rl_456_1", "caller_id": "alpha", "tick_type": "reminder", "purpose": "API rate limit retry", "fire_at": future.Format(time.RFC3339)},
 			{"timer_id": "past", "caller_id": "alpha", "tick_type": "reminder", "fire_at": time.Now().Add(-time.Minute).UTC().Format(time.RFC3339)},
 			{"timer_id": "orphan", "caller_id": "missing", "tick_type": "reminder", "fire_at": future.Format(time.RFC3339)},
 		},
@@ -220,6 +225,11 @@ func TestRosterListMapsFutureTimersToWorkers(t *testing.T) {
 	}
 	if got[0].TickType != "tool_call_timeout" || !got[0].FireAt.Equal(future.Truncate(time.Second)) {
 		t.Fatalf("first timer = %+v", got[0])
+	}
+	for _, timer := range got {
+		if reason.IsWatchdogCallID(timer.TimerID) || reason.IsRateLimitRetryTimerID(timer.TimerID) {
+			t.Fatalf("mechanism timer leaked into roster entry: %+v", timer)
+		}
 	}
 	if len(byID["timer"].Timers) != 0 {
 		t.Fatalf("timer worker must not receive its own caller markers: %+v", byID["timer"].Timers)

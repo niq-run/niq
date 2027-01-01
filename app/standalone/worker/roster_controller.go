@@ -309,9 +309,12 @@ func (c *WorkerRosterController) fillActivity(ctx context.Context, entries []cor
 const timerListWait = 800 * time.Millisecond
 
 // fillTimers asks every online timer worker for its pending task list and maps
-// each future task onto the worker named by caller_id. Queries are transient
-// and best-effort: a timer worker that is offline, slow or returns malformed
-// data simply contributes no markers.
+// each future task onto the worker named by caller_id. Mechanism timers (the
+// synthetic niq_wd_ watchdog / request-timeout timers and niq_rl_ rate-limit
+// backoff timers) are filtered out: they accompany states already shown by the
+// activity pill, so only user-visible scheduled timers produce a marker.
+// Queries are transient and best-effort: a timer worker that is offline, slow
+// or returns malformed data simply contributes no markers.
 func (c *WorkerRosterController) fillTimers(ctx context.Context, entries []coreworker.WorkerRosterEntry, online map[string]bool) {
 	req := c.currentRequester()
 	if req == nil {
@@ -367,7 +370,8 @@ func (c *WorkerRosterController) fillTimers(ctx context.Context, entries []corew
 	now := time.Now()
 	byCaller := map[string][]coreworker.ScheduledTimer{}
 	for _, t := range listed {
-		if t.TimerID == "" || t.CallerID == "" {
+		if t.TimerID == "" || t.CallerID == "" ||
+			reason.IsWatchdogCallID(t.TimerID) || reason.IsRateLimitRetryTimerID(t.TimerID) {
 			continue
 		}
 		fireAt, err := time.Parse(time.RFC3339, t.FireAt)

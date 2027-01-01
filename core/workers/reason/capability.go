@@ -202,6 +202,13 @@ const watchdogTimeout = 10 * time.Minute
 // (WATCHDOG_REQUEST_PREFIX in webui/assets/src/App.tsx) — keep the two in sync.
 const watchdogCallIDPrefix = "niq_wd_"
 
+// IsWatchdogCallID reports whether id carries the mechanism-armed timer
+// marker (the no-reply round watchdog and mechanism request.timeout share the
+// same synthesized prefix). Observers use it to ignore watchdog bookkeeping.
+func IsWatchdogCallID(id string) bool {
+	return strings.HasPrefix(id, watchdogCallIDPrefix)
+}
+
 // invokeCapability puts one capability invocation on the bus: the capability's
 // own event type, caller = this worker, directed to target, echoing requestID
 // (empty = notification) and traceID. The single place a capability invocation

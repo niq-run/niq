@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/niq-run/niq/core/itfs/event"
@@ -135,6 +136,17 @@ var errCompactionDeferred = fmt.Errorf("context overflow: compaction in progress
 // records lastAttempt=rate_limited. If the budget is exhausted, no timer is
 // scheduled and the original error is returned so the round fails (as a
 // retryable terminal failure).
+// rateLimitRetryTimerPrefix marks the mechanism timer that wakes a worker
+// after a 429 backoff. Like the watchdog prefix it is bookkeeping (the sidebar
+// surfaces the dedicated rate-limit status instead), so timer observers filter
+// it out rather than showing a scheduled-timer tag.
+const rateLimitRetryTimerPrefix = "niq_rl_"
+
+// IsRateLimitRetryTimerID reports whether id names the 429 retry backoff timer.
+func IsRateLimitRetryTimerID(id string) bool {
+	return strings.HasPrefix(id, rateLimitRetryTimerPrefix)
+}
+
 func (w *BaseReasonWorker) scheduleRateLimitBackoff(traceID string, callErr error) error {
 	w.mu.Lock()
 	w.rateLimit.attempts++
@@ -154,7 +166,7 @@ func (w *BaseReasonWorker) scheduleRateLimitBackoff(traceID string, callErr erro
 	// Ask the timer to deliver worker.retry after the backoff. The timer id
 	// (callID) is both the handle to cancel it and the id the retry event
 	// carries back, so a stale timer can be told apart from the current one.
-	callID := fmt.Sprintf("niq_rl_%d_%d", time.Now().UnixNano(), attempt)
+	callID := fmt.Sprintf(rateLimitRetryTimerPrefix+"%d_%d", time.Now().UnixNano(), attempt)
 	if !w.invokeRateLimitRetryTimer(provider, rateLimitBackoffDuration.Milliseconds(),
 		fmt.Sprintf("API rate limit (HTTP 429) hit; retrying after %s, attempt %d/%d",
 			rateLimitBackoffDuration, attempt, maxRateLimitRetries), callID, traceID) {
