@@ -4,6 +4,7 @@ import { useTheme, fontSizes } from '../../theme'
 import { useI18n } from '../../i18n'
 import { isTalkPartnerType, isReasonFamilyType, isWorkerAsleep, canToggleWorkerSleep, type WorkerInfo, type WorkerDetailTab } from '../../types'
 import TagFilterDropdown from '../ui/TagFilterDropdown'
+import ClippedText from '../ui/ClippedText'
 import { COMPACT_CONTROL_H } from '../ui/Form'
 import WorkerRowMenu from './WorkerRowMenu'
 import ContextMenuSurface from '../ui/ContextMenuSurface'
@@ -507,18 +508,22 @@ export default function WorkerPickerModal({ title, workers, selected, onToggle, 
                   {/* One line: the name, the id (when they differ — the name is
                       how you recognise a worker, the id is what the bus/logs
                       use), then the description inline after it. */}
-                  <span title={w.id} style={{ color: isActive ? colors.accent : colors.text, fontSize: fontSizes.base, fontWeight: isActive ? 600 : 400, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', flexShrink: 0, maxWidth: '55%' }}>
-                    {w.label || w.id}
-                  </span>
+                  <ClippedText
+                    text={w.label || w.id}
+                    title={w.id}
+                    style={{ color: isActive ? colors.accent : colors.text, fontSize: fontSizes.base, fontWeight: isActive ? 600 : 400, flexShrink: 0, maxWidth: '55%' }}
+                  />
                   {w.label && (
-                    <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', flexShrink: 0, maxWidth: '30%' }}>
-                      {w.id}
-                    </span>
+                    <ClippedText
+                      text={w.id}
+                      style={{ color: colors.textDimmed, fontSize: fontSizes.xs, flexShrink: 0, maxWidth: '30%' }}
+                    />
                   )}
                   {w.description && (
-                    <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', flex: '1 1 auto', minWidth: 0 }}>
-                      {w.description}
-                    </span>
+                    <ClippedText
+                      text={w.description}
+                      style={{ color: colors.textDimmed, fontSize: fontSizes.xs, flex: '1 1 auto' }}
+                    />
                   )}
                 </span>
                 <span style={{ flexShrink: 0, color: isAsleep || w.online === false ? colors.textDimmed : colors.toolCompleted, fontSize: fontSizes.sm }}>

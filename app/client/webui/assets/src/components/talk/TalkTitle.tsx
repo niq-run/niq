@@ -6,6 +6,7 @@
 // runs out of room before the header controls.
 import { useTheme } from '../../theme'
 import { useI18n } from '../../i18n'
+import ClippedText from '../ui/ClippedText'
 
 export default function TalkTitle({ ids, labels, accent }: {
   // The selected worker ids, in selection order.
@@ -27,15 +28,10 @@ export default function TalkTitle({ ids, labels, accent }: {
   }
 
   return (
-    <span
+    <ClippedText
+      text={ids.map(nameOf).join(' · ')}
       title={t('talk.title.workers')}
-      style={{
-        display: 'block', minWidth: 0,
-        overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-        color: accent ? colors.sidebarAccent : undefined,
-      }}
-    >
-      {ids.map(nameOf).join(' · ')}
-    </span>
+      style={{ color: accent ? colors.sidebarAccent : undefined }}
+    />
   )
 }

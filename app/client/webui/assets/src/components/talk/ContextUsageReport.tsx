@@ -12,6 +12,7 @@ import { useMemo, useState } from 'react'
 import { fontSizes, useTheme } from '../../theme'
 import { useI18n, type StringKey } from '../../i18n'
 import { formatCompact, formatPercent, type UsageSection } from './talk-utils'
+import ClippedText from '../ui/ClippedText'
 
 // UsageCacheInfo is the prompt-cache half of a report. `reported` separates
 // "the provider reports cache accounting and it was 0" from "the provider said
@@ -261,9 +262,10 @@ export default function ContextUsageReport({
                 }}
               >
                 <span style={{ width: 8, height: 8, borderRadius: '50%', background: color, flexShrink: 0, boxShadow: pinned === r.key ? '0 0 0 2px ' + colors.bg + ', 0 0 0 3px ' + color : undefined }} />
-                <span style={{ fontSize: fontSizes.sm, color: active === r.key ? colors.text : colors.textMuted, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', transition: 'color 0.12s' }}>
-                  {t(r.label)}
-                </span>
+                <ClippedText
+                  text={t(r.label)}
+                  style={{ fontSize: fontSizes.sm, color: active === r.key ? colors.text : colors.textMuted, transition: 'color 0.12s' }}
+                />
                 <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
                   {collapsibleGroups && expandable && (
                     <span
@@ -298,9 +300,10 @@ export default function ContextUsageReport({
                       <span style={{ width: 8, height: 8, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                         <span style={{ width: 5, height: 5, borderRadius: '50%', background: color, opacity: 0.6 }} />
                       </span>
-                      <span style={{ fontSize: fontSizes.xs, color: colors.textDimmed, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {t(c.label)}
-                      </span>
+                      <ClippedText
+                        text={t(c.label)}
+                        style={{ fontSize: fontSizes.xs, color: colors.textDimmed }}
+                      />
                       <span style={{ marginLeft: 'auto', fontSize: fontSizes.xs, color: colors.textDimmed, flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>
                         {fraction(c.tokens)}
                       </span>

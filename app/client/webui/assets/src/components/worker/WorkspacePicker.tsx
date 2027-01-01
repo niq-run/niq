@@ -13,6 +13,7 @@ import { useTheme, fontSizes } from '../../theme'
 import { useI18n } from '../../i18n'
 import type { WorkerInfo } from '../../types'
 import CheckBox from '../CheckBox'
+import ClippedText from '../ui/ClippedText'
 
 export interface WorkspaceMounts {
   mounts: string[]
@@ -139,9 +140,10 @@ export default function WorkspacePicker({
                 underneath as secondary information. */}
             <span style={{ minWidth: 0, flex: 1 }}>
               <span style={{ display: 'flex', alignItems: 'baseline', gap: 6, minWidth: 0 }}>
-                <span style={{ color: colors.text, fontSize: fontSizes.base, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {w.label || w.id}
-                </span>
+                <ClippedText
+                  text={w.label || w.id}
+                  style={{ color: colors.text, fontSize: fontSizes.base, flex: '0 1 auto' }}
+                />
                 {w.label && w.label !== w.id && (
                   <span style={{ color: colors.textDimmed, fontSize: fontSizes.sm, flexShrink: 0 }}>
                     {w.id}
@@ -149,11 +151,12 @@ export default function WorkspacePicker({
                 )}
               </span>
               {dirs.length > 0 && (
-                <span
-                  title={dirs.join('\n')}
+                <ClippedText
+                  text={dirs.join(' · ')}
+                  tooltip={dirs.join('\n')}
                   style={{
-                    display: 'block', color: colors.textDimmed, fontSize: fontSizes.sm,
-                    lineHeight: 1.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                    color: colors.textDimmed, fontSize: fontSizes.sm,
+                    lineHeight: 1.5,
                   }}
                 >
                   {dirs.map((d, i) => (
@@ -167,7 +170,7 @@ export default function WorkspacePicker({
                       )}
                     </span>
                   ))}
-                </span>
+                </ClippedText>
               )}
             </span>
           </div>

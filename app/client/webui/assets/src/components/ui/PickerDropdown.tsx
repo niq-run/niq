@@ -6,6 +6,7 @@ import { scrollMenuRow } from '../../keyboard/menuKeys'
 import { useMenuNavigation } from '../../keyboard/useMenuNavigation'
 import MenuSearchInput from './MenuSearchInput'
 import MenuListScroller from './MenuListScroller'
+import ClippedText from './ClippedText'
 import { useDismissOnOutside } from '../../hooks/useDismissOnOutside'
 
 export interface PickerOption {
@@ -442,9 +443,9 @@ export default function PickerDropdown({
                 {/* The label hugs its sublabel instead of growing: an id should
                     sit right after the name it belongs to, not be flung to the
                     far edge of the row. */}
-                <span style={{ flex: '0 1 auto', minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                <ClippedText text={opt.label} tooltip={opt.label} style={{ flex: '0 1 auto' }}>
                   {highlight(opt.label)}
-                </span>
+                </ClippedText>
                 {opt.sublabel && (
                   // Reads as a second identity, not as prose: dim, small, and
                   // tight against the label it qualifies.
@@ -454,18 +455,14 @@ export default function PickerDropdown({
                 )}
               </span>
               {opt.description && (
-                <span
+                <ClippedText
+                  text={opt.description}
                   style={{
                     fontSize: fontSizes.sm,
                     color: colors.textDimmed,
                     lineHeight: 1.4,
-                    whiteSpace: 'nowrap',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
                   }}
-                >
-                  {opt.description}
-                </span>
+                />
               )}
             </span>
             {/* Reserved right column for the selection check — the check never

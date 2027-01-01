@@ -8,7 +8,7 @@
 // outside the row/panel rather than covering the row's actions.
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { fontSizes, POPUP_RADIUS, useTheme } from '../../theme'
+import { fontSizes, useTheme } from '../../theme'
 
 const CARD_MAX = 480 // same cap as the sidebar's workspace directory hover tip
 const GAP = 8
@@ -73,17 +73,25 @@ export function HoverCard({ children, anchor }: {
   )
 }
 
-export default function FadeText({ children, className, style, title, fade = 18 }: {
+export default function FadeText({
+  children, className, style, title, fade = 18, mode = 'fade', tooltip,
+}: {
   children: ReactNode
   className?: string
   style?: CSSProperties
   title?: string
   fade?: number
+  // fade trims the tail with a soft gradient; ellipsis keeps the classic "…"
+  // (both still reveal the full content in the hover card when clipped).
+  mode?: 'fade' | 'ellipsis'
+  // Optional explicit hover-card text for rich children (e.g. highlighted
+  // search fragments) whose rendered nodes are not a plain string.
+  tooltip?: string
 }) {
   const ref = useRef<HTMLSpanElement>(null)
   const [clipped, setClipped] = useState(false)
   const [tipAnchor, setTipAnchor] = useState<DOMRect | null>(null)
-  const tooltipText = typeof children === 'string' || typeof children === 'number' ? String(children) : ''
+  const tooltipText = tooltip ?? (typeof children === 'string' || typeof children === 'number' ? String(children) : '')
 
   useLayoutEffect(() => {
     const el = ref.current
@@ -144,10 +152,11 @@ export default function FadeText({ children, className, style, title, fade = 18 
         title={title}
         data-fade-text=""
         data-fade-clipped={clipped ? 'true' : undefined}
+        data-clip-mode={mode}
         style={{
           display: 'block', minWidth: 0, overflow: 'hidden', whiteSpace: 'nowrap',
-          textOverflow: 'clip',
-          ...(clipped ? { maskImage: mask, WebkitMaskImage: mask } : null),
+          textOverflow: mode === 'ellipsis' ? 'ellipsis' : 'clip',
+          ...(mode === 'fade' && clipped ? { maskImage: mask, WebkitMaskImage: mask } : null),
           ...style,
         }}
       >
