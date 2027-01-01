@@ -971,7 +971,7 @@ export const en = {
   'panel.resize.tooltip': 'drag to resize',
 
   // ── Talk input ──
-  'talk.input.placeholder': 'Type a message... (@ mention resources, Shift+Enter for new line)',
+  'talk.input.placeholder': 'Type a message... (@ mention resources, / send instructions, Shift+Enter for new line)',
   'talk.input.send': 'Send',
   'talk.input.mode': 'mode',
   'talk.input.mode.header': 'send mode',

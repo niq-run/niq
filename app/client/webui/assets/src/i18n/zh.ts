@@ -961,7 +961,7 @@ export const zh: Record<StringKey, string> = {
 
   'panel.resize.tooltip': '拖动调整宽度',
 
-  'talk.input.placeholder': '输入消息…（@提及资源，Shift+Enter 换行）',
+  'talk.input.placeholder': '输入消息…（@提及资源，/发送指令，Shift+Enter 换行）',
   'talk.input.send': '发送',
   'talk.input.mode': '模式',
   'talk.input.mode.header': '发送模式',
