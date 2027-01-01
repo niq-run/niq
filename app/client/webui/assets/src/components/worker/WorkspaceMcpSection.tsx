@@ -6,16 +6,15 @@ import KeyValueList from '../ui/KeyValueList'
 import SecretInput from '../security/SecretInput'
 import TagInput from '../ui/TagInput'
 import TextButton from '../ui/TextButton'
+import EditableList from '../ui/EditableList'
 import { Field, TextArea, TextInput } from '../ui/Form'
 import {
   CardHeader,
   Chip,
-  cardHeaderRemoveStyle,
   errText,
   hintStyle,
   monoFont,
   preStyle,
-  Section,
 } from '../mcp/mcp-ui'
 import {
   mcpListServers,
@@ -162,126 +161,139 @@ export default function WorkspaceMcpSection({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [worker.id, online, nonce, declKey, reloadSignal])
 
-  // ── edit draft ──
-  const [editing, setEditing] = useState(false)
-  const [draftServers, setDraftServers] = useState<DraftStdioServer[]>([])
+  // ── direct add / edit / delete ──
+  // No global edit mode: adding appends one draft card, editing opens just
+  // that server, and deleting applies immediately.
+  const [drafts, setDrafts] = useState<DraftStdioServer[]>([])
 
-  const startEditing = () => {
-    setError('')
-    setNote('')
-    setDraftServers(
-      servers.map((s) => {
-        const d = declaredByName(s.name)
-        const command = s.command || d?.command || ''
-        const args = d?.args || []
-        const cwd = d?.cwd || ''
-        const env = { ...(d?.env || {}) }
-        const allowed = [...(d?.allowedTools || [])]
-        return {
-          key: draftKey++,
-          orig: s.name,
-          name: s.name,
-          command,
-          argsText: argsText(args),
-          cwd,
-          env,
-          allowedTools: allowed,
-          oName: s.name,
-          oCommand: command,
-          oArgs: argsText(args),
-          oCwd: cwd,
-          oEnv: envKey(env),
-          oAllowed: allowed.join('\n'),
-        }
-      }),
-    )
-    setEditing(true)
-  }
+  const blankDraft = (): DraftStdioServer => ({
+    key: draftKey++,
+    name: '',
+    command: '',
+    argsText: '',
+    cwd: '',
+    env: {},
+    allowedTools: [],
+    oName: '',
+    oCommand: '',
+    oArgs: '',
+    oCwd: '',
+    oEnv: '[]',
+    oAllowed: '',
+  })
 
-  const cancelEditing = () => {
-    setEditing(false)
-    setError('')
-    setNote('')
-  }
-
-  const patchDraft = (key: number, patch: Partial<DraftStdioServer>) => {
-    setDraftServers((prev) => prev.map((r) => (r.key === key ? { ...r, ...patch } : r)))
+  const serverDraft = (s: McpServerInfo): DraftStdioServer => {
+    const d = declaredByName(s.name)
+    const command = s.command || d?.command || ''
+    const args = d?.args || []
+    const cwd = d?.cwd || ''
+    const env = { ...(d?.env || {}) }
+    const allowed = [...(d?.allowedTools || [])]
+    return {
+      key: draftKey++,
+      orig: s.name,
+      name: s.name,
+      command,
+      argsText: argsText(args),
+      cwd,
+      env,
+      allowedTools: allowed,
+      oName: s.name,
+      oCommand: command,
+      oArgs: argsText(args),
+      oCwd: cwd,
+      oEnv: envKey(env),
+      oAllowed: allowed.join('\n'),
+    }
   }
 
   const addDraftServer = () => {
-    setDraftServers((prev) => [
-      ...prev,
-      {
-        key: draftKey++,
-        name: '',
-        command: '',
-        argsText: '',
-        cwd: '',
-        env: {},
-        allowedTools: [],
-        oName: '',
-        oCommand: '',
-        oArgs: '',
-        oCwd: '',
-        oEnv: '[]',
-        oAllowed: '',
-      },
-    ])
+    if (readOnly || busy) return
+    setError('')
+    setNote('')
+    setDrafts((prev) => [...prev, blankDraft()])
   }
 
-  const saveEdits = async () => {
+  const editServer = (s: McpServerInfo) => {
+    if (readOnly || busy) return
+    setError('')
+    setNote('')
+    setDrafts((prev) => (prev.some((r) => r.orig === s.name) ? prev : [...prev, serverDraft(s)]))
+  }
+
+  const cancelDraft = (key: number) => {
+    setDrafts((prev) => prev.filter((r) => r.key !== key))
+  }
+
+  const patchDraft = (key: number, patch: Partial<DraftStdioServer>) => {
+    setDrafts((prev) => prev.map((r) => (r.key === key ? { ...r, ...patch } : r)))
+  }
+
+  const declaredPayload = (d: DeclaredStdioServer) => ({
+    name: d.name,
+    command: d.command,
+    ...(d.args.length > 0 ? { args: d.args } : {}),
+    ...(d.cwd ? { cwd: d.cwd } : {}),
+    ...(Object.keys(d.env).length > 0 ? { env: d.env } : {}),
+    ...(d.allowedTools.length > 0 ? { allowed_tools: d.allowedTools } : {}),
+  })
+
+  const draftPayload = (r: DraftStdioServer) => {
+    const name = r.name.trim()
+    const command = r.command.trim()
+    const args = r.argsText.split('\n').map((x) => x.replace(/\r$/, '').trim()).filter(Boolean)
+    const cwd = r.cwd.trim()
+    const allowed = r.allowedTools.map((x) => x.trim()).filter(Boolean)
+    return {
+      name,
+      command,
+      args,
+      cwd,
+      env: r.env,
+      allowed,
+      body: {
+        name,
+        command,
+        args,
+        ...(cwd ? { cwd } : {}),
+        env: r.env,
+        ...(allowed.length > 0 ? { allowed_tools: allowed } : {}),
+      },
+    }
+  }
+
+  const saveDraft = async (r: DraftStdioServer) => {
     if (busy || readOnly) return
     setError('')
     setNote('')
-
-    const rows = draftServers.filter(
-      (r) => r.name.trim() || r.command.trim() || Object.keys(r.env).length > 0 || r.allowedTools.length > 0,
-    )
-    const seen = new Set<string>()
-    for (const r of rows) {
-      const name = r.name.trim()
-      const command = r.command.trim()
-      if (!name || !command) {
-        setError(t('wdmcp.errNameCommand'))
-        return
-      }
-      if (seen.has(name)) {
-        setError(t('mcp.errDuplicate', { name }))
-        return
-      }
-      seen.add(name)
+    const name = r.name.trim()
+    const command = r.command.trim()
+    if (!name || !command) {
+      setError(t('wdmcp.errNameCommand'))
+      return
     }
-
-    const parsed = rows.map((r) => {
-      const allowed = r.allowedTools.map((x) => x.trim()).filter(Boolean)
-      const args = r.argsText.split('\n').map((x) => x.replace(/\r$/, '').trim()).filter(Boolean)
-      return {
-        r,
-        name: r.name.trim(),
-        command: r.command.trim(),
-        args,
-        cwd: r.cwd.trim(),
-        env: r.env,
-        allowed,
-      }
-    })
+    const duplicate = servers.some((s) => s.name === name && s.name !== r.orig)
+      || drafts.some((d) => d.key !== r.key && d.name.trim() === name)
+    if (duplicate) {
+      setError(t('mcp.errDuplicate', { name }))
+      return
+    }
+    const p = draftPayload(r)
+    const isNew = !r.orig
+    const isRename = !!r.orig && name !== r.orig
 
     if (!online) {
-      setBusy('save')
+      setBusy('save:' + r.key)
       try {
-        const mcpServers = parsed.map((p) => ({
-          name: p.name,
-          command: p.command,
-          ...(p.args.length > 0 ? { args: p.args } : {}),
-          ...(p.cwd ? { cwd: p.cwd } : {}),
-          ...(Object.keys(p.env).length > 0 ? { env: p.env } : {}),
-          ...(p.allowed.length > 0 ? { allowed_tools: p.allowed } : {}),
-        }))
+        const existing = decl.map(declaredPayload)
+        const next = isNew
+          ? [...existing, p.body]
+          : existing.map((x) => (x.name === r.orig ? p.body : x))
         await updateWorkerParams(worker.id, {
           ...(worker.params || {}),
-          mcp_servers: mcpServers,
+          mcp_servers: next,
         })
-        setEditing(false)
+        setDrafts((prev) => prev.filter((x) => x.key !== r.key))
         setNote(t('wdmcp.offlineSaved'))
         onRefresh?.()
         setNonce((n) => n + 1)
@@ -293,35 +305,30 @@ export default function WorkspaceMcpSection({
       return
     }
 
-    setBusy('save')
-    try {
-      // Removals first, so a renamed server frees its old name before the add.
-      for (const s of servers) {
-        if (seen.has(s.name)) continue
-        const r = await mcpRemoveServer(worker.id, s.name)
-        if (!r.ok) throw new Error(r.error || 'mcp.server.remove failed')
+    if (!isNew && !isRename) {
+      const unchanged =
+        p.command === r.oCommand &&
+        argsText(p.args) === r.oArgs &&
+        p.cwd === r.oCwd &&
+        envKey(p.env) === r.oEnv &&
+        p.allowed.join('\n') === r.oAllowed
+      if (unchanged) {
+        setDrafts((prev) => prev.filter((x) => x.key !== r.key))
+        return
       }
-      for (const p of parsed) {
-        if (!p.r.orig || p.name !== p.r.orig) {
-          const res = await mcpAddServer(worker.id, {
-            name: p.name,
-            command: p.command,
-            args: p.args,
-            ...(p.cwd ? { cwd: p.cwd } : {}),
-            env: p.env,
-            ...(p.allowed.length > 0 ? { allowed_tools: p.allowed } : {}),
-          })
-          if (!res.ok) throw new Error(res.error || 'mcp.server.add failed')
-          continue
-        }
-        const changed =
-          p.command !== p.r.oCommand ||
-          argsText(p.args) !== p.r.oArgs ||
-          p.cwd !== p.r.oCwd ||
-          envKey(p.env) !== p.r.oEnv ||
-          p.allowed.join('\n') !== p.r.oAllowed
-        if (!changed) continue
-        // Send all editable fields so clearing args/env/allowed_tools/cwd works.
+    }
+
+    setBusy('save:' + r.key)
+    try {
+      if (isRename && r.orig) {
+        const rem = await mcpRemoveServer(worker.id, r.orig)
+        if (!rem.ok) throw new Error(rem.error || 'mcp.server.remove failed')
+      }
+      if (isNew || isRename) {
+        const res = await mcpAddServer(worker.id, p.body)
+        if (!res.ok) throw new Error(res.error || 'mcp.server.add failed')
+        setNote(t('mcp.server.added'))
+      } else {
         const res = await mcpUpdateServer(worker.id, {
           name: p.name,
           command: p.command,
@@ -331,9 +338,47 @@ export default function WorkspaceMcpSection({
           allowed_tools: p.allowed,
         })
         if (!res.ok) throw new Error(res.error || 'mcp.server.update failed')
+        setNote(t('mcp.saved'))
       }
-      setEditing(false)
-      setNote(t('mcp.saved'))
+      setDrafts((prev) => prev.filter((x) => x.key !== r.key))
+      onRefresh?.()
+      setNonce((n) => n + 1)
+    } catch (e) {
+      setError(errText(e))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const removeServer = async (s: McpServerInfo) => {
+    if (busy || readOnly) return
+    setError('')
+    setNote('')
+    if (!online) {
+      setBusy('remove:' + s.name)
+      try {
+        const next = decl.filter((d) => d.name !== s.name).map(declaredPayload)
+        await updateWorkerParams(worker.id, {
+          ...(worker.params || {}),
+          mcp_servers: next,
+        })
+        setDrafts((prev) => prev.filter((d) => d.orig !== s.name))
+        setNote(t('wdmcp.offlineSaved'))
+        onRefresh?.()
+        setNonce((n) => n + 1)
+      } catch (e) {
+        setError(errText(e))
+      } finally {
+        setBusy('')
+      }
+      return
+    }
+    setBusy('remove:' + s.name)
+    try {
+      const res = await mcpRemoveServer(worker.id, s.name)
+      if (!res.ok) throw new Error(res.error || 'mcp.server.remove failed')
+      setDrafts((prev) => prev.filter((d) => d.orig !== s.name))
+      setNote(t('mcp.server.removed'))
       onRefresh?.()
       setNonce((n) => n + 1)
     } catch (e) {
@@ -400,29 +445,23 @@ export default function WorkspaceMcpSection({
     if (!toolsByServer[name] && toolsBusy !== name) void loadTools(name)
   }
 
-  const cardStyle = {
-    border: '1px solid ' + colors.detailBorder,
-    borderRadius: 6,
-    background: colors.panelBg,
-    padding: 12,
-    marginBottom: 8,
-  } as const
-
   const editingRow = (r: DraftStdioServer) => {
     const d = declaredByName(r.orig || r.name)
     return (
-      <div key={r.key} style={cardStyle}>
+      <>
         <CardHeader
           title={r.orig ? t('mcp.edit.existing') : t('mcp.edit.new')}
           colors={colors}
           marginBottom={12}
           action={(
-            <TextButton
-              style={cardHeaderRemoveStyle(colors)}
-              onClick={() => setDraftServers((prev) => prev.filter((x) => x.key !== r.key))}
-            >
-              {t('mcp.server.remove')}
-            </TextButton>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+              <TextButton band tone="accent" disabled={!!busy} onClick={() => { void saveDraft(r) }}>
+                {busy === 'save:' + r.key ? t('mcp.saving') : t('mcp.save')}
+              </TextButton>
+              <TextButton band disabled={!!busy} onClick={() => cancelDraft(r.key)}>
+                {t('mcp.server.cancel')}
+              </TextButton>
+            </span>
           )}
         />
         <Field label={t('mcp.server.name')}>
@@ -472,50 +511,13 @@ export default function WorkspaceMcpSection({
         {d && d.name !== r.name.trim() && (
           <div style={{ ...hintStyle(colors), marginTop: -8 }}>{t('wdmcp.renameHint')}</div>
         )}
-      </div>
+      </>
     )
   }
 
-  return (
-    <div style={{ padding: flush ? 0 : '12px 14px', background: 'transparent', borderRadius: 4 }}>
-      <Section
-        title={t('wdmcp.title', { n: editing ? draftServers.length : servers.length })}
-        colors={colors}
-        right={
-          editing ? (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <TextButton size="xs" disabled={!!busy} onClick={addDraftServer}>{t('mcp.server.add')}</TextButton>
-              <TextButton band tone="accent" disabled={!!busy} onClick={() => void saveEdits()}>
-                {busy ? t('mcp.saving') : t('mcp.save')}
-              </TextButton>
-              <TextButton band disabled={!!busy} onClick={cancelEditing}>{t('mcp.server.cancel')}</TextButton>
-            </div>
-          ) : (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              {online && (
-                <TextButton size="xs" onClick={() => setNonce((n) => n + 1)}>{t('workers.refresh')}</TextButton>
-              )}
-              {!readOnly && (
-                <TextButton band tone="accent" onClick={startEditing}>{t('mcp.edit')}</TextButton>
-              )}
-            </div>
-          )
-        }
-      >
-        {!online && <div style={{ ...hintStyle(colors), marginBottom: 8 }}>{t('mcp.servers.offline')}</div>}
-        {online && loading && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: colors.textDimmed, fontSize: fontSizes.sm }}>
-            <span className="niq-spinner" style={{ width: 13, height: 13, borderWidth: 2, borderColor: colors.accent, borderTopColor: 'transparent' }} />
-            {t('wdmcp.loading')}
-          </div>
-        )}
-        {error && <div style={{ color: colors.toolFailed, fontSize: fontSizes.sm, lineHeight: 1.5, wordBreak: 'break-word' }}>{error}</div>}
-        {note && <div style={{ color: colors.toolCompleted, fontSize: fontSizes.sm, lineHeight: 1.5, marginBottom: 8 }}>{note}</div>}
-        {!loading && !error && !editing && servers.length === 0 && (
-          <div style={hintStyle(colors)}>{t('wdmcp.none')}</div>
-        )}
-
-        {!editing && !loading && servers.map((s) => {
+  const editingNames = new Set(drafts.map((r) => r.orig).filter((x): x is string => !!x))
+  const serverRows = !loading
+    ? servers.filter((s) => !editingNames.has(s.name)).map((s) => {
           const statusText = s.status === 'connected'
             ? t('mcp.status.connected')
             : s.status === 'configured'
@@ -527,8 +529,10 @@ export default function WorkspaceMcpSection({
           const commandLine = [s.command || d?.command || '', ...((d?.args || []))].filter(Boolean).join(' ')
           const envCount = Object.keys(d?.env || {}).length
           const allowedCount = d?.allowedTools?.length || 0
-          return (
-            <div key={s.name} style={cardStyle}>
+          return {
+            key: s.name,
+            content: (
+              <>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                 <strong style={{ color: colors.text, fontSize: fontSizes.md }}>{s.name}</strong>
                 <Chip colors={colors}>{s.transport || 'stdio'}</Chip>
@@ -545,7 +549,19 @@ export default function WorkspaceMcpSection({
                 {allowedCount > 0 && (
                   <span style={{ fontSize: fontSizes.xs, color: colors.textDimmed }}>{t('mcp.server.allowedToolsCount', { n: allowedCount })}</span>
                 )}
-                <span style={{ marginLeft: 'auto' }}>
+                <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                  {!readOnly && (
+                    <>
+                      <TextButton disabled={!!busy} onClick={() => editServer(s)}>{t('mcp.edit')}</TextButton>
+                      <TextButton
+                        style={{ color: colors.toolFailed }}
+                        disabled={!!busy}
+                        onClick={() => { void removeServer(s) }}
+                      >
+                        {busy === 'remove:' + s.name ? t('mcp.server.removing') : t('mcp.server.remove')}
+                      </TextButton>
+                    </>
+                  )}
                   <TextButton band tone={isOpen ? 'accent' : 'default'} disabled={!online} onClick={() => toggleTools(s.name)}>
                     {isOpen ? t('mcp.server.tools.hide') : t('mcp.server.tools')}
                   </TextButton>
@@ -637,17 +653,65 @@ export default function WorkspaceMcpSection({
                   )}
                 </div>
               )}
-            </div>
-          )
-        })}
-
-        {editing && draftServers.map(editingRow)}
-        {editing && draftServers.length === 0 && <div style={hintStyle(colors)}>{t('wdmcp.none')}</div>}
-
-        <div style={{ ...hintStyle(colors), marginTop: 8 }}>
-          {editing ? t('wdmcp.saveHint') : t('wdmcp.hint')}
+              </>
+            ),
+          }
+        }) : []
+  const draftRows = drafts.map((r) => ({ key: 'draft-' + r.key, content: editingRow(r) }))
+  const rows = [...serverRows, ...draftRows]
+  const toolbar = (
+    <>
+      {!online && <div style={{ ...hintStyle(colors), marginBottom: 8 }}>{t('mcp.servers.offline')}</div>}
+      {online && loading && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: colors.textDimmed, fontSize: fontSizes.sm }}>
+          <span className="niq-spinner" style={{ width: 13, height: 13, borderWidth: 2, borderColor: colors.accent, borderTopColor: 'transparent' }} />
+          {t('wdmcp.loading')}
         </div>
-      </Section>
-    </div>
+      )}
+      {note && <div style={{ color: colors.toolCompleted, fontSize: fontSizes.sm, lineHeight: 1.5, marginBottom: 8 }}>{note}</div>}
+    </>
+  )
+  const emptyText = !loading && !error && servers.length === 0 && drafts.length === 0
+    ? t('wdmcp.none')
+    : undefined
+
+  return (
+    <section
+      data-workspace-section="mcp"
+      style={{ padding: flush ? 0 : '12px 14px', minWidth: 0 }}
+    >
+      {/* No outer card around the whole MCP tab: the heading and actions sit
+          directly on the page, and each server owns its own card (same layout
+          as the directories and skills tabs). */}
+      <EditableList
+        variant="cards"
+        title={t('wdmcp.title')}
+        titleIcon={(
+          <svg width="15" height="15" viewBox="0 0 180 180" fill="none" aria-hidden="true">
+            <path d="M23.5996 85.2532L86.2021 22.6507C94.8457 14.0071 108.86 14.0071 117.503 22.6507C126.147 31.2942 126.147 45.3083 117.503 53.9519L70.2254 101.23" stroke="currentColor" strokeWidth="11.0667" strokeLinecap="round" />
+            <path d="M70.8789 100.578L117.504 53.952C126.148 45.3083 140.163 45.3083 148.806 53.952L149.132 54.278C157.776 62.9216 157.776 76.9357 149.132 85.5792L92.5139 142.198C89.6327 145.079 89.6327 149.75 92.5139 152.631L104.14 164.257" stroke="currentColor" strokeWidth="11.0667" strokeLinecap="round" />
+            <path d="M101.853 38.3013L55.553 84.6011C46.9094 93.2447 46.9094 107.258 55.553 115.902C64.1966 124.546 78.2106 124.546 86.8543 115.902L133.154 69.6025" stroke="currentColor" strokeWidth="11.0667" strokeLinecap="round" />
+          </svg>
+        )}
+        titleStyle={{ whiteSpace: 'nowrap' }}
+        headerStyle={{ padding: flush ? '2px 2px 0' : undefined }}
+        headerRight={online ? (
+          <TextButton size="xs" onClick={() => setNonce((n) => n + 1)}>{t('workers.refresh')}</TextButton>
+        ) : undefined}
+        addLabel={!readOnly ? t('mcp.server.add') : undefined}
+        onAdd={!readOnly ? addDraftServer : undefined}
+        addTitle={t('mcp.server.addTitle')}
+        toolbar={toolbar}
+        error={error || undefined}
+        rows={rows}
+        emptyText={emptyText}
+        itemContentStyle={{ padding: 12 }}
+        footer={(
+          <div style={{ ...hintStyle(colors), marginTop: 8 }}>
+            {drafts.length > 0 ? t('wdmcp.saveHint') : t('wdmcp.hint')}
+          </div>
+        )}
+      />
+    </section>
   )
 }

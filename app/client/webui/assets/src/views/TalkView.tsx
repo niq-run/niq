@@ -657,6 +657,14 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
     return () => window.removeEventListener('keydown', onKey)
   }, [active, focusOwner, paneIndex, markManual, scrollRef, scrollToBottom, jumpToInput])
 
+  // Overflow menu for the header actions when the pane is too narrow to show
+  // them inline. `settingsFromMore` drives the view-settings popover when its
+  // trigger lives inside that menu instead of the header itself.
+  const [moreMenu, setMoreMenu] = useState<{ x: number; y: number } | null>(null)
+  const [settingsFromMore, setSettingsFromMore] = useState(false)
+  const [settingsAnchor, setSettingsAnchor] = useState<{ cx: number; top: number } | null>(null)
+  const moreBtnRef = useRef<HTMLSpanElement>(null)
+
   const [blankMenu, setBlankMenu] = useState<{ x: number; y: number } | null>(null)
   // Hides only the conversation stream (messages), never the header or the
   // composer, so the wallpaper shows behind where the messages were. Works in
@@ -713,12 +721,20 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
       />
     </svg>
   )
+  const detailWorkerId = talkWorkers.size === 1 ? [...talkWorkers][0] : ''
+  const canViewDetail = !!onOpenDetail && !!detailWorkerId
+
   const header = !isMobile ? (
     <ViewHeader
       // Which workers this conversation is about, not a generic "Talk": in a
       // split, the two headers are then telling the panes apart.
       title={(
-        <PaneViewTitle current="talk" viewSwitch={viewSwitch} accent={split && active && focusOwner === paneIndex}>
+        <PaneViewTitle
+          current="talk"
+          viewSwitch={viewSwitch}
+          accent={split && active && focusOwner === paneIndex}
+          onOpenDetail={canViewDetail ? () => onOpenDetail?.(detailWorkerId) : undefined}
+        >
           {awaitingWorker ? (
             <span style={{ color: split && active && focusOwner === paneIndex ? colors.sidebarAccent : undefined }}>
               {t('emptyPane.talk')}
@@ -740,69 +756,143 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
       // 24px gutters, so the header spans that full width too: title on the
       // left edge, view settings on the right edge.
       contentWidth={centered ? columnMax : undefined}
-      right={
-        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-          {/* Plain click walks the human's messages; cmd+click walks the
-              replies (the tooltips say so). */}
-          <span
-            className="btn-hover"
-            onClick={(e) => { if (e.metaKey || e.ctrlKey) jumpToResponse(-1); else jumpToInput(-1) }}
-            title={t('talk.nav.prev') + ' · ' + t('talk.nav.cmdHint')}
-            style={arrowBtn}
-          >
-            {arrow(true)}
-          </span>
-          <span
-            className="btn-hover"
-            onClick={(e) => { if (e.metaKey || e.ctrlKey) jumpToResponse(1); else jumpToInput(1) }}
-            title={t('talk.nav.next') + ' · ' + t('talk.nav.cmdHint')}
-            style={arrowBtn}
-          >
-            {arrow(false)}
-          </span>
-          {onToggleSplit && (
-            // Two panes to open the split; once it is open the same button is
-            // the way out, so it turns into a close mark.
-            <span
-              className="btn-hover"
-              data-context-menu-trigger=""
-              onClick={() => {
-                setSplitMenu(null)
-                setSplitPickingWorkspace(false)
-                onToggleSplit?.()
+      right={(rowWidth) => {
+        // Below this the full row would squeeze the title and collide with the
+        // pane controls; fold the right-side actions into the ... menu.
+        const showAll = rowWidth >= 640
+        return (
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4, minWidth: 0 }}>
+            {showAll && (
+              <>
+                {/* Plain click walks the human's messages; cmd+click walks the
+                    replies (the tooltips say so). */}
+                <span
+                  className="btn-hover"
+                  onClick={(e) => { if (e.metaKey || e.ctrlKey) jumpToResponse(-1); else jumpToInput(-1) }}
+                  title={t('talk.nav.prev') + ' · ' + t('talk.nav.cmdHint')}
+                  style={arrowBtn}
+                >
+                  {arrow(true)}
+                </span>
+                <span
+                  className="btn-hover"
+                  onClick={(e) => { if (e.metaKey || e.ctrlKey) jumpToResponse(1); else jumpToInput(1) }}
+                  title={t('talk.nav.next') + ' · ' + t('talk.nav.cmdHint')}
+                  style={arrowBtn}
+                >
+                  {arrow(false)}
+                </span>
+                {onToggleSplit && (
+                  // Two panes to open the split; once it is open the same button is
+                  // the way out, so it turns into a close mark.
+                  <span
+                    className="btn-hover"
+                    data-context-menu-trigger=""
+                    onClick={() => {
+                      setSplitMenu(null)
+                      setSplitPickingWorkspace(false)
+                      onToggleSplit?.()
+                    }}
+                    onContextMenu={(e) => {
+                      e.preventDefault()
+                      e.stopPropagation()
+                      if (split || !onSplitWithView) return
+                      const r = e.currentTarget.getBoundingClientRect()
+                      setSplitPickingWorkspace(false)
+                      setSplitMenu(prev => (prev ? null : { x: r.left + r.width / 2, y: r.bottom }))
+                    }}
+                    title={split ? t('talk.unsplit') : t('talk.split')}
+                    // The close mark sits beside the jump arrows, so it takes a
+                    // smaller glyph: an X reads heavier than a chevron at the same
+                    // size. The padding keeps the button's hover band the same 30px
+                    // as the arrows despite the smaller icon.
+                    style={split ? { ...arrowBtn, padding: '0 10px' } : arrowBtn}
+                  >
+                    {split ? (
+                      <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
+                        <path d="M1.5 1.5l7 7M8.5 1.5l-7 7" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+                      </svg>
+                    ) : (
+                      <svg width="14" height="12" viewBox="0 0 14 12" fill="none" aria-hidden="true">
+                        <rect x="0.65" y="0.65" width="12.7" height="10.7" rx="1.4" stroke="currentColor" strokeWidth="1.3" />
+                        <line x1="7" y1="0.65" x2="7" y2="11.35" stroke="currentColor" strokeWidth="1.3" />
+                      </svg>
+                    )}
+                  </span>
+                )}
+              </>
+            )}
+            <ViewSettingsControl
+              settings={viewSettings}
+              onToggle={onToggleViewSetting}
+              onFontScale={onFontScale}
+              onWidth={onTalkWidth}
+              flushRight={showAll}
+              hideTrigger={!showAll}
+              externalOpen={!showAll ? settingsFromMore : undefined}
+              externalAnchor={!showAll ? settingsAnchor : undefined}
+              onExternalOpenChange={(open) => {
+                setSettingsFromMore(open)
+                if (!open) setSettingsAnchor(null)
               }}
-              onContextMenu={(e) => {
-                e.preventDefault()
-                e.stopPropagation()
-                if (split || !onSplitWithView) return
-                const r = e.currentTarget.getBoundingClientRect()
-                setSplitPickingWorkspace(false)
-                setSplitMenu(prev => (prev ? null : { x: r.left + r.width / 2, y: r.bottom }))
-              }}
-              title={split ? t('talk.unsplit') : t('talk.split')}
-              // The close mark sits beside the jump arrows, so it takes a
-              // smaller glyph: an X reads heavier than a chevron at the same
-              // size. The padding keeps the button's hover band the same 30px
-              // as the arrows despite the smaller icon.
-              style={split ? { ...arrowBtn, padding: '0 10px' } : arrowBtn}
-            >
-              {split ? (
-                <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
-                  <path d="M1.5 1.5l7 7M8.5 1.5l-7 7" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-                </svg>
-              ) : (
-                <svg width="14" height="12" viewBox="0 0 14 12" fill="none" aria-hidden="true">
-                  <rect x="0.65" y="0.65" width="12.7" height="10.7" rx="1.4" stroke="currentColor" strokeWidth="1.3" />
-                  <line x1="7" y1="0.65" x2="7" y2="11.35" stroke="currentColor" strokeWidth="1.3" />
-                </svg>
-              )}
-            </span>
-          )}
-          <ViewSettingsControl settings={viewSettings} onToggle={onToggleViewSetting} onFontScale={onFontScale} onWidth={onTalkWidth} flushRight />
-        </div>
-      }
+            />
+            {!showAll && (
+              <span
+                ref={moreBtnRef}
+                role="button"
+                aria-label={t('talk.header.more')}
+                title={t('talk.header.more')}
+                aria-haspopup="menu"
+                aria-expanded={!!moreMenu}
+                data-talk-more=""
+                className={'btn-hover' + (moreMenu ? ' is-active' : '')}
+                onClick={(e) => {
+                  setSplitMenu(null)
+                  setSplitPickingWorkspace(false)
+                  if (moreMenu) { setMoreMenu(null); return }
+                  const r = e.currentTarget.getBoundingClientRect()
+                  setMoreMenu({ x: r.right, y: r.bottom })
+                }}
+                style={{ ...arrowBtn, padding: '0 8px', gap: 2 }}
+              >
+                <span aria-hidden="true" style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+                  {[0, 1, 2].map((i) => (
+                    <span key={i} style={{ width: 2.5, height: 2.5, borderRadius: '50%', background: 'currentColor' }} />
+                  ))}
+                </span>
+              </span>
+            )}
+          </div>
+        )
+      }}
     />
   ) : null
+
+  const headerMoreItems = [
+    { key: 'prev', label: t('talk.nav.prev'), onSelect: () => { void jumpToInput(-1) } },
+    { key: 'next', label: t('talk.nav.next'), onSelect: () => { void jumpToInput(1) } },
+    ...(onToggleSplit
+      ? [{
+          key: 'split',
+          label: split ? t('talk.unsplit') : t('talk.split'),
+          onSelect: () => {
+            setSplitMenu(null)
+            setSplitPickingWorkspace(false)
+            onToggleSplit()
+          },
+        }]
+      : []),
+    {
+      key: 'settings',
+      label: t('talk.viewSettings'),
+      onSelect: () => {
+        const r = moreBtnRef.current?.getBoundingClientRect()
+        if (!r) return
+        setSettingsAnchor({ cx: r.left + r.width / 2, top: r.bottom + 6 })
+        setSettingsFromMore(true)
+      },
+    },
+  ]
 
   // The conversation's name for the empty state ("watching X"). Computed here
   // because the list can be non-empty and still render nothing visible.
@@ -1017,6 +1107,15 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
           zIndex={810}
           items={[{ label: t('talk.blankMenu.hide'), onSelect: hideContent }]}
           onClose={() => setBlankMenu(null)}
+        />
+      )}
+      {moreMenu && (
+        <PopupMenu
+          x={moreMenu.x}
+          y={moreMenu.y}
+          align="right"
+          items={headerMoreItems}
+          onClose={() => setMoreMenu(null)}
         />
       )}
       {splitMenu && onSplitWithView && (

@@ -531,7 +531,7 @@ export default function ProvidersView() {
                           inline on each row as multi-select dropdowns, and the
                           default model is picked from the header. */}
                       <EditableList
-                        title={t('providers.section.models', { count: models.length })}
+                        title={t('providers.section.models')}
                         headerRight={(
                           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                             <span style={{ color: colors.textDimmed, fontSize: fontSizes.sm, whiteSpace: 'nowrap' }}>

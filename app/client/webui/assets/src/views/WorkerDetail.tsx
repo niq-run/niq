@@ -1370,9 +1370,10 @@ function MountsSection({ workerId }: { workerId: string }) {
   const { t } = useI18n()
   const [mounts, setMounts] = useState<string[]>([])
   const [primary, setPrimary] = useState('')
-  const [path, setPath] = useState('')
+  const [drafts, setDrafts] = useState<Array<{ key: number; path: string }>>([])
+  const nextDraftKey = useRef(1)
   const [loading, setLoading] = useState(true)
-  const [busy, setBusy] = useState<'' | 'add' | 'remove'>('')
+  const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   useReportDetailBusy('mounts', loading)
 
@@ -1396,29 +1397,47 @@ function MountsSection({ workerId }: { workerId: string }) {
   // re-polls every few seconds).
   useEffect(() => {
     const ac = new AbortController()
-    load(ac.signal)
+    void load(ac.signal)
     return () => ac.abort()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [load])
 
-  // applyMount runs an add or remove; a successful reply carries the fresh
-  // mount snapshot, so the list updates without a second round trip.
-  const applyMount = async (action: 'add' | 'remove', p: string) => {
+  const addDraft = () => {
     if (busy) return
-    setBusy(action)
+    setError('')
+    setDrafts((prev) => [...prev, { key: nextDraftKey.current++, path: '' }])
+  }
+
+  const patchDraft = (key: number, path: string) => {
+    setDrafts((prev) => prev.map((d) => (d.key === key ? { ...d, path } : d)))
+  }
+
+  const cancelDraft = (key: number) => {
+    setDrafts((prev) => prev.filter((d) => d.key !== key))
+  }
+
+  const applyMounts = (res: { mounts?: string[]; primary?: string }) => {
+    if (res.mounts) {
+      setMounts(res.mounts)
+      setPrimary(res.primary || res.mounts[0] || '')
+    }
+  }
+
+  const submitDraft = async (key: number) => {
+    const draft = drafts.find((d) => d.key === key)
+    const p = draft?.path.trim() || ''
+    if (!draft || !p || busy) return
+    setBusy('add:' + key)
     setError('')
     try {
-      const res = await mutateWorkerMount(workerId, action, p)
+      const res = await mutateWorkerMount(workerId, 'add', p)
       if (!res.done) {
         setError(res.error || 'the worker refused the change')
         return
       }
-      if (res.mounts) {
-        setMounts(res.mounts)
-        setPrimary(res.primary || res.mounts[0] || '')
-      } else {
-        await load()
-      }
-      if (action === 'add') setPath('')
+      if (res.mounts) applyMounts(res)
+      else await load()
+      setDrafts((prev) => prev.filter((d) => d.key !== key))
     } catch (e) {
       setError((e as Error)?.message || 'mount update failed')
     } finally {
@@ -1426,76 +1445,133 @@ function MountsSection({ workerId }: { workerId: string }) {
     }
   }
 
-  const submit = () => {
-    if (path.trim() !== '' && busy === '') applyMount('add', path.trim())
+  const removeMount = async (p: string) => {
+    if (busy) return
+    setBusy('remove:' + p)
+    setError('')
+    try {
+      const res = await mutateWorkerMount(workerId, 'remove', p)
+      if (!res.done) {
+        setError(res.error || 'the worker refused the change')
+        return
+      }
+      if (res.mounts) applyMounts(res)
+      else await load()
+    } catch (e) {
+      setError((e as Error)?.message || 'mount update failed')
+    } finally {
+      setBusy('')
+    }
   }
 
-  return (
-    <div style={{ padding: '12px 14px', background: 'transparent', borderRadius: 4 }}>
-      {loading && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: colors.textDimmed, fontSize: fontSizes.sm }}>
-          <span className="niq-spinner" style={{ width: 13, height: 13, borderWidth: 2, borderColor: colors.accent, borderTopColor: 'transparent' }} />
-          {t('wd.askingMounts')}
+  const mountRows = mounts.map((m) => {
+    const removing = busy === 'remove:' + m
+    return {
+      key: m,
+      itemProps: { 'data-worker-mount': m },
+      content: (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+          <span
+            title={m}
+            style={{
+              flex: '1 1 auto', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+              fontSize: fontSizes.sm, color: colors.text, lineHeight: '20px',
+            }}
+          >
+            {m}
+          </span>
+          {m === primary && (
+            <span style={{
+              flexShrink: 0, color: colors.accent, fontSize: fontSizes.xs,
+              lineHeight: '20px', whiteSpace: 'nowrap',
+            }}>
+              {t('wd.mounts.primary')}
+            </span>
+          )}
+          <span
+            role="button"
+            aria-label={t('workspaceView.mounts.remove')}
+            data-worker-mount-remove={m}
+            className={busy === '' ? 'btn-hover' : undefined}
+            onClick={() => { if (busy === '') void removeMount(m) }}
+            title={t('workspaceView.mounts.remove')}
+            style={{
+              flexShrink: 0, padding: '1px 6px', borderRadius: 4, fontSize: fontSizes.xs,
+              lineHeight: '18px', whiteSpace: 'nowrap',
+              color: removing ? colors.toolFailed : colors.textDimmed,
+              cursor: busy === '' ? 'pointer' : 'default',
+              opacity: busy !== '' && !removing ? 0.5 : 1,
+            }}
+          >
+            {removing ? t('workspaceView.mounts.removing') : t('workspaceView.mounts.remove')}
+          </span>
         </div>
-      )}
+      ),
+    }
+  })
 
-      {!loading && error && (
-        <div style={{ color: colors.toolFailed, fontSize: fontSizes.sm, marginBottom: 8, lineHeight: 1.5 }}>{error}</div>
-      )}
-
-      {!loading && (
-        <EditableList
-          rows={mounts.map((m) => ({
-            key: m,
-            content: (
-              <div style={{ position: 'relative', flex: 1, minWidth: 0 }}>
-                <TextInput
-                  value={m}
-                  disabled
-                  readOnly
-                  style={{ width: '100%', opacity: 0.75, paddingRight: m === primary ? 70 : undefined }}
-                />
-                {/* The primary marker lives inside the field, at its end:
-                    the first mount is what relative paths resolve against. */}
-                {m === primary && (
-                  <span style={{ position: 'absolute', top: '50%', right: 8, transform: 'translateY(-50%)', color: colors.textDimmed, fontSize: fontSizes.xs, userSelect: 'none', pointerEvents: 'none' }}>
-                    {t('wd.mounts.primary')}
-                  </span>
-                )}
-              </div>
-            ),
-            onRemove: busy === '' ? () => { void applyMount('remove', m) } : undefined,
-            removeTitle: t('wd.remove'),
-          }))}
-          emptyText={!error ? <span style={{ color: colors.textDimmed, fontSize: fontSizes.sm }}>{t('wd.noMounts')}</span> : undefined}
-        />
-      )}
-
-      <div style={{ fontSize: fontSizes.sm, color: colors.textDimmed, margin: '10px 0 8px', lineHeight: 1.5 }}>
-        {t('wd.mounts.hint')}
-      </div>
-
-      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+  const draftRows = drafts.map((d) => ({
+    key: 'draft-' + d.key,
+    itemProps: { 'data-worker-mount-draft': String(d.key) },
+    content: (
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
         <TextInput
-          value={path}
-          onChange={(e) => setPath(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter') submit() }}
+          autoFocus
+          value={d.path}
+          onChange={(e) => { patchDraft(d.key, e.target.value); setError('') }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') { e.preventDefault(); void submitDraft(d.key) }
+            else if (e.key === 'Escape') cancelDraft(d.key)
+          }}
           placeholder={t('wd.mounts.pathPlaceholder')}
+          spellCheck={false}
           style={{ flex: 1, minWidth: 0, width: 'auto' }}
         />
-        <span
-          onClick={submit}
-          className={path.trim() === '' || busy !== '' ? undefined : 'btn-hover'}
-          style={{
-            ...buttonStyles(colors).accent,
-            cursor: path.trim() === '' || busy !== '' ? 'default' : 'pointer',
-            opacity: path.trim() === '' || busy !== '' ? 0.5 : 1,
-            background: 'transparent',
-          }}
+        <TextButton
+          band
+          tone="accent"
+          disabled={!!busy || d.path.trim() === ''}
+          onClick={() => { void submitDraft(d.key) }}
         >
-          {busy === 'add' ? t('wd.mounts.adding') : t('wd.mounts.add')}
-        </span>
+          {busy === 'add:' + d.key ? t('wd.mounts.adding') : t('wd.mounts.add')}
+        </TextButton>
+        <TextButton band disabled={!!busy} onClick={() => cancelDraft(d.key)}>
+          {t('wd.cancel')}
+        </TextButton>
       </div>
+    ),
+  }))
+
+  return (
+    <div style={{ padding: '12px 14px', minWidth: 0 }}>
+      <EditableList
+        variant="cards"
+        title={t('wd.mounts')}
+        titleIcon={(
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M1.75 4.25h4.1l1.3 1.5h7.1v6.5H1.75z" stroke="currentColor" strokeWidth="1.25" strokeLinejoin="round" />
+          </svg>
+        )}
+        titleStyle={{ whiteSpace: 'nowrap' }}
+        headerStyle={{ padding: '2px 2px 0' }}
+        addLabel={!loading ? t('wd.mounts.add') : undefined}
+        onAdd={!loading ? addDraft : undefined}
+        toolbar={loading ? (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: colors.textDimmed, fontSize: fontSizes.sm }}>
+            <span className="niq-spinner" style={{ width: 13, height: 13, borderWidth: 2, borderColor: colors.accent, borderTopColor: 'transparent' }} />
+            {t('wd.askingMounts')}
+          </div>
+        ) : undefined}
+        error={error || undefined}
+        rows={loading ? [] : [...mountRows, ...draftRows]}
+        emptyText={!loading && !error ? t('wd.noMounts') : undefined}
+        footer={!loading ? (
+          <div style={{ fontSize: fontSizes.sm, color: colors.textDimmed, marginTop: 10, lineHeight: 1.5 }}>
+            {t('wd.mounts.hint')}
+          </div>
+        ) : undefined}
+      />
     </div>
   )
 }

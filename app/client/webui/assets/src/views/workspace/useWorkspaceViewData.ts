@@ -1,6 +1,7 @@
-// Data loading for the dedicated workspace view: mounts first, then one
-// workspace bash query for repo branches and diff line counts. Refreshes
-// silently while visible; manual refresh bumps the same sequence.
+// Data loading for the dedicated workspace view: mounts first (so directories
+// render immediately), then one independent workspace bash query fills in repo
+// branches and diff line counts without blocking the list. Refreshes silently
+// while visible; manual refresh bumps the same sequence.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { WorkerInfo } from '../../types'
 import { mutateWorkerMount } from '../../services/api'
@@ -14,6 +15,7 @@ export interface WorkspaceViewData {
   primary: string
   repos: WorkspaceRepoGit[]
   loading: boolean
+  gitLoading: boolean
   refreshing: boolean
   error: string
   gitError: string
@@ -26,6 +28,7 @@ const INITIAL: WorkspaceViewData = {
   primary: '',
   repos: [],
   loading: true,
+  gitLoading: false,
   refreshing: false,
   error: '',
   gitError: '',
@@ -79,8 +82,8 @@ export function useWorkspaceViewData(worker: WorkerInfo): WorkspaceViewData & {
     const current = workerRef.current
     const isNewWorker = data.workerId !== current.id
     setData((prev) => (prev.workerId === current.id
-      ? { ...prev, loading: prev.loadedAt === 0, refreshing: true, error: '', gitError: '' }
-      : { ...INITIAL, workerId: current.id, loading: true, refreshing: true }))
+      ? { ...prev, loading: prev.loadedAt === 0, gitLoading: false, refreshing: true, error: '', gitError: '' }
+      : { ...INITIAL, workerId: current.id, loading: true, gitLoading: false, refreshing: true }))
 
     void (async () => {
       let mountInfo: { mounts: string[]; primary: string }
@@ -91,6 +94,7 @@ export function useWorkspaceViewData(worker: WorkerInfo): WorkspaceViewData & {
         setData((prev) => ({
           ...prev,
           loading: false,
+          gitLoading: false,
           refreshing: false,
           error: errorText(e),
           mounts: isNewWorker ? [] : prev.mounts,
@@ -100,17 +104,22 @@ export function useWorkspaceViewData(worker: WorkerInfo): WorkspaceViewData & {
         return
       }
       if (!alive) return
+      // Directories are ready now: publish them and leave the full-screen
+      // loading state before waiting on git, so the list appears immediately.
       setData((prev) => ({
         ...prev,
         mounts: mountInfo.mounts,
         primary: mountInfo.primary,
+        loading: false,
+        loadedAt: Date.now(),
       }))
       if (mountInfo.mounts.length === 0) {
         setData((prev) => ({
-          ...prev, repos: [], loading: false, refreshing: false, loadedAt: Date.now(),
+          ...prev, repos: [], gitLoading: false, refreshing: false,
         }))
         return
       }
+      setData((prev) => ({ ...prev, gitLoading: true, gitError: '' }))
       try {
         const repos = await queryWorkspaceGit(current.id, mountInfo.mounts)
         if (!alive) return
@@ -118,7 +127,7 @@ export function useWorkspaceViewData(worker: WorkerInfo): WorkspaceViewData & {
           ...prev,
           repos,
           gitError: '',
-          loading: false,
+          gitLoading: false,
           refreshing: false,
           loadedAt: Date.now(),
         }))
@@ -128,7 +137,7 @@ export function useWorkspaceViewData(worker: WorkerInfo): WorkspaceViewData & {
           ...prev,
           repos: [],
           gitError: errorText(e),
-          loading: false,
+          gitLoading: false,
           refreshing: false,
           loadedAt: Date.now(),
         }))

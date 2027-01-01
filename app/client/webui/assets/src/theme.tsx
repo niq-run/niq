@@ -9,7 +9,7 @@ import { isMacOS } from './shortcuts'
 // The corner radius of every dialog, menu, dropdown panel and popover: one
 // value for the whole set of floating surfaces, so a popover opened from a
 // dialog never has a different corner from the dialog itself. Controls
-// (fields, buttons, switches) stay at 4.
+// (fields, buttons, switches) share --niq-control-radius (5px).
 export const POPUP_RADIUS = 8
 
 // One timing/easing for the sidebar slide, its synced fade, the persistent

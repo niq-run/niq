@@ -15,6 +15,7 @@ import { useI18n } from '../../i18n'
 import { fetchProgramDetail, fetchPrograms, sendWorkerEvent } from '../../services/api'
 import type { ProgramFilter } from './ProgramPicker'
 import TextButton from '../ui/TextButton'
+import EditableList from '../ui/EditableList'
 import ProgramPicker from './ProgramPicker'
 import type { EventPayload, ProgramInfo } from '../../types'
 import { awaitReply } from '../../services/awaitReply'
@@ -152,68 +153,73 @@ export default function ProgramsSection({ workerId, params }: { workerId: string
   }
 
   return (
-    <div style={{ padding: '12px 14px', background: 'transparent', borderRadius: 4, display: 'flex', flexDirection: 'column', gap: 10 }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-        <span style={{ color: colors.detailLabel, fontSize: fontSizes.base, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-          {t('wd.program.title')}
-        </span>
-        <span style={{ marginLeft: 'auto' }} />
-        <TextButton band onClick={() => { void openPicker() }}>
-          {picking ? t('wd.cancel') : t('wd.program.add')}
-        </TextButton>
-      </div>
-
-      {list.length === 0 && !picking && (
-        <div style={{ color: colors.textDimmed, fontSize: fontSizes.sm }}>{t('wd.program.empty')}</div>
-      )}
-
-      {list.map((p) => (
-        <div key={p.name} style={{ border: '1px solid ' + colors.border, borderRadius: 4, padding: '8px 10px', display: 'flex', gap: 10, alignItems: 'flex-start' }}>
-          <div style={{ minWidth: 0, flex: 1, display: 'flex', flexDirection: 'column', gap: 3 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-              <span style={{ color: colors.text, fontSize: fontSizes.md, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.name}</span>
-              {p.content_type && <span style={chip}>{p.content_type}</span>}
-              {p.locked && <span style={chip}>{t('wd.program.locked')}</span>}
-              {(p.tags || []).map((tag) => <span key={tag} style={chip}>{tag}</span>)}
-            </div>
-            {p.description && <div style={{ color: colors.textDimmed, fontSize: fontSizes.sm, lineHeight: 1.5 }}>{p.description}</div>}
-          </div>
-          <TextButton
-            onClick={() => { void detach(p) }}
-            disabled={p.locked || !!busy}
-            title={p.locked ? t('wd.program.lockedHint') : t('wd.program.detach')}
-          >
-            {busy === 'detach:' + p.name ? t('wd.updating') : t('wd.program.detach')}
+    <div style={{ padding: '12px 14px', minWidth: 0 }}>
+      <EditableList
+        variant="cards"
+        title={t('wd.program.title')}
+        titleStyle={{ color: colors.detailLabel, fontSize: fontSizes.base, textTransform: 'uppercase', letterSpacing: '0.5px' }}
+        headerRight={picking ? (
+          <TextButton band onClick={() => { void openPicker() }}>
+            {t('wd.cancel')}
           </TextButton>
-        </div>
-      ))}
-
-      {picking && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, borderTop: '1px solid ' + colors.border, paddingTop: 10 }}>
-          <ProgramPicker
-            programs={catalog}
-            loading={catalogLoading}
-            selected={selected}
-            onToggle={toggle}
-            filter={filter}
-            onFilterChange={setFilter}
-            mounted={new Set(list.map((m) => m.name))}
-            mountedTitle={(p) => t('wd.program.exists', { name: p.name })}
-            height={220}
-          />
-          <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-            <TextButton band onClick={() => { void attach() }} disabled={busy === 'attach' || selected.size === 0}>
-              {busy === 'attach' ? t('wd.updating') : t('wd.program.attachSelected', { n: selected.size })}
-            </TextButton>
+        ) : undefined}
+        addLabel={!picking ? t('wd.program.add') : undefined}
+        onAdd={!picking ? () => { void openPicker() } : undefined}
+        rows={list.map((p) => ({
+          key: p.name,
+          content: (
+            <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start', minWidth: 0 }}>
+              <div style={{ minWidth: 0, flex: 1, display: 'flex', flexDirection: 'column', gap: 3 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <span style={{ color: colors.text, fontSize: fontSizes.md, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.name}</span>
+                  {p.content_type && <span style={chip}>{p.content_type}</span>}
+                  {p.locked && <span style={chip}>{t('wd.program.locked')}</span>}
+                  {(p.tags || []).map((tag) => <span key={tag} style={chip}>{tag}</span>)}
+                </div>
+                {p.description && <div style={{ color: colors.textDimmed, fontSize: fontSizes.sm, lineHeight: 1.5 }}>{p.description}</div>}
+              </div>
+              <TextButton
+                onClick={() => { void detach(p) }}
+                disabled={p.locked || !!busy}
+                title={p.locked ? t('wd.program.lockedHint') : t('wd.program.detach')}
+              >
+                {busy === 'detach:' + p.name ? t('wd.updating') : t('wd.program.detach')}
+              </TextButton>
+            </div>
+          ),
+        }))}
+        emptyText={t('wd.program.empty')}
+        emptyStyle={{ border: 'none', background: 'transparent', padding: 0 }}
+        footer={(picking || note) ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 10 }}>
+            {picking && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, borderTop: '1px solid ' + colors.border, paddingTop: 10 }}>
+                <ProgramPicker
+                  programs={catalog}
+                  loading={catalogLoading}
+                  selected={selected}
+                  onToggle={toggle}
+                  filter={filter}
+                  onFilterChange={setFilter}
+                  mounted={new Set(list.map((m) => m.name))}
+                  mountedTitle={(p) => t('wd.program.exists', { name: p.name })}
+                  height={220}
+                />
+                <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+                  <TextButton band onClick={() => { void attach() }} disabled={busy === 'attach' || selected.size === 0}>
+                    {busy === 'attach' ? t('wd.updating') : t('wd.program.attachSelected', { n: selected.size })}
+                  </TextButton>
+                </div>
+              </div>
+            )}
+            {note && (
+              <div style={{ color: note.kind === 'error' ? colors.toolFailed : colors.toolCompleted, fontSize: fontSizes.sm }}>
+                {note.text}
+              </div>
+            )}
           </div>
-        </div>
-      )}
-
-      {note && (
-        <div style={{ color: note.kind === 'error' ? colors.toolFailed : colors.toolCompleted, fontSize: fontSizes.sm }}>
-          {note.text}
-        </div>
-      )}
+        ) : undefined}
+      />
     </div>
   )
 }

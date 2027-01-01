@@ -534,9 +534,13 @@ button.btn-round { border-radius: 50% !important; }
 
 /* ── Input placeholders (worker search boxes): dimmer than the palette's
    dimmest text, so they read as an affordance, not a message. The talk
-   composer sets its placeholder from the palette in MarkdownComposer. ── */
-[data-theme="dark"] .niq-input::placeholder { color: #5c5c5c; }
-[data-theme="light"] .niq-input::placeholder { color: #8c8c8c; }
+   composer sets its placeholder from the palette in MarkdownComposer.
+   Shared with non-native controls such as the SelectInput/Dropdown trigger. ── */
+:root { --niq-placeholder-color: #8c8c8c; }
+[data-theme="dark"] { --niq-placeholder-color: #5c5c5c; }
+[data-theme="light"] { --niq-placeholder-color: #8c8c8c; }
+[data-theme="dark"] .niq-input::placeholder { color: var(--niq-placeholder-color); }
+[data-theme="light"] .niq-input::placeholder { color: var(--niq-placeholder-color); }
 /* Search fields are full-bleed bands; the global input radius rule would round
    their bleed corners, so square them off. */
 .niq-search-input { border-radius: 0 !important; }

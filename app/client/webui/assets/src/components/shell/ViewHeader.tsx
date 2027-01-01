@@ -27,7 +27,9 @@ export default function ViewHeader({ title, count, after, right, center, leading
   title: ReactNode
   count?: number
   after?: ReactNode
-  right?: ReactNode
+  // A render function receives the inner row width so a view can fold its
+  // header actions into an overflow menu when the pane becomes narrow.
+  right?: ReactNode | ((rowWidth: number) => ReactNode)
   // Overlaid in the header's middle without taking part in the row layout, so
   // showing a transient indicator (e.g. loading older history) never shifts the
   // title/actions or changes the header's height.
@@ -105,6 +107,12 @@ export default function ViewHeader({ title, count, after, right, center, leading
     }
   }
   const row: CSSProperties = { display: 'flex', alignItems: 'center', gap: 10, height: '100%', minWidth: 0 }
+  let rowWidth = Math.max(0, headerWidth - headerPadLeft - 24)
+  if (contentWidth) {
+    const px = /^(\d+(?:\.\d+)?)px$/.exec(contentWidth.trim())
+    if (px) rowWidth = Math.min(rowWidth, parseFloat(px[1]))
+  }
+  const renderedRight = typeof right === 'function' ? right(rowWidth) : right
   // The title takes every pixel available before the fixed action group, and
   // only clips when it would otherwise run into those controls. A flex container
   // here (instead of a plain block wrapping an inline-flex title) avoids
@@ -150,7 +158,7 @@ export default function ViewHeader({ title, count, after, right, center, leading
         <strong style={titleSlotStyle}>{title}</strong>
         {count !== undefined && <span style={{ color: colors.textMuted, fontSize: macChrome ? fontSizes.sm : fontSizes.md, flexShrink: 0 }}>({count})</span>}
         {after}
-        <span style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flexShrink: 0 }}>{right}</span>
+        <span style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flexShrink: 0 }}>{renderedRight}</span>
       </div>
       {center != null && (
         <div style={{

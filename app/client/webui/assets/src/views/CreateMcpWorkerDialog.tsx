@@ -8,6 +8,7 @@ import KeyValueList from '../components/ui/KeyValueList'
 import SecretInput from '../components/security/SecretInput'
 import TagInput from '../components/ui/TagInput'
 import TextButton from '../components/ui/TextButton'
+import EditableList from '../components/ui/EditableList'
 import McpJsonImportDialog from '../components/mcp/McpJsonImportDialog'
 import Modal from '../components/ui/Modal'
 import { isValidWorkerId } from '../ids'
@@ -131,14 +132,6 @@ export default function CreateMcpWorkerDialog({ open, onClose, tagSuggestions = 
     }
   }
 
-  const card = {
-    border: '1px solid ' + colors.border,
-    borderRadius: 6,
-    padding: 12,
-    marginBottom: 8,
-    background: colors.bg,
-  } as const
-
   return (
     <Modal
       onClose={onClose}
@@ -184,93 +177,97 @@ export default function CreateMcpWorkerDialog({ open, onClose, tagSuggestions = 
       </Field>
 
       {/* The server set: several per worker, composed one card at a time. */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
-        <span style={{ fontSize: fontSizes.md, fontWeight: 600, color: colors.textMuted }}>{t('mcp.create.servers')}</span>
-        <span style={{ marginLeft: 'auto' }}>
+      <EditableList
+        variant="cards"
+        title={t('mcp.create.servers')}
+        titleStyle={{ color: colors.textMuted }}
+        headerRight={(
           <TextButton tone="accent" onClick={() => setImportOpen(true)}>{t('mcp.import.button')}</TextButton>
-        </span>
-      </div>
+        )}
+        addLabel={t('mcp.server.add')}
+        onAdd={() => setServers((prev) => [...prev, emptyServer()])}
+        rows={servers.map((s, i) => ({
+          key: s.key,
+          content: (
+            <>
+              <CardHeader
+                title={t('mcp.create.serverN', { n: i + 1 })}
+                colors={colors}
+                action={(
+                  <TextButton
+                    style={cardHeaderRemoveStyle(colors)}
+                    onClick={() => setServers((prev) => prev.filter((x) => x.key !== s.key))}
+                  >
+                    {t('mcp.create.removeServer')}
+                  </TextButton>
+                )}
+              />
 
-      {servers.map((s, i) => (
-        <div key={s.key} style={card}>
-          <CardHeader
-            title={t('mcp.create.serverN', { n: i + 1 })}
-            colors={colors}
-            action={(
-              <TextButton
-                style={cardHeaderRemoveStyle(colors)}
-                onClick={() => setServers((prev) => prev.filter((x) => x.key !== s.key))}
-              >
-                {t('mcp.create.removeServer')}
-              </TextButton>
-            )}
-          />
-
-          <Field label={t('mcp.server.name')}>
-            <TextInput
-              value={s.name}
-              onChange={(e) => patchServer(s.key, { name: e.target.value })}
-              placeholder="github"
-            />
-          </Field>
-
-          <Field label={t('mcp.server.url')}>
-            <TextInput
-              value={s.url}
-              onChange={(e) => patchServer(s.key, { url: e.target.value })}
-              placeholder="https://api.githubcopilot.com/mcp"
-            />
-          </Field>
-
-          <Field
-            label={t('mcp.server.headers')}
-            right={
-              <TextButton
-                band
-                tone="accent"
-                style={{ height: CONTROL_H }}
-                onClick={() => setHeaderAdd((prev) => ({ ...prev, [s.key]: (prev[s.key] || 0) + 1 }))}
-              >
-                + {t('providers.field.headerAdd')}
-              </TextButton>
-            }
-          >
-            <KeyValueList
-              value={s.headers}
-              onChange={(h) => patchServer(s.key, { headers: h })}
-              keyPlaceholder={t('mcp.server.headers.keyPlaceholder')}
-              keySuggestions={MCP_HEADER_KEY_SUGGESTIONS}
-              valuePlaceholder="Bearer ${vault://name}"
-              showAdd={false}
-              addNonce={headerAdd[s.key] || 0}
-              emptyText={t('mcp.server.headers.empty')}
-              renderValue={(key, value, onChange, placeholder) => (
-                <SecretInput
-                  value={value}
-                  onChange={onChange}
-                  placeholder={placeholder}
-                  withTemplate
-                  defaultTemplate={key.trim().toLowerCase() === 'authorization'}
-                  composePlain={(ref) => '${' + ref + '}'}
-                  composeTemplate={(ref) => 'Bearer ${' + ref + '}'}
+              <Field label={t('mcp.server.name')}>
+                <TextInput
+                  value={s.name}
+                  onChange={(e) => patchServer(s.key, { name: e.target.value })}
+                  placeholder="github"
                 />
-              )}
-            />
-          </Field>
+              </Field>
 
-          <Field label={t('mcp.server.allowedTools')} hint={t('mcp.server.allowedToolsHint')}>
-            <TagInput
-              value={s.allowedTools}
-              onChange={(tools) => patchServer(s.key, { allowedTools: tools })}
-              placeholder={t('mcp.server.allowedToolsPlaceholder')}
-            />
-          </Field>
-        </div>
-      ))}
+              <Field label={t('mcp.server.url')}>
+                <TextInput
+                  value={s.url}
+                  onChange={(e) => patchServer(s.key, { url: e.target.value })}
+                  placeholder="https://api.githubcopilot.com/mcp"
+                />
+              </Field>
 
-      <TextButton band tone="accent" onClick={() => setServers((prev) => [...prev, emptyServer()])}>
-        {t('mcp.create.addServer')}
-      </TextButton>
+              <Field
+                label={t('mcp.server.headers')}
+                right={
+                  <TextButton
+                    band
+                    tone="accent"
+                    style={{ height: CONTROL_H }}
+                    onClick={() => setHeaderAdd((prev) => ({ ...prev, [s.key]: (prev[s.key] || 0) + 1 }))}
+                  >
+                    + {t('providers.field.headerAdd')}
+                  </TextButton>
+                }
+              >
+                <KeyValueList
+                  value={s.headers}
+                  onChange={(h) => patchServer(s.key, { headers: h })}
+                  keyPlaceholder={t('mcp.server.headers.keyPlaceholder')}
+                  keySuggestions={MCP_HEADER_KEY_SUGGESTIONS}
+                  valuePlaceholder="Bearer ${vault://name}"
+                  showAdd={false}
+                  addNonce={headerAdd[s.key] || 0}
+                  emptyText={t('mcp.server.headers.empty')}
+                  renderValue={(key, value, onChange, placeholder) => (
+                    <SecretInput
+                      value={value}
+                      onChange={onChange}
+                      placeholder={placeholder}
+                      withTemplate
+                      defaultTemplate={key.trim().toLowerCase() === 'authorization'}
+                      composePlain={(ref) => '${' + ref + '}'}
+                      composeTemplate={(ref) => 'Bearer ${' + ref + '}'}
+                    />
+                  )}
+                />
+              </Field>
+
+              <Field label={t('mcp.server.allowedTools')} hint={t('mcp.server.allowedToolsHint')}>
+                <TagInput
+                  value={s.allowedTools}
+                  onChange={(tools) => patchServer(s.key, { allowedTools: tools })}
+                  placeholder={t('mcp.server.allowedToolsPlaceholder')}
+                />
+              </Field>
+            </>
+          ),
+        }))}
+        itemStyle={{ background: colors.bg }}
+        itemContentStyle={{ padding: 12 }}
+      />
 
       {note && <div style={{ fontSize: fontSizes.sm, color: colors.toolFailed, marginTop: 10, lineHeight: 1.5, wordBreak: 'break-word' }}>{note}</div>}
 

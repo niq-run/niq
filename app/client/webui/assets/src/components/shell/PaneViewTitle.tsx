@@ -15,12 +15,15 @@ export interface PaneViewSwitch {
 }
 
 export default function PaneViewTitle({
-  current, viewSwitch, accent, children,
+  current, viewSwitch, accent, children, onOpenDetail,
 }: {
   current: PaneViewKind
   viewSwitch?: PaneViewSwitch
   accent?: boolean
   children: ReactNode
+  // Optional action for the pane's current worker, shown as a menu option
+  // under the title so it stays reachable on narrow panes too.
+  onOpenDetail?: () => void
 }) {
   const { colors } = useTheme()
   const { t } = useI18n()
@@ -48,16 +51,19 @@ export default function PaneViewTitle({
           title: w.id,
           onSelect: () => viewSwitch.onSelect('detail', w.id),
         })))
-    : options.map((kind) => {
-        if (kind === 'detail') {
-          return {
-            label: labelOf(kind),
-            onSelect: () => setPickingWorkspace(true),
-            keepOpen: true,
+    : [
+        ...(onOpenDetail ? [{ key: 'view-detail', label: t('talk.viewWorkerDetail'), onSelect: onOpenDetail }] : []),
+        ...options.map((kind) => {
+          if (kind === 'detail') {
+            return {
+              label: labelOf(kind),
+              onSelect: () => setPickingWorkspace(true),
+              keepOpen: true,
+            }
           }
-        }
-        return { label: labelOf(kind), onSelect: () => viewSwitch.onSelect(kind) }
-      })
+          return { label: labelOf(kind), onSelect: () => viewSwitch.onSelect(kind) }
+        }),
+      ]
 
   return (
     <>

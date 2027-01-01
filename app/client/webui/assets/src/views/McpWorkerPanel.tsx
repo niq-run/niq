@@ -459,8 +459,8 @@ export default function McpWorkerPanel({
   }
 
   const cardStyle = {
-    border: '1px solid ' + colors.detailBorder,
-    borderRadius: 6,
+    border: '1px solid ' + colors.border,
+    borderRadius: 'var(--niq-control-radius)',
     background: colors.panelBg,
     padding: 12,
     marginBottom: 8,
@@ -517,7 +517,7 @@ export default function McpWorkerPanel({
         <div
           style={{
             display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap',
-            border: '1px solid ' + colors.detailBorder, borderRadius: 6,
+            border: '1px solid ' + colors.detailBorder, borderRadius: 'var(--niq-control-radius)',
             background: colors.panelBg, padding: '8px 10px',
           }}
         >

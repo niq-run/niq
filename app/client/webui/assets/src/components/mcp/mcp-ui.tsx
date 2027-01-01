@@ -59,7 +59,7 @@ export function Section({
   children: ReactNode
 }) {
   return (
-    <div style={{ padding: '12px 14px', background: colors.detailBg, border: '1px solid ' + colors.detailBorder, borderRadius: 4 }}>
+    <div style={{ padding: '12px 14px', background: colors.detailBg, border: '1px solid ' + colors.detailBorder, borderRadius: 'var(--niq-control-radius)' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
         <span style={{ color: colors.detailLabel, fontSize: fontSizes.sm, textTransform: 'uppercase', letterSpacing: '0.5px' }}>{title}</span>
         <span style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>{right}</span>

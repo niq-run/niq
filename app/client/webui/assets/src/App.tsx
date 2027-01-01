@@ -3518,6 +3518,7 @@ export default function App() {
               nav={paneNavFor(pi)}
               viewSwitch={paneViewSwitchFor(pi)}
               onClose={() => closePaneDetail(pi)}
+              onOpenDetail={() => openWorkerDetail(worker.id)}
             />
           )}
           {worker && worker.type !== 'workspace' && (

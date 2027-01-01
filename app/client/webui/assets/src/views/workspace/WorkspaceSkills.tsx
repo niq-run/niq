@@ -7,7 +7,7 @@ import { useI18n } from '../../i18n'
 import type { WorkerInfo, WorkerSkill } from '../../types'
 import { fetchWorkerSkills } from '../../services/api'
 import { SelectInput, TextInput } from '../../components/ui/Form'
-import WorkspaceSection from './WorkspaceSection'
+import EditableList from '../../components/ui/EditableList'
 
 const MONO = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
 
@@ -68,65 +68,100 @@ export default function WorkspaceSkills({
     ...mounts.map((m) => ({ value: m, label: m })),
   ]
 
-  return (
-    <WorkspaceSection
-      id="skills"
-      title={t('workspaceView.skills.title')}
-      icon={(
-        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-          <path d="M8 1.5l2.1 4.25 4.7.68-3.4 3.3.8 4.67L8 12.2l-4.2 2.2.8-4.67-3.4-3.3 4.7-.68z" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" />
-        </svg>
-      )}
-      aside={(
-        <>
-          <span style={{ fontSize: fontSizes.xs, color: colors.textDimmed }}>{filtered.length}</span>
-          {online && (
-            <span
-              role="button"
-              className="btn-hover"
-              onClick={() => setNonce((n) => n + 1)}
+  const ready = online && !loading && !error
+  const rows = ready
+    ? filtered.map((s) => ({
+        key: s.path || s.name,
+        itemProps: { 'data-workspace-skill': s.name },
+        content: (
+          <>
+            <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, minWidth: 0, flexWrap: 'wrap' }}>
+              <span style={{ fontFamily: MONO, fontSize: fontSizes.sm, color: colors.text, fontWeight: 600 }}>
+                {s.name}
+              </span>
+              {s.mount && (
+                <span
+                  title={s.mount}
+                  style={{
+                    minWidth: 0, maxWidth: '100%', fontFamily: MONO, fontSize: fontSizes.xs,
+                    color: colors.textDimmed, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                  }}
+                >
+                  {s.mount}
+                </span>
+              )}
+            </div>
+            {s.description && (
+              <div style={{ marginTop: 3, fontSize: fontSizes.xs, color: colors.textDim, lineHeight: 1.5, wordBreak: 'break-word' }}>
+                {s.description}
+              </div>
+            )}
+            <div
+              title={s.path}
               style={{
-                cursor: 'pointer', userSelect: 'none', padding: '1px 6px', borderRadius: 4,
-                fontSize: fontSizes.xs, lineHeight: '18px', color: colors.textDimmed,
+                marginTop: 3, fontFamily: MONO, fontSize: fontSizes.xs, color: colors.textDimmed,
+                overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
               }}
             >
-              {t('workspaceView.refresh')}
-            </span>
-          )}
-        </>
-      )}
-    >
-      {!online ? (
-        <div style={{ padding: '12px 14px', color: colors.textDimmed, fontSize: fontSizes.sm }}>
-          {t('workspaceView.offline')}
-        </div>
-      ) : loading ? (
-        <div style={{ padding: '12px 14px', color: colors.textDimmed, fontSize: fontSizes.sm }}>
-          {t('workspaceView.skills.loading')}
-        </div>
-      ) : error ? (
-        <div style={{ padding: '12px 14px', color: colors.toolFailed, fontSize: fontSizes.sm, lineHeight: 1.5 }}>
-          {t('workspaceView.skills.failed', { error })}
-        </div>
-      ) : (
-        <>
-          <div style={{
-            display: 'flex', gap: 8, padding: '10px 14px',
-            borderBottom: '1px solid ' + colors.borderLight, flexWrap: 'wrap',
-          }}>
+              {s.path}
+            </div>
+          </>
+        ),
+      }))
+    : []
+  const emptyText = !online
+    ? t('workspaceView.offline')
+    : loading
+      ? t('workspaceView.skills.loading')
+      : error
+        ? t('workspaceView.skills.failed', { error })
+        : t('workspaceView.skills.empty')
+
+  return (
+    <section data-workspace-section="skills" style={{ minWidth: 0 }}>
+      {/* No outer card around the whole tab: the heading sits directly on the
+          page and each skill is its own entry, matching the directories tab. */}
+      <EditableList
+        variant="cards"
+        title={t('workspaceView.skills.title')}
+        titleIcon={(
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="m15 12-8.373 8.373a1 1 0 1 1-3-3L12 9" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+            <path d="m18 15 4-4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+            <path d="m21.5 11.5-1.914-1.914A2 2 0 0 1 19 8.172V7l-2.26-2.26a6 6 0 0 0-4.202-1.756L9 2.96l.92.82A6.18 6.18 0 0 1 12 8.4V10l2 2h1.172a2 2 0 0 1 1.414.586L18.5 14.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        )}
+        titleStyle={{ whiteSpace: 'nowrap' }}
+        headerStyle={{ padding: '2px 2px 0' }}
+        headerRight={online ? (
+          <span
+            role="button"
+            className="btn-hover"
+            onClick={() => setNonce((n) => n + 1)}
+            style={{
+              cursor: 'pointer', userSelect: 'none', padding: '1px 6px', borderRadius: 4,
+              fontSize: fontSizes.xs, lineHeight: '18px', color: colors.textDimmed,
+            }}
+          >
+            {t('workspaceView.refresh')}
+          </span>
+        ) : undefined}
+        toolbar={ready ? (
+          <div style={{ display: 'flex', gap: 8, minWidth: 0, flexWrap: 'wrap', marginBottom: 10 }}>
             {mounts.length > 1 && (
-              <div style={{ flex: '0 1 300px', minWidth: 180 }}>
+              <div style={{ flex: '1 1 240px', minWidth: 0 }}>
                 <SelectInput
                   value={mountFilter}
                   options={mountOptions}
                   onChange={setMountFilter}
+                  placeholder={t('workspaceView.skills.filterMount')}
                   searchable
                   searchPlaceholder={t('workspaceView.skills.filterMount')}
                   title={t('workspaceView.skills.filterMount')}
                 />
               </div>
             )}
-            <div style={{ flex: '1 1 180px', minWidth: 160 }}>
+            <div style={{ flex: '1 1 240px', minWidth: 0 }}>
               <TextInput
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
@@ -136,54 +171,11 @@ export default function WorkspaceSkills({
               />
             </div>
           </div>
-          {filtered.length === 0 ? (
-            <div style={{ padding: '12px 14px', color: colors.textDimmed, fontSize: fontSizes.sm }}>
-              {t('workspaceView.skills.empty')}
-            </div>
-          ) : filtered.map((s, i) => (
-            <div
-              key={s.path || s.name}
-              data-workspace-skill={s.name}
-              style={{
-                padding: '9px 14px',
-                borderTop: i > 0 ? '1px solid ' + colors.borderLight : undefined,
-                minWidth: 0,
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, minWidth: 0, flexWrap: 'wrap' }}>
-                <span style={{ fontFamily: MONO, fontSize: fontSizes.sm, color: colors.text, fontWeight: 600 }}>
-                  {s.name}
-                </span>
-                {s.mount && (
-                  <span
-                    title={s.mount}
-                    style={{
-                      minWidth: 0, maxWidth: '100%', fontFamily: MONO, fontSize: fontSizes.xs,
-                      color: colors.textDimmed, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                    }}
-                  >
-                    {s.mount}
-                  </span>
-                )}
-              </div>
-              {s.description && (
-                <div style={{ marginTop: 3, fontSize: fontSizes.xs, color: colors.textDim, lineHeight: 1.5, wordBreak: 'break-word' }}>
-                  {s.description}
-                </div>
-              )}
-              <div
-                title={s.path}
-                style={{
-                  marginTop: 3, fontFamily: MONO, fontSize: fontSizes.xs, color: colors.textDimmed,
-                  overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                }}
-              >
-                {s.path}
-              </div>
-            </div>
-          ))}
-        </>
-      )}
-    </WorkspaceSection>
+        ) : undefined}
+        rows={rows}
+        emptyText={emptyText}
+        emptyStyle={error ? { color: colors.toolFailed, lineHeight: 1.5 } : undefined}
+      />
+    </section>
   )
 }

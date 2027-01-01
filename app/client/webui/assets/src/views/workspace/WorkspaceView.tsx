@@ -15,7 +15,6 @@ import WorkspaceDirectories from './WorkspaceDirectories'
 import WorkspaceSkills from './WorkspaceSkills'
 import WorkspaceMcpSection from '../../components/worker/WorkspaceMcpSection'
 
-const MONO = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
 
 interface WorkspaceViewProps {
   worker: WorkerInfo
@@ -24,11 +23,13 @@ interface WorkspaceViewProps {
   nav?: ReactNode
   viewSwitch?: PaneViewSwitch
   onClose: () => void
+  // Opens the shared worker-detail popup for this workspace worker.
+  onOpenDetail?: () => void
 }
 
 type WorkspaceViewTab = 'directories' | 'skills' | 'mcp'
 
-export default function WorkspaceView({ worker, paneIndex, focused = false, nav, viewSwitch, onClose }: WorkspaceViewProps) {
+export default function WorkspaceView({ worker, paneIndex, focused = false, nav, viewSwitch, onClose, onOpenDetail }: WorkspaceViewProps) {
   const { colors } = useTheme()
   const { t } = useI18n()
   const data = useWorkspaceViewData(worker)
@@ -67,7 +68,12 @@ export default function WorkspaceView({ worker, paneIndex, focused = false, nav,
     >
       <ViewHeader
         title={(
-          <PaneViewTitle current="detail" viewSwitch={viewSwitch} accent={focused}>
+          <PaneViewTitle
+            current="detail"
+            viewSwitch={viewSwitch}
+            accent={focused}
+            onOpenDetail={onOpenDetail}
+          >
             {title}
           </PaneViewTitle>
         )}
@@ -75,19 +81,15 @@ export default function WorkspaceView({ worker, paneIndex, focused = false, nav,
         hideSidebarReveal={paneIndex === 1}
         right={(
           <>
-            <span
-              role="button"
-              aria-label={t('workspaceView.refresh')}
-              title={t('workspaceView.refresh')}
-              className="btn-hover"
-              onClick={refreshAll}
-              style={{
-                cursor: 'pointer', userSelect: 'none', display: 'inline-flex', alignItems: 'center',
-                height: 24, padding: '0 8px', borderRadius: 4,
-                color: colors.textMuted, fontSize: fontSizes.xs, whiteSpace: 'nowrap',
-              }}
-            >
-              <span>{t('workspaceView.refresh')}</span>
+            <span style={{
+              display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: fontSizes.xs,
+              color: colors.textMuted, whiteSpace: 'nowrap',
+            }}>
+              <span style={{
+                width: 6, height: 6, borderRadius: '50%', flexShrink: 0,
+                background: online ? colors.toolCompleted : colors.textDimmed,
+              }} />
+              {online ? t('workspaceView.online') : t('workspaceView.offline')}
             </span>
             <span
               role="button"
@@ -113,22 +115,6 @@ export default function WorkspaceView({ worker, paneIndex, focused = false, nav,
           width: '100%', maxWidth: 1080, margin: '0 auto', padding: '16px 22px 28px',
           display: 'flex', flexDirection: 'column', gap: 14, boxSizing: 'border-box',
         }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flexWrap: 'wrap' }}>
-            <span style={{ fontFamily: MONO, fontSize: fontSizes.sm, color: colors.text }}>
-              {worker.id}
-            </span>
-            <span style={{
-              display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: fontSizes.xs,
-              color: online ? colors.textDimmed : colors.textDimmed,
-            }}>
-              <span style={{
-                width: 6, height: 6, borderRadius: '50%', flexShrink: 0,
-                background: online ? colors.toolCompleted : colors.textDimmed,
-              }} />
-              {online ? t('workspaceView.online') : t('workspaceView.offline')}
-            </span>
-          </div>
-
           <div
             className="tab-scroll"
             style={{
@@ -163,7 +149,7 @@ export default function WorkspaceView({ worker, paneIndex, focused = false, nav,
 
           {data.error && (
             <div style={{
-              padding: '10px 12px', borderRadius: 6, border: '1px solid ' + colors.toolFailed,
+              padding: '10px 12px', borderRadius: 'var(--niq-control-radius)', border: '1px solid ' + colors.toolFailed,
               color: colors.toolFailed, fontSize: fontSizes.sm, lineHeight: 1.5,
             }}>
               {t('workspaceView.error', { error: data.error })}
@@ -183,7 +169,7 @@ export default function WorkspaceView({ worker, paneIndex, focused = false, nav,
               <div style={{ display: tab === 'directories' ? 'flex' : 'none', flexDirection: 'column', gap: 14 }}>
                 {data.gitError && (
                   <div style={{
-                    padding: '10px 12px', borderRadius: 6, border: '1px solid ' + colors.toolFailed,
+                    padding: '10px 12px', borderRadius: 'var(--niq-control-radius)', border: '1px solid ' + colors.toolFailed,
                     color: colors.toolFailed, fontSize: fontSizes.sm, lineHeight: 1.5,
                   }}>
                     {t('workspaceView.gitError', { error: data.gitError })}
@@ -194,6 +180,7 @@ export default function WorkspaceView({ worker, paneIndex, focused = false, nav,
                   primary={data.primary}
                   repos={data.repos}
                   loading={data.loading}
+                  gitLoading={data.gitLoading}
                   onAdd={data.addMount}
                   onRemove={data.removeMount}
                 />

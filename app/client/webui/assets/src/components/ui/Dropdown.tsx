@@ -845,7 +845,12 @@ export default function Dropdown<T extends string = string>({
         {renderTrigger ? renderTrigger() : (
           <>
             {prefix && <span style={{ color: colors.textDimmed, flexShrink: 0 }}>{prefix}</span>}
-            <FadeText style={{ flex: 1, minWidth: 0, textAlign: 'left' }}>
+            <FadeText style={{
+              flex: 1, minWidth: 0, textAlign: 'left',
+              // The form field style passed by SelectInput carries the normal
+              // text colour; the placeholder must keep its own quiet tone.
+              ...(active ? null : { color: 'var(--niq-placeholder-color)' }),
+            }}>
               {active ? labelOf(chosen[0]) : placeholder}
             </FadeText>
           </>
