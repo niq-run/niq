@@ -24,6 +24,7 @@ import (
 	"github.com/niq-run/niq/core/itfs/event"
 	"github.com/niq-run/niq/core/itfs/worker"
 	"github.com/niq-run/niq/core/kit/baseworker"
+	"github.com/niq-run/niq/core/kit/baseworkertest"
 	"github.com/niq-run/niq/core/runtime/eventbus"
 	eventbusapi "github.com/niq-run/niq/core/runtime/eventbus/api"
 	"github.com/niq-run/niq/core/runtime/transport/inprocess"
@@ -656,6 +657,7 @@ func newLifecycleRig(t *testing.T) *lifecycleRig {
 		t.Fatalf("connect user: %v", err)
 	}
 	uiWorker := user.New(user.Config{ID: "user", Type: "user", Bus: uiCh})
+	baseworkertest.Install(uiWorker)
 	uiApp.SetWorker(uiWorker)
 	if err := uiWorker.Start(ctx); err != nil {
 		t.Fatalf("start user worker: %v", err)
@@ -1160,6 +1162,7 @@ func newProviderRig(t *testing.T) (addr string, store *eventbus.MemoryEventStore
 		t.Fatalf("connect user: %v", err)
 	}
 	uiWorker := user.New(user.Config{ID: "user", Type: "user", Bus: uiCh})
+	baseworkertest.Install(uiWorker)
 	s.SetWorker(uiWorker)
 	if err := uiWorker.Start(ctx); err != nil {
 		t.Fatalf("start user worker: %v", err)

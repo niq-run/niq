@@ -145,6 +145,7 @@ func TestToolListIsCompactAndDescCarriesSchemas(t *testing.T) {
 		ID: "mcp", Bus: ch,
 		Servers: []ServerConfig{{Name: "test", URL: ts.URL}},
 	})
+	withTestMailbox(w)
 	if err := w.Start(context.Background()); err != nil {
 		t.Fatalf("start: %v", err)
 	}
@@ -199,6 +200,7 @@ func TestToolListIsCached(t *testing.T) {
 		ID: "mcp", Bus: ch,
 		Servers: []ServerConfig{{Name: "test", URL: ts.URL}},
 	})
+	withTestMailbox(w)
 	if err := w.Start(context.Background()); err != nil {
 		t.Fatalf("start: %v", err)
 	}
@@ -248,6 +250,7 @@ func TestToolListChangedRefreshesCache(t *testing.T) {
 		ID: "mcp", Bus: &replyStreamProbe{},
 		Servers: []ServerConfig{{Name: "test", URL: ts.URL}},
 	})
+	withTestMailbox(w)
 	if err := w.Start(context.Background()); err != nil {
 		t.Fatalf("start: %v", err)
 	}
@@ -278,6 +281,7 @@ func TestServerListReportsNegotiatedProtocol(t *testing.T) {
 		ID: "mcp", Bus: ch,
 		Servers: []ServerConfig{{Name: "test", URL: ts.URL}},
 	})
+	withTestMailbox(w)
 	if err := w.Start(context.Background()); err != nil {
 		t.Fatalf("start: %v", err)
 	}
@@ -331,6 +335,7 @@ func TestToolDescRejectsUnknownTool(t *testing.T) {
 		ID: "mcp", Bus: ch,
 		Servers: []ServerConfig{{Name: "test", URL: ts.URL, AllowedTools: []string{"echo"}}},
 	})
+	withTestMailbox(w)
 	if err := w.Start(context.Background()); err != nil {
 		t.Fatalf("start: %v", err)
 	}
@@ -379,6 +384,7 @@ func TestToolDescBatch(t *testing.T) {
 		Servers: []ServerConfig{{Name: "test", URL: ts.URL,
 			AllowedTools: []string{"echo", "second", "missing"}}},
 	})
+	withTestMailbox(w)
 	if err := w.Start(context.Background()); err != nil {
 		t.Fatalf("start: %v", err)
 	}
@@ -641,6 +647,7 @@ func TestToolCallDoesNotBlockTheEventLoop(t *testing.T) {
 	})
 	// Start so the handlers run on the worker's run context and Stop tears the
 	// sessions down (a live session would keep ts.Close waiting).
+	withTestMailbox(w)
 	if err := w.Start(context.Background()); err != nil {
 		t.Fatalf("start: %v", err)
 	}

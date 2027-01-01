@@ -47,6 +47,7 @@ func TestProviderSwitchSetsEffortOnly(t *testing.T) {
 		OnDurableChange: func() { durable.Add(1) },
 	})
 	ctx, cancel := context.WithCancel(context.Background())
+	withTestMailbox(w)
 	if err := w.Start(ctx); err != nil {
 		t.Fatalf("start: %v", err)
 	}
@@ -80,6 +81,7 @@ func TestProviderSwitchRejectsUnknownEffort(t *testing.T) {
 		Bus:           ch,
 	})
 	ctx, cancel := context.WithCancel(context.Background())
+	withTestMailbox(w)
 	if err := w.Start(ctx); err != nil {
 		t.Fatalf("start: %v", err)
 	}

@@ -393,6 +393,7 @@ func startBaseWorker(t *testing.T, prov llm.LLMProvider) (*BaseReasonWorker, *te
 	ch := newTestChannel()
 	w := newTestWorker(prov, ch)
 	ctx, cancel := context.WithCancel(context.Background())
+	withTestMailbox(w)
 	if err := w.Start(ctx); err != nil {
 		t.Fatalf("start: %v", err)
 	}
@@ -472,6 +473,7 @@ func TestProcessQueryDoesNotStamp(t *testing.T) {
 		OnActive: func(at time.Time) { stamped++ },
 	})
 	ctx, cancel := context.WithCancel(context.Background())
+	withTestMailbox(w)
 	if err := w.Start(ctx); err != nil {
 		t.Fatalf("start: %v", err)
 	}
@@ -539,6 +541,7 @@ func TestLazyRestoreOnStatefulEvent(t *testing.T) {
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	withTestMailbox(w)
 	if err := w.Start(ctx); err != nil {
 		t.Fatalf("Start: %v", err)
 	}

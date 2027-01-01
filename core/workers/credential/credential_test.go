@@ -121,6 +121,7 @@ func newTestWorker(t *testing.T, resolve func(string) string) (*Worker, *capture
 		ack.TraceID = evt.TraceID
 		w.Step(ack)
 	}
+	withTestMailbox(w)
 	if err := w.Start(context.Background()); err != nil {
 		t.Fatalf("start: %v", err)
 	}

@@ -65,7 +65,7 @@ func (c *loopChannel) sentOfType(typ event.EventType) (event.Event, bool) {
 // when its reply arrives on the stream.
 func TestServeAnswersToolsAndResolvesRequests(t *testing.T) {
 	ch := newLoopChannel()
-	w := NewBaseWorker("w1", ch)
+	w := withTestMailbox(NewBaseWorker("w1", ch))
 	w.Register(Extension{Event: "echo"}, func(evt event.Event) {
 		tc := ParseToolCall(evt)
 		w.ReplyCompleted(tc.CallerID, tc.CallID, tc.Args["text"], tc.TraceID)
@@ -139,7 +139,7 @@ func TestServeAnswersToolsAndResolvesRequests(t *testing.T) {
 
 func TestRequestReportsFailedReply(t *testing.T) {
 	ch := newLoopChannel()
-	w := NewBaseWorker("w1", ch)
+	w := withTestMailbox(NewBaseWorker("w1", ch))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	if err := w.StartServing(ctx); err != nil {
@@ -183,7 +183,7 @@ func TestRequestReportsFailedReply(t *testing.T) {
 
 func TestRequestTimesOut(t *testing.T) {
 	ch := newLoopChannel()
-	w := NewBaseWorker("w1", ch)
+	w := withTestMailbox(NewBaseWorker("w1", ch))
 	w.SetRequestTimeout(20 * time.Millisecond)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -202,7 +202,7 @@ func TestRequestTimesOut(t *testing.T) {
 // carries a request id.
 func TestSubscriptionTakesOwnershipOfAnEvent(t *testing.T) {
 	ch := newLoopChannel()
-	w := NewBaseWorker("w1", ch)
+	w := withTestMailbox(NewBaseWorker("w1", ch))
 
 	got := make(chan event.Event, 1)
 	w.OnEvent(func(evt event.Event) { got <- evt }, event.TypeWorkerInput)
@@ -236,7 +236,7 @@ func TestSubscriptionTakesOwnershipOfAnEvent(t *testing.T) {
 
 func TestNotificationGetsNoReply(t *testing.T) {
 	ch := newLoopChannel()
-	w := NewBaseWorker("w1", ch)
+	w := withTestMailbox(NewBaseWorker("w1", ch))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	if err := w.StartServing(ctx); err != nil {
@@ -253,7 +253,7 @@ func TestNotificationGetsNoReply(t *testing.T) {
 
 func TestStopServingFailsInFlightRequests(t *testing.T) {
 	ch := newLoopChannel()
-	w := NewBaseWorker("w1", ch)
+	w := withTestMailbox(NewBaseWorker("w1", ch))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	if err := w.StartServing(ctx); err != nil {

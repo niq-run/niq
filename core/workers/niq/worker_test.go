@@ -463,6 +463,7 @@ func TestLinkRetriesAndStopsCleanly(t *testing.T) {
 		ID: "niq-a", RemoteURL: "http://127.0.0.1:1", RemoteWorkerID: "far-id", RemoteCredential: "x",
 	})
 	ctx, cancel := context.WithCancel(context.Background())
+	withTestMailbox(b)
 	if err := b.Start(ctx); err != nil {
 		t.Fatalf("Start: %v", err)
 	}

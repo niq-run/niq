@@ -8,13 +8,22 @@ import (
 	"github.com/niq-run/niq/core/itfs/event"
 )
 
+// TestOpenInboxRequiresInjectedMailbox pins the contract: BaseWorker has no
+// fallback mailbox; the runtime must inject one before Start / OpenInbox.
+func TestOpenInboxRequiresInjectedMailbox(t *testing.T) {
+	w := NewBaseWorker("w1", newLoopChannel())
+	if _, err := w.OpenInbox(context.Background()); err == nil {
+		t.Fatal("OpenInbox succeeded without an injected mailbox opener")
+	}
+}
+
 // TestInboxIdleTracksDelivery verifies the BaseWorker/Inbox exposure of the
-// mailbox's generic idle fact on the pass-through fallback path.
+// mailbox's generic idle fact with an injected test mailbox.
 func TestInboxIdleTracksDelivery(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	ch := newLoopChannel()
-	w := NewBaseWorker("w1", ch)
+	w := withTestMailbox(NewBaseWorker("w1", ch))
 	if !w.MailboxIdle() {
 		t.Fatal("worker without an open inbox reported mailbox busy")
 	}

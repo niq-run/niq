@@ -83,6 +83,7 @@ func TestElicitationInboxAcksAnswersPersistsAndSurvivesRestart(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	withTestMailbox(w)
 	if err := w.Start(ctx); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -199,6 +200,7 @@ func TestCredentialElicitationsAreEphemeral(t *testing.T) {
 	w := New(Config{ID: "user", Type: "user", Bus: ch})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	withTestMailbox(w)
 	if err := w.Start(ctx); err != nil {
 		t.Fatalf("Start: %v", err)
 	}

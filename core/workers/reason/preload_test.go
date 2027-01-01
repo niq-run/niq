@@ -96,6 +96,7 @@ func TestLazyRestoreDefersPreload(t *testing.T) {
 	w.SetRestoreTrigger(func() error { return w.Restore(blob) })
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	withTestMailbox(w)
 	if err := w.Start(ctx); err != nil {
 		t.Fatalf("Start: %v", err)
 	}

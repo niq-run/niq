@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sync"
 
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
@@ -93,31 +92,28 @@ func (f configPatcherFunc) PatchConfig(_ context.Context, patch map[string]any) 
 }
 
 // SetMailboxOpener injects the activation mailbox factory. The runtime layer
-// (standalone assembly or distributed worker-runtime) supplies it; without one
-// BaseWorker falls back to a direct pass-through inbox.
+// (standalone assembly or distributed worker-runtime) must supply it before
+// Start / OpenInbox; there is no built-in fallback mailbox.
 func (w *BaseWorker) SetMailboxOpener(op MailboxOpener) {
 	w.mailboxOpener = op
 }
 
 // OpenInbox creates this activation's mailbox over the worker's bus channel
-// and returns its single delivery stream. Cancelling ctx closes the mailbox.
+// and returns its single delivery stream. The runtime must have injected a
+// mailbox opener with SetMailboxOpener; there is no fallback. Cancelling ctx
+// closes the mailbox.
 func (w *BaseWorker) OpenInbox(ctx context.Context) (*Inbox, error) {
 	if w.Channel == nil {
 		return nil, fmt.Errorf("baseworker: %s has no bus channel", w.ID())
+	}
+	if w.mailboxOpener == nil {
+		return nil, fmt.Errorf("baseworker: %s has no mailbox opener injected", w.ID())
 	}
 	var patcher coreworker.ConfigPatcher
 	if w.patchConfig != nil {
 		patcher = configPatcherFunc(w.patchConfig)
 	}
-	var (
-		mb  Mailbox
-		err error
-	)
-	if w.mailboxOpener != nil {
-		mb, err = w.mailboxOpener(ctx, w.ID(), w.Channel, patcher)
-	} else {
-		mb, err = newPassThroughInbox(ctx, w.Channel, patcher)
-	}
+	mb, err := w.mailboxOpener(ctx, w.ID(), w.Channel, patcher)
 	if err != nil {
 		return nil, fmt.Errorf("baseworker: %s open mailbox: %w", w.ID(), err)
 	}
@@ -189,104 +185,3 @@ func (w *BaseWorker) serveSteps(ctx context.Context, in *Inbox) {
 		}
 	}
 }
-
-// passThroughInbox is the embedded / unit-test fallback: it reads the raw
-// channel directly and wraps events in Deliveries for ServeInbox compatibility.
-// It tracks the single in-flight delivery so Idle has the same meaning as the
-// production mailbox. Production deployments inject the real mailbox.
-type passThroughInbox struct {
-	ch        corebus.WorkerSideChannel
-	raw       <-chan event.Event
-	patcher   coreworker.ConfigPatcher
-	out       chan coreworker.Delivery
-	ctx       context.Context
-	mu        sync.Mutex
-	seq       uint64
-	inFlight  uint64
-	sub       []event.EventPattern
-	closeOnce sync.Once
-}
-
-func newPassThroughInbox(ctx context.Context, ch corebus.WorkerSideChannel, patcher coreworker.ConfigPatcher) (Mailbox, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	raw, err := ch.Receive(ctx)
-	if err != nil {
-		return nil, err
-	}
-	p := &passThroughInbox{ch: ch, raw: raw, patcher: patcher, out: make(chan coreworker.Delivery), ctx: ctx}
-	go p.pump(raw)
-	return p, nil
-}
-
-func (p *passThroughInbox) pump(raw <-chan event.Event) {
-	defer close(p.out)
-	for {
-		select {
-		case <-p.ctx.Done():
-			return
-		case evt, ok := <-raw:
-			if !ok {
-				return
-			}
-			p.mu.Lock()
-			p.seq++
-			seq := p.seq
-			p.inFlight = seq
-			d := coreworker.Delivery{Event: evt, Seq: seq}
-			p.mu.Unlock()
-			select {
-			case p.out <- d:
-			case <-p.ctx.Done():
-				p.mu.Lock()
-				if p.inFlight == seq {
-					p.inFlight = 0
-				}
-				p.mu.Unlock()
-				return
-			}
-		}
-	}
-}
-
-func (p *passThroughInbox) Receive(context.Context) (<-chan coreworker.Delivery, error) {
-	return p.out, nil
-}
-
-func (p *passThroughInbox) Ack(seq uint64) {
-	p.mu.Lock()
-	if p.inFlight == seq {
-		p.inFlight = 0
-	}
-	p.mu.Unlock()
-}
-
-func (p *passThroughInbox) Idle() bool {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.inFlight == 0 && len(p.raw) == 0
-}
-
-func (p *passThroughInbox) Subscribe(ctx context.Context, patterns []event.EventPattern) error {
-	if p.patcher == nil {
-		return coreworker.ErrConfigUnavailable
-	}
-	next := make([]event.EventPattern, len(patterns))
-	copy(next, patterns)
-	if err := p.patcher.PatchConfig(ctx, map[string]any{"subscribe": next}); err != nil {
-		return err
-	}
-	p.mu.Lock()
-	p.sub = next
-	p.mu.Unlock()
-	return nil
-}
-
-func (p *passThroughInbox) Close() error {
-	var err error
-	p.closeOnce.Do(func() { err = p.ch.Close() })
-	return err
-}
-
-var _ Mailbox = (*passThroughInbox)(nil)

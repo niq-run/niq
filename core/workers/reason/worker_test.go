@@ -84,6 +84,7 @@ func startWorker(t *testing.T, prov llm.LLMProvider) (*Worker, *mockChannel, con
 	ch := newMockChannel()
 	w := NewWorker(Config{ID: "r1", Provider: prov, Bus: ch})
 	ctx, cancel := context.WithCancel(context.Background())
+	withTestMailbox(w)
 	if err := w.Start(ctx); err != nil {
 		t.Fatalf("start: %v", err)
 	}
@@ -115,9 +116,11 @@ func TestStartStop(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	withTestMailbox(w)
 	if err := w.Start(ctx); err != nil {
 		t.Fatalf("start: %v", err)
 	}
+	withTestMailbox(w)
 	if err := w.Start(ctx); err == nil {
 		t.Fatal("second Start should fail (already started)")
 	}

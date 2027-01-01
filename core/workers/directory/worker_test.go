@@ -251,6 +251,7 @@ func TestSearchWorkers(t *testing.T) {
 func TestDirectoryListsItself(t *testing.T) {
 	ch := &stubChannel{}
 	w := New(Config{ID: "directory", Bus: ch})
+	withTestMailbox(w)
 	if err := w.Start(context.Background()); err != nil {
 		t.Fatalf("start: %v", err)
 	}
@@ -280,6 +281,7 @@ func TestDirectoryListsItself(t *testing.T) {
 func TestDirectoryGoneOfSelfIsIgnored(t *testing.T) {
 	ch := &stubChannel{}
 	w := New(Config{ID: "directory", Bus: ch})
+	withTestMailbox(w)
 	if err := w.Start(context.Background()); err != nil {
 		t.Fatalf("start: %v", err)
 	}

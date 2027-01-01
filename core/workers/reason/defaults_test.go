@@ -317,6 +317,7 @@ func TestProgramQueryViaBus(t *testing.T) {
 	w := NewWorker(Config{ID: "r1", Provider: &staticProvider{}, Bus: ch})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	withTestMailbox(w)
 	if err := w.Start(ctx); err != nil {
 		t.Fatalf("start: %v", err)
 	}
@@ -348,6 +349,7 @@ func TestProgramAttachDetachViaBus(t *testing.T) {
 		PatchConfig: func(m map[string]any) error { patch = m; return nil }})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	withTestMailbox(w)
 	if err := w.Start(ctx); err != nil {
 		t.Fatalf("start: %v", err)
 	}
@@ -506,6 +508,7 @@ func TestProgramToolCallAdvancesRound(t *testing.T) {
 	w := NewWorker(Config{ID: "r1", Provider: prov, Bus: ch})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	withTestMailbox(w)
 	if err := w.Start(ctx); err != nil {
 		t.Fatalf("start: %v", err)
 	}
@@ -593,6 +596,7 @@ func TestProgramChangeStaysOutOfPromptAfterFirstRound(t *testing.T) {
 	w := NewWorker(Config{ID: "r1", Provider: prov, Bus: ch})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	withTestMailbox(w)
 	if err := w.Start(ctx); err != nil {
 		t.Fatalf("start: %v", err)
 	}
@@ -688,6 +692,7 @@ func TestProgramChangeBeforeFirstRoundIsNotNoted(t *testing.T) {
 	w := NewWorker(Config{ID: "r1", Provider: &staticProvider{}, Bus: ch})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	withTestMailbox(w)
 	if err := w.Start(ctx); err != nil {
 		t.Fatalf("start: %v", err)
 	}
@@ -766,6 +771,7 @@ func TestCompactionFoldsPendingProgramIntoPrompt(t *testing.T) {
 	w := NewWorker(Config{ID: "r1", Provider: prov, Bus: ch, TailTokens: 1})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	withTestMailbox(w)
 	if err := w.Start(ctx); err != nil {
 		t.Fatalf("start: %v", err)
 	}

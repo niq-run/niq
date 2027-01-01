@@ -1547,6 +1547,7 @@ func TestRoundStampsModel(t *testing.T) {
 		ProviderModel: "m",
 	})
 	ctx, cancel := context.WithCancel(context.Background())
+	withTestMailbox(w)
 	if err := w.Start(ctx); err != nil {
 		t.Fatalf("start: %v", err)
 	}

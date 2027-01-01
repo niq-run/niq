@@ -96,8 +96,8 @@ type BaseWorker struct {
 	activity *activityState
 
 	// mailboxOpener builds this activation's Mailbox. Injected by the assembly
-	// runtime layer (so the kit layer never imports core/runtime). Nil uses the
-	// pass-through inbox for embedded use and unit tests.
+	// runtime layer (so the kit layer never imports core/runtime). It is
+	// required before Start / OpenInbox; there is no fallback mailbox.
 	mailboxOpener MailboxOpener
 
 	// patchConfig applies a partial edit to this worker's own DECLARATION

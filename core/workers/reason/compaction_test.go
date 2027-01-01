@@ -98,6 +98,7 @@ func startCompactWorker(t *testing.T, prov llm.LLMProvider) (*BaseReasonWorker, 
 	ch := &selfLoopChannel{mockChannel: newMockChannel()}
 	w := NewWorker(Config{ID: "r1", Provider: prov, Bus: ch}).BaseReasonWorker
 	ctx, cancel := context.WithCancel(context.Background())
+	withTestMailbox(w)
 	if err := w.Start(ctx); err != nil {
 		t.Fatalf("start: %v", err)
 	}
