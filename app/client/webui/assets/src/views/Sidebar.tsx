@@ -775,9 +775,15 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
       if (working) parts.push(t('worker.activity.label.working'))
       else if (asyncTrackedTools(w).length > 0) parts.push(t('worker.activity.label.async'))
     }
-    const timers = workerTimers(w)
-    if (timers.length > 0) parts.push(t('worker.activity.timer', { n: timers.length }))
     return parts.join(' · ')
+  }
+  // The timer marker is a neutral tag beside the highlighted activity pill (or
+  // alone when the worker is idle), deliberately without a count: it is
+  // informational, not something the sidebar should shout about.
+  const workerStatusLabel = (w: WorkerInfo) => {
+    const activity = workerActivityLabel(w)
+    const timer = workerTimers(w).length > 0 ? t('worker.timer.tag') : ''
+    return [activity, timer].filter(Boolean).join(' · ')
   }
   // While compacting / rate-limited the label says the whole state (and these
   // transient states can make the row crowded), so the right-aligned id steps
@@ -815,7 +821,7 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
     // Whenever an activity pill (工作中 / 压缩中 / 限流重试中 …) is shown it
     // owns the status slot: the last-active age is redundant and gives way on
     // both single- and double-line rows.
-    if (aux === 'active') return workerActivityLabel(w) ? undefined : formatLastActive(w.last_active_at)
+    if (aux === 'active') return workerStatusLabel(w) ? undefined : formatLastActive(w.last_active_at)
     return undefined
   }
   const workerAuxText = (w: WorkerInfo): string | undefined =>
@@ -828,7 +834,7 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
     workerAuxValue(w, workerFilter.rowAuxRight ?? 'active', true) ?? '',
   ]
   const workerHasMeta = (w: WorkerInfo): boolean => {
-    if (workerActivityLabel(w)) return true
+    if (workerStatusLabel(w)) return true
     if (workerFilter.rowLayout !== 'single') {
       const [left, right] = workerDoubleAux(w)
       return !!(left || right)
@@ -886,10 +892,11 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
       )
     }
     const label = (w.label || '').trim()
-    const status = workerActivityLabel(w)
+    const activityStatus = workerActivityLabel(w)
     const timers = workerTimers(w)
-    const statusNode = status && (w.activity || timers.length > 0)
-      ? <ActivityStatusLabel workerId={w.id} workerName={label || w.id} workerType={w.type} label={status} activity={w.activity} timers={timers} tools={w.activity?.tracked_tools ?? []} onOpenEvent={onOpenEvent} />
+    const status = workerStatusLabel(w)
+    const statusNode = status
+      ? <ActivityStatusLabel workerId={w.id} workerName={label || w.id} workerType={w.type} label={activityStatus} activity={w.activity} timers={timers} tools={w.activity?.tracked_tools ?? []} onOpenEvent={onOpenEvent} />
       : undefined
     return (
       <WorkerRowHead

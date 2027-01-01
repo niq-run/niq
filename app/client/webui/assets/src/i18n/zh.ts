@@ -119,6 +119,7 @@ export const zh: Record<StringKey, string> = {
   'worker.activity.label.working': '工作中',
   'worker.activity.async': '后台任务 {n}',
   'worker.activity.timer': '定时 {n}',
+  'worker.timer.tag': '定时',
   'worker.activity.label.async': '后台任务执行中',
   'worker.activity.details': '活动详情',
   'worker.activity.urgent': '紧急 {n}',

@@ -490,6 +490,19 @@ button.btn-round { border-radius: 50% !important; }
   background-color: rgb(60, 120, 180);
 }
 
+.worker-status-tags {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  white-space: nowrap;
+  /* The row label is 16px/20px, and CJK glyphs ink about 1px below the
+     centre of that line box. An 18px tag centred on the box therefore sits
+     ~1px above the name it sits beside; nudge the group down so the tags and
+     the name share the same optical centre. */
+  position: relative;
+  top: 1px;
+}
 .worker-activity-label {
   display: inline-flex;
   align-items: center;
@@ -498,12 +511,6 @@ button.btn-round { border-radius: 50% !important; }
   font-size: 11px;
   line-height: 18px;
   white-space: nowrap;
-  /* The row label is 16px/20px, and CJK glyphs ink about 1px below the
-     centre of that line box. An 18px pill centred on the box therefore sits
-     ~1px above the name it sits beside; nudge it down so the pill and the
-     name share the same optical centre. */
-  position: relative;
-  top: 1px;
   animation: niq-worker-activity-in 160ms ease-out both;
   /* The measurement hook sets an explicit width; easing it lets the pill grow
      or shrink smoothly as its status text changes. */

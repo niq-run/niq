@@ -119,6 +119,7 @@ export const en = {
   'worker.activity.label.working': 'Working',
   'worker.activity.async': '{n} background task(s)',
   'worker.activity.timer': '{n} timer(s)',
+  'worker.timer.tag': 'Timer',
   'worker.activity.label.async': 'Background tasks running',
   'worker.activity.details': 'Activity details',
   'worker.activity.urgent': '{n} urgent',

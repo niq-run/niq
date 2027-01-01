@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { useTheme, fontSizes } from '../../theme'
+import { useTheme, fontSizes, type Palette } from '../../theme'
 import { useI18n } from '../../i18n'
 import { fetchEventsByRequest } from '../../services/api'
 import type { EventPayload, ScheduledTimer, TrackedTool, WorkerActivity } from '../../types'
@@ -242,6 +242,39 @@ function EventPreviewCard({ preview }: { preview: PreviewState }) {
   )
 }
 
+// ActivityTag is the highlighted activity pill (working / compacting /
+// rate-limit retry / background tasks). It measures its own label so text
+// changes ease between widths, and can collapse to zero when the last activity
+// clears while leaving the neutral timer tag in place.
+function ActivityTag({ label, colors, open }: { label: string; colors: Palette; open: boolean }) {
+  const { ref: contentRef, width } = useAnimatedWidth<HTMLSpanElement>()
+  return (
+    <span
+      className="worker-activity-label"
+      data-worker-activity-label=""
+      style={{
+        background: colors.sidebarAccent,
+        color: colors.onAccent,
+        borderRadius: 4,
+        fontWeight: 500,
+        width: open ? width : 0,
+        overflow: 'hidden',
+        flexShrink: 0,
+      }}
+    >
+      <span
+        ref={contentRef}
+        style={{
+          display: 'inline-flex', alignItems: 'center', flexShrink: 0,
+          height: '100%', padding: '0 6px', whiteSpace: 'nowrap',
+        }}
+      >
+        {label}
+      </span>
+    </span>
+  )
+}
+
 // ActivityStatusLabel is the sidebar's activity pill for any active status
 // (working, compacting, rate-limit retry, background async tasks, ...).
 // Hovering/focusing it opens a detailed popover: the active activity facts and
@@ -252,10 +285,22 @@ export default function ActivityStatusLabel({ workerId, workerName, workerType, 
   const { colors } = useTheme()
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
-  // The pill owns its background and border, so it must be the element whose
-  // width is explicit; the inner label supplies the unconstrained target width
-  // so switches like "工作中 · 定时 1" -> "定时 1" ease instead of snapping.
-  const { ref: pillContentRef, width: pillWidth } = useAnimatedWidth<HTMLSpanElement>()
+  // Keep the activity pill mounted through its width collapse when the last
+  // activity fact clears, so "工作中 + 定时" -> "定时" eases instead of the
+  // highlighted tag vanishing in one frame.
+  const [activityText, setActivityText] = useState(label)
+  const [activityOpen, setActivityOpen] = useState(!!label)
+  useEffect(() => {
+    if (label) {
+      setActivityText(label)
+      setActivityOpen(true)
+      return
+    }
+    if (!activityText) return
+    setActivityOpen(false)
+    const timer = window.setTimeout(() => setActivityText(''), 190)
+    return () => window.clearTimeout(timer)
+  }, [label, activityText])
   // present keeps the portal mounted through the exit transition; shown
   // drives the open state after the panel has been measured and centred, so
   // it first paints at opacity 0 / offset and then eases into place.
@@ -623,12 +668,12 @@ export default function ActivityStatusLabel({ workerId, workerName, workerType, 
     <>
       <span
         ref={triggerRef}
-        className="worker-activity-label"
-        data-worker-activity-label=""
+        className="worker-status-tags"
+        data-worker-status-tags=""
         role="button"
         tabIndex={0}
         title=""
-        aria-label={label}
+        aria-label={[label, futureTimers.length > 0 ? t('worker.timer.tag') : ''].filter(Boolean).join(' · ')}
         aria-expanded={open}
         onFocus={() => { cancelClose(); setOpen(true) }}
         onBlur={scheduleClose}
@@ -640,25 +685,26 @@ export default function ActivityStatusLabel({ workerId, workerName, workerType, 
           }
         }}
         style={{
-          background: colors.sidebarAccent,
-          color: colors.onAccent,
-          width: pillWidth,
-          overflow: 'hidden',
-          borderRadius: 4,
-          fontWeight: 500,
-          cursor: 'pointer',
-          userSelect: 'none',
+          display: 'inline-flex', alignItems: 'center', gap: 4, flexShrink: 0,
+          cursor: 'pointer', userSelect: 'none',
         }}
       >
-        <span
-          ref={pillContentRef}
-          style={{
-            display: 'inline-flex', alignItems: 'center', flexShrink: 0,
-            height: '100%', padding: '0 6px', whiteSpace: 'nowrap',
-          }}
-        >
-          {label}
-        </span>
+        {activityText && <ActivityTag label={activityText} colors={colors} open={activityOpen} />}
+        {futureTimers.length > 0 && (
+          <span
+            className="worker-timer-tag"
+            data-worker-timer-tag=""
+            style={{
+              display: 'inline-flex', alignItems: 'center', flexShrink: 0,
+              height: 18, padding: '0 6px', borderRadius: 4,
+              fontSize: fontSizes.xs, lineHeight: '18px', whiteSpace: 'nowrap',
+              color: colors.textDim, background: colors.bgLight,
+              border: '1px solid ' + colors.borderLight,
+            }}
+          >
+            {t('worker.timer.tag')}
+          </span>
+        )}
       </span>
       {present && pos && createPortal(
         <div
@@ -741,7 +787,10 @@ export default function ActivityStatusLabel({ workerId, workerName, workerType, 
                   data-scheduled-timer={timer.timer_id}
                   title={[title, Number.isFinite(fireMs) ? formatDateTime(fireMs) : timer.fire_at].filter(Boolean).join(' · ')}
                   style={{
-                    padding: '8px 10px',
+                    // Offset the tag's own 5px horizontal padding so its text
+                    // starts on the same left edge as the section title above
+                    // (and as the purpose text under the heading column).
+                    padding: '8px 10px 8px 5px',
                     borderBottom: idx === futureTimers.length - 1 && visibleTools.length === 0 ? undefined : '1px solid ' + colors.borderLight,
                   }}
                 >
