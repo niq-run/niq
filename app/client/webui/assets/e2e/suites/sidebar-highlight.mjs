@@ -128,10 +128,12 @@ const bandInfo = (page) => page.js(`(() => {
       transform: cs.transform,
     }
   }
+  const groupEl = list.querySelector('[data-worker-group-header]') || list.querySelector('[data-group-id]')
   return {
     list: { rect: (() => { const r = list.getBoundingClientRect(); return { t: r.top, b: r.bottom, l: r.left, r: r.right } })(), scrollTop: list.scrollTop },
     rows: Object.fromEntries(${JSON.stringify(IDS)}.map((id) => [id, row(id)])),
     selected: rect(sel), hover: rect(hov),
+    group: groupEl ? { ...rect(groupEl), bg: getComputedStyle(groupEl).backgroundColor } : null,
   }
 })()`)
 
@@ -152,7 +154,10 @@ export default async function run({ check, log }) {
     await openTalk(page, {
       worker: IDS[0],
       clear: true,
-      extra: { 'niq-sidebar-worker-select-mode': 'single' },
+      extra: {
+        'niq-sidebar-worker-select-mode': 'single',
+        'niq-sidebar-worker-filter': JSON.stringify({ groupBy: 'workspace' }),
+      },
     })
     await page.waitFor(`document.querySelectorAll('[data-worker-list] [data-worker-row]').length === ${IDS.length}`, 10000)
     await page.waitFor(`document.querySelector('[data-worker-highlight="selected"]')?.style.opacity === '1'`, 4000)
@@ -238,6 +243,38 @@ export default async function run({ check, log }) {
     const targetCY = afterC ? (await page.js(`(() => { const t = getComputedStyle(document.querySelector('[data-worker-highlight="hover"]')).transform; return new DOMMatrixReadOnly(t).m42 })()`)) : 0
     const intermediateC = hoverSamples.some((s) => s.y > beforeMoveY + 1 && s.y < targetCY - 1 && s.o > 0.2)
     check(intermediateC, 'the hover band slides between hovered rows (not just pops)', { beforeMoveY, targetCY, samples: hoverSamples.slice(0, 16) })
+    // Hovering a workspace group header uses the same sliding hover band:
+    // the band glides onto the header's full height and the header turns its
+    // own opaque background off while hovered so the shared band shows.
+    const groupPoint = await page.js(`(() => {
+      const el = document.querySelector('[data-worker-list] [data-group-id]')
+      if (!el) return null
+      const r = el.getBoundingClientRect()
+      return { x: r.left + 40, y: r.top + r.height / 2 }
+    })()`)
+    const beforeGroupY = await page.js(`(() => { const t = getComputedStyle(document.querySelector('[data-worker-highlight="hover"]')).transform; return new DOMMatrixReadOnly(t).m42 })()`)
+    await page.js(`(() => {
+      window.__groupSamples = []
+      window.__sampleGroup = true
+      const layer = document.querySelector('[data-worker-highlight="hover"]')
+      const yOf = () => { const t = getComputedStyle(layer).transform; return t && t !== 'none' ? new DOMMatrixReadOnly(t).m42 : 0 }
+      const t0 = performance.now()
+      const tick = () => {
+        window.__groupSamples.push({ t: performance.now() - t0, y: yOf() })
+        if (window.__sampleGroup) requestAnimationFrame(tick)
+      }
+      requestAnimationFrame(tick)
+    })()`)
+    await mouseMove(page, groupPoint.x, groupPoint.y)
+    await page.wait(340)
+    const groupSamples = await page.js(`(() => { window.__sampleGroup = false; return window.__groupSamples })()`)
+    const onGroup = await bandInfo(page)
+    log('group hover:', JSON.stringify({ group: onGroup && onGroup.group, hover: onGroup && onGroup.hover, samples: groupSamples.slice(0, 10) }))
+    check(!!onGroup && aligned(onGroup.hover, onGroup.group) && onGroup.hover.opacity === '1' && onGroup.group.bg === 'rgba(0, 0, 0, 0)',
+      'hovering a workspace group header shows the sliding band behind the header', onGroup && { group: onGroup.group, hover: onGroup.hover })
+    const groupTargetY = onGroup ? (await page.js(`(() => { const t = getComputedStyle(document.querySelector('[data-worker-highlight="hover"]')).transform; return new DOMMatrixReadOnly(t).m42 })()`)) : 0
+    check(groupSamples.some((x) => x.y > groupTargetY + 1 && x.y < beforeGroupY - 1), 'the hover band slides from the worker row onto the workspace group header', { beforeGroupY, groupTargetY, samples: groupSamples.slice(0, 12) })
+
     // Leaving the list fades the hover band out.
     await mouseMove(page, 20, 800)
     await page.wait(260)

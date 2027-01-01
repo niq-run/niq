@@ -98,6 +98,8 @@ export const en = {
   'sidebar.workerSelector.create': 'create a worker',
   'sidebar.createMenu.workspace': 'Create a workspace worker',
   'sidebar.createMenu.unit': 'Create a reasoning worker',
+  'sidebar.createMenu.quickUnit': 'Quick-create a reasoning worker',
+  'unit.quick.defaultLabel': 'Untitled',
   'sidebar.workerSelector.mode.single': 'single',
   'sidebar.workerSelector.mode.multi': 'multi',
   'sidebar.workerSelector.mode.toSingle': 'switch to single select',

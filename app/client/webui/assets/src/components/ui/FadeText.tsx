@@ -10,11 +10,11 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type 
 import { createPortal } from 'react-dom'
 import { fontSizes, POPUP_RADIUS, useTheme } from '../../theme'
 
-const CARD_MAX = 280
+const CARD_MAX = 480 // same cap as the sidebar's workspace directory hover tip
 const GAP = 8
 const MARGIN = 8
 
-function HoverCard({ children, anchor }: {
+export function HoverCard({ children, anchor }: {
   children: ReactNode
   anchor: DOMRect
 }) {
@@ -25,7 +25,9 @@ function HoverCard({ children, anchor }: {
   const spaceRight = vw - anchor.right - GAP - MARGIN
   const spaceLeft = anchor.left - GAP - MARGIN
   const sideRight = spaceRight >= 160 || spaceRight >= spaceLeft
-  const width = Math.min(CARD_MAX, Math.max(120, sideRight ? spaceRight : spaceLeft))
+  // Size to the content (short labels get a compact card; long ones wrap at
+  // the cap or the available side-room, whichever is smaller).
+  const maxWidth = Math.max(0, Math.min(CARD_MAX, sideRight ? spaceRight : spaceLeft))
   useLayoutEffect(() => {
     const el = ref.current
     if (!el) return
@@ -34,7 +36,7 @@ function HoverCard({ children, anchor }: {
     left = Math.max(MARGIN, Math.min(left, window.innerWidth - r.width - MARGIN))
     const top = Math.max(MARGIN, Math.min(anchor.top, window.innerHeight - r.height - MARGIN))
     setPos({ left, top })
-  }, [anchor, children, sideRight, width])
+  }, [anchor, children, sideRight, maxWidth])
   return createPortal(
     <div
       ref={ref}
@@ -46,18 +48,22 @@ function HoverCard({ children, anchor }: {
         left: pos?.left ?? anchor.right + GAP,
         top: pos?.top ?? anchor.top,
         zIndex: 1000,
-        width,
-        padding: '9px 11px',
-        borderRadius: POPUP_RADIUS,
+        width: 'max-content',
+        maxWidth,
+        // Match the sidebar's workspace-directory hover tip: compact padding,
+        // secondary text at xs size and normal weight, content-sized within
+        // the shared 480px cap.
+        padding: '3px 8px',
+        borderRadius: 4,
         pointerEvents: 'none',
         background: colors.overlayBg,
         border: '1px solid ' + colors.border,
         boxShadow: 'var(--niq-popup-shadow)',
-        color: colors.text,
-        fontSize: fontSizes.sm,
-        fontWeight: 600,
-        lineHeight: 1.5,
-        whiteSpace: 'pre-wrap',
+        color: colors.textDim,
+        fontSize: fontSizes.xs,
+        fontWeight: 'normal',
+        fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif",
+        whiteSpace: 'normal',
         overflowWrap: 'anywhere',
       }}
     >

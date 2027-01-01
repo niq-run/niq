@@ -38,6 +38,18 @@ export default async function run({ check, log }) {
                 w.online = true
                 w.timers = window.__mockTimers
               }
+              if (!j.some(w => w.id === 'e2e-timer-unread')) {
+                j.push({
+                  id: 'e2e-timer-unread', type: 'reason', label: '定时未读', online: true,
+                  timers: [{ timer_id: 'timer_e2e_unread', tick_type: 'reminder', purpose: 'unread timer', fire_at: new Date(Date.now() + 20 * 60 * 1000).toISOString() }],
+                })
+              }
+              if (!j.some(w => w.id === 'e2e-long-worker-id-that-keeps-going-and-going-1234567890')) {
+                j.push({
+                  id: 'e2e-long-worker-id-that-keeps-going-and-going-1234567890', type: 'reason',
+                  online: true, last_active_at: new Date(Date.now() - 5 * 60 * 1000).toISOString(),
+                })
+              }
               return new Response(JSON.stringify(j), { status: res.status, headers: { 'Content-Type': 'application/json' } })
             }
           } catch { /* keep the real response */ }
@@ -46,8 +58,8 @@ export default async function run({ check, log }) {
       }
     })()` })
 
-    await openTalk(page, { clear: true })
-    await page.waitFor(`!!document.querySelector('[data-worker-row="${WORKER}"] [data-worker-timer-tag]')`, 15000)
+    await openTalk(page, { clear: true, extra: { 'niq-unread-workers': JSON.stringify(['e2e-timer-unread']) } })
+    await page.waitFor(`!!document.querySelector('[data-worker-row="${WORKER}"] [data-worker-activity-label]')`, 15000)
     await page.wait(300)
 
     const marker = await page.js(`(() => {
@@ -66,14 +78,52 @@ export default async function run({ check, log }) {
         y: r.top + r.height / 2,
         activityBg: acs.backgroundColor,
         timerBg: tcs.backgroundColor,
-        timerColor: tcs.color,
         timerBorder: tcs.borderTopWidth,
         activityTransition: { property: acs.transitionProperty, duration: acs.transitionDuration },
       }
     })()`)
     log('timer marker:', JSON.stringify(marker))
-    check(!!marker && marker.activityText === '工作中' && marker.timerText === '定时', 'timer tag sits beside the activity pill without showing a count', marker)
-    check(!!marker && marker.timerBg !== marker.activityBg && marker.timerBorder === '1px', 'timer tag uses neutral styling instead of the highlighted accent', { timerBg: marker.timerBg, activityBg: marker.activityBg, timerColor: marker.timerColor, border: marker.timerBorder })
+
+    await page.waitFor(`!!document.querySelector('[data-worker-row="e2e-timer-unread"] [data-worker-timer-tag]')`, 10000)
+    const unreadGap = await page.js(`(() => {
+      const row = document.querySelector('[data-worker-row="e2e-timer-unread"]')
+      const tag = row?.querySelector('[data-worker-timer-tag]')
+      const dot = row?.querySelector('[data-worker-unread]')
+      if (!tag || !dot) return null
+      return { tagRight: tag.getBoundingClientRect().right, dotLeft: dot.getBoundingClientRect().left }
+    })()`)
+    log('timer tag / unread gap:', JSON.stringify(unreadGap))
+    const unreadTagStyle = await page.js(`(() => {
+      const tag = document.querySelector('[data-worker-row="e2e-timer-unread"] [data-worker-timer-tag]')
+      if (!tag) return null
+      const cs = getComputedStyle(tag)
+      return { text: (tag.innerText || '').trim(), bg: cs.backgroundColor, border: cs.borderTopWidth }
+    })()`)
+    check(!!unreadGap && unreadGap.dotLeft - unreadGap.tagRight >= 5, 'a timer tag keeps clear spacing from the unread dot', unreadGap)
+    check(!!unreadTagStyle && unreadTagStyle.text === '定时' && unreadTagStyle.border === '1px' && unreadTagStyle.bg !== marker.activityBg, 'the neutral timer tag shows only its label without the highlighted accent', unreadTagStyle)
+    check(!!marker && marker.activityText === '工作中' && marker.timerText === '定时' && marker.timerBorder === '1px' && marker.timerBg !== marker.activityBg, 'the non-watchdog timer tag stays visible beside an activity pill', marker)
+
+    await page.waitFor(`!!document.querySelector('[data-worker-row="e2e-long-worker-id-that-keeps-going-and-going-1234567890"] [data-worker-aux-row]')`, 10000)
+    const longAux = await page.js(`(() => {
+      const row = document.querySelector('[data-worker-row="e2e-long-worker-id-that-keeps-going-and-going-1234567890"]')
+      const aux = row?.querySelector('[data-worker-aux-row]')
+      const spans = aux ? [...aux.children] : []
+      if (!aux || spans.length < 2) return null
+      const id = spans[0]
+      const active = spans[1]
+      const ir = id.getBoundingClientRect()
+      const ar = active.getBoundingClientRect()
+      return {
+        idEllipsized: id.scrollWidth > id.clientWidth + 1,
+        activeText: (active.innerText || '').trim(),
+        activeClipped: active.scrollWidth > active.clientWidth + 1,
+        activeRight: ar.right,
+        auxRight: aux.getBoundingClientRect().right,
+        gap: ar.left - ir.right,
+      }
+    })()`)
+    log('long id aux row:', JSON.stringify(longAux))
+    check(!!longAux && longAux.idEllipsized && /分钟前/.test(longAux.activeText) && !longAux.activeClipped && longAux.gap >= 6 && longAux.activeRight <= longAux.auxRight + 0.5, 'a long worker id ellipsizes without covering or clipping the last-active time', longAux)
 
     await mouseMove(page, marker.x, marker.y)
     await page.waitFor(`!!document.querySelector('[data-popover="activity-status"]')`, 5000)
@@ -132,6 +182,12 @@ export default async function run({ check, log }) {
     const updated = await page.js(`(() => ({
       activityGone: !document.querySelector('[data-worker-row="${WORKER}"] [data-worker-activity-label]'),
       timerText: (document.querySelector('[data-worker-row="${WORKER}"] [data-worker-timer-tag]')?.innerText || '').trim(),
+      timerNeutral: (() => {
+        const tag = document.querySelector('[data-worker-row="${WORKER}"] [data-worker-timer-tag]')
+        if (!tag) return null
+        const cs = getComputedStyle(tag)
+        return { bg: cs.backgroundColor, color: cs.color, border: cs.borderTopWidth }
+      })(),
       rowText: (document.querySelector('[data-worker-row="${WORKER}"] [data-worker-status-tags]')?.innerText || '').replace(/\\s+/g, ' ').trim(),
       open: !!document.querySelector('[data-popover="activity-status"][data-state="open"]'),
       timers: [...document.querySelectorAll('[data-popover="activity-status"] [data-scheduled-timer]')].map(e => ({
@@ -143,6 +199,7 @@ export default async function run({ check, log }) {
     }))()`)
     log('live timer update:', JSON.stringify(updated))
     check(updated.activityGone && updated.timerText === '定时' && updated.rowText === '定时', 'the activity pill clears and only the neutral timer tag remains', { rowText: updated.rowText, timerText: updated.timerText })
+    check(!!updated.timerNeutral && updated.timerNeutral.border === '1px' && updated.timerNeutral.bg !== marker.activityBg, 'the neutral timer tag uses normal styling instead of the highlighted accent', updated.timerNeutral)
     check(updated.open && updated.timers.length === 1 && updated.timers[0].id === 'timer_e2e_3' && updated.timers[0].text.includes('周期') && updated.timers[0].text.includes('health ping'), 'the open popover updates its timer list without re-hovering', updated)
     check(updated.fades.includes('opacity'), 'live timer updates cross-fade through the opacity transition', updated.fades)
     check(updated.pillTransitions.includes('width') && marker.activityTransition.property.includes('width') && parseFloat(marker.activityTransition.duration) > 0, 'the activity tag width eases as it collapses beside the timer tag', { events: updated.pillTransitions, transition: marker.activityTransition })

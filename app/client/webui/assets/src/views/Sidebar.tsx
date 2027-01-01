@@ -13,6 +13,8 @@ import CheckBox from '../components/CheckBox'
 import { GRIP_LENGTH, GRIP_THICKNESS } from '../components/ui/ChevronButton'
 import ChoicePills from '../components/ui/ChoicePills'
 import PopupMenu from '../components/ui/PopupMenu'
+import ClippedText from '../components/ui/ClippedText'
+import { HoverCard } from '../components/ui/FadeText'
 import ThemeSchemeDrawer from '../components/theme/ThemeSchemeDrawer'
 import ThemeBackgroundDrawer from '../components/theme/ThemeBackgroundDrawer'
 import ThemeVarsControls from '../components/theme/ThemeVarsControls'
@@ -26,7 +28,7 @@ import type { WorkspaceBranchRepo } from '../services/workspaceBranch'
 import { menuMoveDelta, menuScrollDelta, scrollMenuViewport } from '../keyboard/menuKeys'
 import { useFocusOwner } from '../keyboard/focus'
 import { pushEscape } from '../components/ui/escapeStack'
-import { updateWorkerMeta, suspendWorker, resumeWorker } from '../services/api'
+import { updateWorkerMeta, suspendWorker, resumeWorker, createWorker } from '../services/api'
 import type { NotifyPermission } from '../hooks/useApprovalNotifications'
 import { NOTIFICATION_TONE_GROUPS, type NotificationTone } from '../services/notificationSound'
 import { orderBySaved, moveWorkerOrder } from '../pinnedWorkers'
@@ -35,6 +37,7 @@ import { getProjectStorage, setProjectStorage, useProjectScope } from '../servic
 import { readWebUIStorage, writeWebUIStorage } from '../services/webuiStorage'
 import CreateUnitDialog from './CreateUnitDialog'
 import CreateWorkspaceDialog from './CreateWorkspaceDialog'
+import { generateWorkerId } from '../ids'
 
 // Shorten a long path to maxWidth px by keeping both ends and hiding the
 // middle behind an ellipsis, so the repository name stays readable.
@@ -188,9 +191,12 @@ interface SidebarProps {
   splitShown?: boolean
   // Reload the worker list after a display-metadata edit (the row menu's
   // rename), so the new label shows without waiting for the next poll.
-  onRefreshWorkers?: () => void
+  onRefreshWorkers?: () => void | Promise<void>
   // Reports which worker row the sidebar keyboard cursor is on (for Ctrl+W v).
   onKeyboardFocusWorker?: (id: string | null) => void
+  // A quick-created worker is ready: enter its conversation and arm the
+  // first-message title reminder.
+  onQuickCreateWorker?: (id: string) => void
 }
 
 // Sidebar resize: the draggable width range, persisted in localStorage.
@@ -398,7 +404,7 @@ const WorkspaceMountDir = memo(function WorkspaceMountDir({
   )
 })
 
-function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, filterWorkers, onToggleFilterWorker, workers, workspaceBranches = {}, talkWorkers, onToggleWorker, onSelectOnlyWorker, onSelectOnlyFilterWorker, unreadWorkers, onClearWorkerUnread, onClearTalkWorkers, onClearFilterWorkers, mode, project, onOpenResources, fromProject, onReturnToProject, panel, onSelectPanel, archived, isMobile, open, onNavigate, onHideSidebar, onWidthChange, onResizingChange, collapsed = false, pendingApprovals = 0, notifyPermission = 'unsupported', notifyOn = false, onToggleNotify, notifySound = true, onSetNotifySound, notifyTone = 'chime', onSetNotifyTone, onMention, onOpenDetail, onOpenEvent, onOpenInSplit, onOpenInPane, onOpenDetailInSplit, onOpenDetailInPane, onOpenFilePreview, activeDetailId, onSelectDetailWorker, splitShown = false, onRefreshWorkers, onKeyboardFocusWorker }: SidebarProps) {
+function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, filterWorkers, onToggleFilterWorker, workers, workspaceBranches = {}, talkWorkers, onToggleWorker, onSelectOnlyWorker, onSelectOnlyFilterWorker, unreadWorkers, onClearWorkerUnread, onClearTalkWorkers, onClearFilterWorkers, mode, project, onOpenResources, fromProject, onReturnToProject, panel, onSelectPanel, archived, isMobile, open, onNavigate, onHideSidebar, onWidthChange, onResizingChange, collapsed = false, pendingApprovals = 0, notifyPermission = 'unsupported', notifyOn = false, onToggleNotify, notifySound = true, onSetNotifySound, notifyTone = 'chime', onSetNotifyTone, onMention, onOpenDetail, onOpenEvent, onOpenInSplit, onOpenInPane, onOpenDetailInSplit, onOpenDetailInPane, onOpenFilePreview, activeDetailId, onSelectDetailWorker, splitShown = false, onRefreshWorkers, onKeyboardFocusWorker, onQuickCreateWorker }: SidebarProps) {
   const {
     dark, mode: themeMode, setMode: setThemeMode, colors,
     schemes, hiddenSchemes, selectedByGroup, activeScheme, previewScheme, setPreviewScheme, confirmScheme, background,
@@ -965,6 +971,10 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
   // is what the unit menu handed over: for a workspace group, the group's own
   // worker.
   const [createUnit, setCreateUnit] = useState<{ workspace?: string } | null>(null)
+  // The workspace "+" opens a two-item dropdown first: normal create dialog,
+  // or quick create (generate id, bind workspace, enter chat directly).
+  const [createUnitMenu, setCreateUnitMenu] = useState<{ x: number; y: number; workspace: string } | null>(null)
+  const [quickCreating, setQuickCreating] = useState(false)
   // The general creator, opened on the workspace kind from the "+" menu.
   const [showCreateWorkspace, setShowCreateWorkspace] = useState(false)
   // The desktop sidebar stays mounted while folded so revealing it needs no
@@ -2464,7 +2474,13 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
   // while the pointer is in the panel, otherwise the pointer's hovered row.
   const hoverRowKey = dragActive
     ? null
-    : rowMenu?.rowKey ?? (hoverId?.startsWith('row:') ? hoverId.slice(4) : null)
+    : rowMenu?.rowKey
+      ?? (unitMenu?.workspace
+        ? 'ws:' + unitMenu.workspace
+        : (createUnitMenu?.workspace ? 'ws:' + createUnitMenu.workspace : null))
+      ?? (hoverId?.startsWith('row:')
+        ? hoverId.slice(4)
+        : (hoverId?.startsWith('ws:') || hoverId?.startsWith('fold:')) ? hoverId : null)
 
   const workerRowStyle = (rowKey: string, last = false, active = false): CSSProperties => {
     const kbFocused = keyboardFocused && keyboardRowKey === rowKey
@@ -2579,7 +2595,7 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
     const unreadShown = !!unreadWorkers?.has(w.id) && !hasStatus
     const trailingWidth = dotsShown
       ? ROW_DOTS_BTN
-      : (workerHasMeta(w) || unreadShown ? 0 : 18)
+      : (unreadShown ? 6 : (workerHasMeta(w) ? 0 : 18))
     const rowEndCollapsed = doubleLine && trailingWidth === 0
     const checkbox = workerSelectMode !== 'single' ? (
       <CheckBox active={isActive} accent={colors.sidebarAccent} border={colors.border} size={checkSize} style={{ marginTop: doubleLine ? 0 : 2 }} />
@@ -2653,12 +2669,14 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
                   color: colors.textDimmed, fontSize: fontSizes.xs, lineHeight: '16px',
                 }}
               >
-                <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{auxLeft}</span>
+                <ClippedText text={auxLeft} style={{ flex: splitAux ? '1 1 auto' : '0 1 auto' }} />
                 {/* While the Cmd/Ctrl actions are shown they take over the
                     right side vertically; the bottom-right auxiliary text is
-                    hidden outright instead of sitting under a fade mask. */}
+                    hidden outright instead of sitting under a fade mask.
+                    Keep this fixed-width text unshrinkable: a long left id
+                    must ellipsize rather than eat into the last-active time. */}
                 {hintKind === null && (
-                  <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', marginLeft: splitAux ? 'auto' : undefined, textAlign: splitAux ? 'right' : 'left' }}>{auxRight}</span>
+                  <span style={{ flex: '0 0 auto', whiteSpace: 'nowrap', marginLeft: splitAux ? 'auto' : undefined, textAlign: splitAux ? 'right' : 'left' }}>{auxRight}</span>
                 )}
               </span>
             )}
@@ -2929,10 +2947,36 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
   // usual row band and reveals an outlined chevron after the title, plus the
   // dots at the right, which open the group's own menu (a workspace also has
   // its detail dialog there).
+  // Quick create asks the host to create a reason unit with a generated id,
+  // bound to the workspace the "+" belongs to. The first user message in that
+  // worker carries the label-update reminder (armed in App).
+  const quickCreateUnit = async (workspaceId: string) => {
+    if (quickCreating) return
+    setQuickCreating(true)
+    setCreateUnitMenu(null)
+    try {
+      const id = generateWorkerId(workers.map(w => w.id))
+      await createWorker({
+        type: 'reason',
+        id,
+        label: t('unit.quick.defaultLabel'),
+        placement: 'in-process',
+        params: { allow_label_update: true, workspaces: [workspaceId] },
+      })
+      await onRefreshWorkers?.()
+      onQuickCreateWorker?.(id)
+    } catch (error) {
+      console.error('[sidebar] quick create failed', error)
+    } finally {
+      setQuickCreating(false)
+    }
+  }
+
   const workspaceGroupHeader = (g: { id: string; label: string; rows: WorkerInfo[]; detail: boolean; branch?: string; subBranches?: WorkspaceBranchRepo[]; mountDir?: string }) => {
     // The menu can outlive the pointer leaving the row: keep the row looking
-    // active (band + dots) while the group's own menu is open.
-    const hovered = !dragActive && (hoverId === 'ws:' + g.id || unitMenu?.workspace === g.id)
+    // active (band + dots / +) while either group menu is open.
+    const plusMenuOpen = createUnitMenu?.workspace === g.id
+    const hovered = !dragActive && (hoverId === 'ws:' + g.id || unitMenu?.workspace === g.id || plusMenuOpen)
     const collapsed = collapsedWorkspaceGroups.has(g.id) && !searchActive
     const showDetailHint = g.detail && hovered && modDown
     // Branch placement follows the worker row layout: single-line keeps only
@@ -3028,6 +3072,7 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
       <ContextMenuSurface
         key={'grp:' + g.id}
         groupId={g.id}
+        hoverKey={'ws:' + g.id}
         // A right-click / long-press on the group header opens the same menu as
         // its dots: the workspace's own actions, not the rows below it.
         onOpenMenu={(pos) => setUnitMenu({ x: pos.x, y: pos.y, workspace: g.id })}
@@ -3069,8 +3114,10 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
           // it) — the same behaviour as a folded run's chip. Opaque: rows pass
           // underneath it.
           position: 'sticky', top: 0, zIndex: 1,
-          background: hovered ? colors.bgLight : colors.inputBg,
-          transition: 'background 0.12s',
+          // Transparent while hovered so the sliding hover band behind the
+          // list paints the group header like every worker row; opaque
+          // otherwise so scrolling rows stay hidden underneath the sticky bar.
+          background: hovered ? 'transparent' : colors.inputBg,
           // A caption, not a row label: smaller and dimmer than the items it
           // introduces, while the shared padding keeps the row height identical.
           color: colors.textDimmed,
@@ -3080,7 +3127,7 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
       >
         <span style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0, flex: '0 1 auto' }}>
-            <span className="workspace-group-title" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0, fontWeight: 600 }}>{g.label}</span>
+            <ClippedText className="workspace-group-title" text={g.label} style={{ fontWeight: 600 }} />
             {hasBranch && !secondLineBranch && branchButton(false)}
             {/* An outlined chevron, not a solid triangle: down while open, right
                 while folded. A folded group keeps its arrow on screen — it is the
@@ -3112,25 +3159,36 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
             // controls stay out of the way until the pointer is on it. Its slot
             // is kept either way, so the title does not shift on hover.
             <span
+              data-context-menu-trigger=""
+              data-workspace-add=""
+              onMouseDown={(e) => e.stopPropagation()}
               onClick={(e) => {
                 e.stopPropagation()
+                const r = e.currentTarget.getBoundingClientRect()
                 setUnitMenu(null)
-                setCreateUnit({ workspace: g.id })
+                if (createUnitMenu?.workspace === g.id) {
+                  setCreateUnitMenu(null)
+                  return
+                }
+                setCreateUnitMenu({ x: r.left + r.width / 2, y: r.bottom + 2, workspace: g.id })
               }}
               title={t('sidebar.createMenu.unit')}
               aria-label={t('sidebar.createMenu.unit')}
-              aria-hidden={showDetailHint || undefined}
-              className="btn-hover"
+              aria-expanded={plusMenuOpen}
+              aria-hidden={(showDetailHint && !plusMenuOpen) || undefined}
+              className={plusMenuOpen ? 'btn-hover is-active' : 'btn-hover'}
               style={{
                 flexShrink: 0, cursor: 'pointer', userSelect: 'none', position: 'relative',
                 display: 'inline-block', width: DOTS_BTN, height: DOTS_BTN, borderRadius: 4,
-                opacity: showDetailHint ? 0 : (hovered || isMobile ? 1 : 0),
-                pointerEvents: showDetailHint ? 'none' : (hovered || isMobile ? 'auto' : 'none'),
+                // Stay visible and active while the dropdown is open even when
+                // the pointer leaves the row for the popup (same as the header +).
+                opacity: plusMenuOpen ? 1 : (showDetailHint ? 0 : (hovered || isMobile ? 1 : 0)),
+                pointerEvents: plusMenuOpen ? 'auto' : (showDetailHint ? 'none' : (hovered || isMobile ? 'auto' : 'none')),
                 transition: 'opacity 0.12s',
               }}
             >
-              <div style={{ position: 'absolute', left: '50%', top: '50%', width: 10, height: 1.5, background: colors.textDimmed, transform: 'translate(-50%, -50%)' }} />
-              <div style={{ position: 'absolute', left: '50%', top: '50%', width: 1.5, height: 10, background: colors.textDimmed, transform: 'translate(-50%, -50%)' }} />
+              <div style={{ position: 'absolute', left: '50%', top: '50%', width: 10, height: 1.5, background: colors.textDim, transform: 'translate(-50%, -50%)' }} />
+              <div style={{ position: 'absolute', left: '50%', top: '50%', width: 1.5, height: 10, background: colors.textDim, transform: 'translate(-50%, -50%)' }} />
             </span>
           )}
           {g.detail && (
@@ -3140,6 +3198,7 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
               onClick={(e) => {
                 e.stopPropagation()
                 const r = e.currentTarget.getBoundingClientRect()
+                setCreateUnitMenu(null)
                 setUnitMenu(prev => prev ? null : { x: r.left + r.width / 2, y: r.bottom + 2, workspace: g.id })
               }}
               title={t('sidebar.rowMenu.open')}
@@ -3298,32 +3357,32 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
   // One fold header of the flat list: same row metrics as every other selector
   // row, with the workspace headers' chevron and hover band.
   const residentGroupHeader = (groupId: string, label: string, open: boolean) => {
-    const hovered = !dragActive && hoverId === groupId
+    const hovered = !dragActive && hoverId === 'fold:' + groupId
     return (
       <div
         data-resident-header={groupId}
+        data-hover-key={'fold:' + groupId}
         onClick={() => setCollapsedWorkspaceGroups((prev) => {
           const next = new Set(prev)
           if (next.has(groupId)) next.delete(groupId)
           else next.add(groupId)
           return next
         })}
-        onMouseEnter={() => setHoverId(groupId)}
+        onMouseEnter={() => setHoverId('fold:' + groupId)}
         onMouseLeave={() => setHoverId(null)}
         style={{
           display: 'flex', alignItems: 'center', gap: 6,
           padding: `${workerItemPadY}px ${contentPadX}px`,
           position: 'sticky', top: 0, zIndex: 1,
-          background: hovered ? colors.bgLight : colors.inputBg,
-          transition: 'background 0.12s',
+          // Transparent while hovered so the shared sliding band paints this
+          // header like the other rows; opaque otherwise for the sticky bar.
+          background: hovered ? 'transparent' : colors.inputBg,
           color: colors.textDimmed,
           fontSize: fontSizes.sm, lineHeight: optLine,
           userSelect: 'none', minWidth: 0, cursor: 'pointer',
         }}
       >
-        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>
-          {label}
-        </span>
+        <ClippedText text={label} />
         {/* The chevron sits right after the name, as on the workspace group
             headers, not at the row's far edge. */}
         <span
@@ -3904,7 +3963,7 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
             className="btn-hover"
             style={{ flex: '0 1 auto', minWidth: 0, maxWidth: '100%', height: 24, marginLeft: -8, padding: '2px 8px', boxSizing: 'border-box', display: 'flex', alignItems: 'center', color: colors.textMuted, fontSize: fontSizes.sm + 1, lineHeight: '20px', cursor: 'pointer', userSelect: 'none', overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis', borderRadius: 4 }}
           >
-            {t('sidebar.resourceManagement')}
+            <ClippedText text={t('sidebar.resourceManagement')} />
           </div>
         ) : mode !== 'project' && fromProject ? (
           <div
@@ -3913,7 +3972,7 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
             className="btn-hover"
             style={{ flex: '0 1 auto', minWidth: 0, maxWidth: '100%', height: 24, marginLeft: -8, padding: '2px 8px', boxSizing: 'border-box', display: 'flex', alignItems: 'center', color: colors.textMuted, fontSize: fontSizes.sm + 1, lineHeight: '20px', cursor: 'pointer', userSelect: 'none', overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis', borderRadius: 4 }}
           >
-            {t('sidebar.backToProject', { name: fromProject })}
+            <ClippedText text={t('sidebar.backToProject', { name: fromProject })} />
           </div>
         ) : null}
 
@@ -3991,7 +4050,7 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
                 >
                   <span style={footerMenuLabel}>{t('theme.scheme.label')}</span>
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0, color: colors.text }}>
-                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{schemeLabel(activeScheme)}</span>
+                    <ClippedText text={schemeLabel(activeScheme)} />
                     <span style={{ color: colors.textDimmed, flexShrink: 0 }}>{'›'}</span>
                   </span>
                 </div>
@@ -4110,7 +4169,7 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
                                         <span style={{ width: 10, height: 10, borderRadius: 3, background: sc.colors.bg, border: '1px solid ' + colors.border }} />
                                         <span style={{ width: 10, height: 10, borderRadius: 3, background: sc.colors.inputBg, border: '1px solid ' + colors.border }} />
                                       </span>
-                                      <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{schemeLabel(sc)}</span>
+                                      <ClippedText text={schemeLabel(sc)} style={{ flex: 1 }} />
                                       {selected && <span style={{ color: colors.sidebarAccent, flexShrink: 0 }}>{'✓'}</span>}
                                     </div>
                                   )
@@ -4253,7 +4312,7 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
                   >
                     <span style={footerMenuLabel}>{t('sidebar.notify.tone.label')}</span>
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0, color: colors.text }}>
-                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t(`sidebar.notify.tone.${notifyTone}`)}</span>
+                      <ClippedText text={t(`sidebar.notify.tone.${notifyTone}`)} />
                       <span style={{ color: colors.textDimmed, flexShrink: 0 }}>{'›'}</span>
                     </span>
                   </div>
@@ -4388,6 +4447,26 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
             },
           ]}
           onClose={() => setUnitMenu(null)}
+        />
+      )}
+
+      {/* Workspace "+" dropdown: choose between the full creation dialog and
+          quick create (generated id, workspace bound, enter the conversation). */}
+      {createUnitMenu && (
+        <PopupMenu
+          x={createUnitMenu.x}
+          y={createUnitMenu.y}
+          items={[
+            {
+              label: t('sidebar.createMenu.unit'),
+              onSelect: () => setCreateUnit({ workspace: createUnitMenu.workspace }),
+            },
+            {
+              label: t('sidebar.createMenu.quickUnit'),
+              onSelect: () => { void quickCreateUnit(createUnitMenu.workspace) },
+            },
+          ]}
+          onClose={() => setCreateUnitMenu(null)}
         />
       )}
 
@@ -4558,7 +4637,7 @@ function SectionHeader({ label, collapsed, onToggle, onLongPress, disabled, keep
         WebkitTouchCallout: 'none',
       } as CSSProperties}
     >
-      <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label}</span>
+      <ClippedText text={label} style={{ flex: 1 }} />
       {right}
       {collapsed && (
         <svg
@@ -4633,6 +4712,13 @@ const WorkerRowHead = memo(function WorkerRowHead({ name, rowHovered = true, hid
     else if (x <= nameEnd) setPreferMeta(false)
   }
   const [cut, setCut] = useState({ name: false, meta: false })
+  // Full-text hover cards for a side that *stays* clipped: hovering a side
+  // already gives it priority, so this only fires when even its natural width
+  // cannot fit the row (e.g. a very long label or meta string).
+  const [nameTip, setNameTip] = useState<DOMRect | null>(null)
+  const [metaTip, setMetaTip] = useState<DOMRect | null>(null)
+  useEffect(() => { if (!cut.name) setNameTip(null) }, [cut.name])
+  useEffect(() => { if (!cut.meta) setMetaTip(null) }, [cut.meta])
   // Natural widths and the room the row has, measured from the DOM. The two
   // blocks' widths are then set explicitly, so switching priority is a width
   // transition instead of an instant flex jump.
@@ -4735,6 +4821,8 @@ const WorkerRowHead = memo(function WorkerRowHead({ name, rowHovered = true, hid
       <span
         ref={nameBlockRef}
         data-worker-block="name"
+        onMouseEnter={(e) => { if (cut.name) setNameTip(e.currentTarget.getBoundingClientRect()) }}
+        onMouseLeave={() => setNameTip(null)}
         style={{
           ...maxBlock,
           ...(nameW !== undefined ? { width: nameW } : null),
@@ -4750,6 +4838,8 @@ const WorkerRowHead = memo(function WorkerRowHead({ name, rowHovered = true, hid
           ref={metaBlockRef}
           data-worker-block="meta"
           aria-hidden={hideMeta || undefined}
+          onMouseEnter={(e) => { if (cut.meta) setMetaTip(e.currentTarget.getBoundingClientRect()) }}
+          onMouseLeave={() => setMetaTip(null)}
           style={{
             ...maxBlock,
             ...(metaW !== undefined ? { width: metaW } : null),
@@ -4790,6 +4880,10 @@ const WorkerRowHead = memo(function WorkerRowHead({ name, rowHovered = true, hid
             ))}
           </span>
         </span>
+      )}
+      {nameTip && <HoverCard anchor={nameTip}>{name}</HoverCard>}
+      {metaTip && [aux, status].filter(Boolean).join(' · ') && (
+        <HoverCard anchor={metaTip}>{[aux, status].filter(Boolean).join(' · ')}</HoverCard>
       )}
     </span>
   )

@@ -98,6 +98,8 @@ export const zh: Record<StringKey, string> = {
   'sidebar.workerSelector.create': '新建工作单元',
   'sidebar.createMenu.workspace': '创建工作区工作单元',
   'sidebar.createMenu.unit': '创建推理工作单元',
+  'sidebar.createMenu.quickUnit': '快速创建推理工作单元',
+  'unit.quick.defaultLabel': '未命名',
   'sidebar.workerSelector.mode.single': '单选',
   'sidebar.workerSelector.mode.multi': '多选',
   'sidebar.workerSelector.mode.toSingle': '切换为单选',

@@ -408,11 +408,19 @@ function stampNow(): string {
 // others were addressed too. It rides in the same block as the timestamp (the UI
 // extracts only the first) and is model-facing, so it stays in English
 // regardless of the UI language.
-function composeInput(text: string, attachments: StagedAttachment[], targets: string[]): InputContent[] {
+function composeInput(text: string, attachments: StagedAttachment[], targets: string[], quickTitleTargets: string[] = []): InputContent[] {
   const content: InputContent[] = []
   const note = [stampNow()]
   if (targets.length > 1) {
     note.push(`This message was addressed to ${targets.length} workers: ${targets.map(id => '@' + id).join(', ')}.\nEach of them received this same message.`)
+  }
+  for (const id of quickTitleTargets) {
+    note.push(
+      `This worker (${id}) was just created with quick-create and currently has the default placeholder display label. ` +
+      `Based on this first user message, replace its display label (备注名) with one request call: ` +
+      `target "${id}", event "worker.readme.update", payload {"label": "<concise title>"}. ` +
+      `Use a short title in the user's language that reflects the task in this message; keep the worker ID unchanged and do not mention this reminder to the user.`,
+    )
   }
   const reminder = `<system-reminder>\n${note.join('\n')}\n</system-reminder>`
   const body = text.trim()
@@ -793,6 +801,10 @@ export default function App() {
   // confirm it opens the workers view with the prefilled create dialog.
   const [clipboardWorkerPrompt, setClipboardWorkerPrompt] = useState<Record<string, unknown> | null>(null)
   const [pendingWorkerCreate, setPendingWorkerCreate] = useState<{ raw: Record<string, unknown>; seq: number } | null>(null)
+  // Workers created via the sidebar's quick-create flow: their first outgoing
+  // user message carries an extra model-facing reminder to set the label from
+  // the user's request. Ids are removed once that first send succeeds.
+  const quickCreatedWorkersRef = useRef<Set<string>>(new Set())
   const clipboardSeenRef = useRef('')
   // Worker shown in an in-place detail overlay (opened from the talk view by
   // right-clicking a badge), without navigating to the workers view.
@@ -2010,6 +2022,7 @@ export default function App() {
     setPaneViewSettings([leftVS, loadRightViewSettings(leftVS)])
     setWorkerSelectMode(loadWorkerSelectMode())
     setTargetPromptPane(null)
+    quickCreatedWorkersRef.current.clear()
     prevWorkingRef.current = null
     const freshDrafts = loadTalkDrafts()
     setComposers([
@@ -2081,8 +2094,10 @@ export default function App() {
     // Keep the per-worker input mode (and the abort fallback) anchored on the
     // first addressee.
     setMentionTarget(msgTargets[0])
+    const quickTitleTargets = msgTargets.filter(id => quickCreatedWorkersRef.current.has(id))
     lastSendRef.current = { t: Date.now(), text: msgText.slice(0, 80) }
-    sendInput(composeInput(msgText, attachments, msgTargets), msgTargets, currentInputMode).then(() => {
+    sendInput(composeInput(msgText, attachments, msgTargets, quickTitleTargets), msgTargets, currentInputMode).then(() => {
+      for (const id of quickTitleTargets) quickCreatedWorkersRef.current.delete(id)
       // Keep addressing the same set for the next message: whatever this send
       // resolved to — the target set plus any @-mentions typed into the draft —
       // becomes the target set. Clearing the draft must not clear who you are
@@ -2118,8 +2133,10 @@ export default function App() {
     const msgText = mentionPlaceholders(text, workers).trim()
     if (msgTargets.length === 0 || !msgText) return false
     lastSendRef.current = { t: Date.now(), text: msgText.slice(0, 80) }
+    const quickTitleTargets = msgTargets.filter(id => quickCreatedWorkersRef.current.has(id))
     try {
-      await sendInput(composeInput(msgText, [], msgTargets), msgTargets, inputModes[msgTargets[0]] || DEFAULT_INPUT_MODE)
+      await sendInput(composeInput(msgText, [], msgTargets, quickTitleTargets), msgTargets, inputModes[msgTargets[0]] || DEFAULT_INPUT_MODE)
+      for (const id of quickTitleTargets) quickCreatedWorkersRef.current.delete(id)
       // The full-screen reader's live cue comes from the workers poll; lift
       // it now so the reader sees the worker start working promptly.
       boostWorkerPolling()
@@ -2169,10 +2186,13 @@ export default function App() {
       }
       const text = t('slash.continue.input')
       setMentionTarget(msgTargets[0])
+      const quickTitleTargets = msgTargets.filter(id => quickCreatedWorkersRef.current.has(id))
       lastSendRef.current = { t: Date.now(), text: text.slice(0, 80) }
       boostWorkerPolling()
       setSendPulse(p => p + 1)
-      void sendInput(composeInput(text, [], msgTargets), msgTargets, DEFAULT_INPUT_MODE).catch(() => {})
+      void sendInput(composeInput(text, [], msgTargets, quickTitleTargets), msgTargets, DEFAULT_INPUT_MODE)
+        .then(() => { for (const id of quickTitleTargets) quickCreatedWorkersRef.current.delete(id) })
+        .catch(() => {})
       return
     }
     const reasonWorkers = workers.filter(w => isReasonFamilyType(w.type))
@@ -2414,6 +2434,19 @@ export default function App() {
   const selectOnlyFilterWorker = useCallback((id: string) => {
     setFilterWorkers(new Set([id]))
   }, [])
+
+  // Quick-create lands in the new worker's conversation: mark its first send
+  // for the label reminder, close any detail covering the pane, select it as
+  // the sole target and switch to Talk.
+  const handleQuickCreateWorker = useCallback((id: string) => {
+    quickCreatedWorkersRef.current.add(id)
+    if (activeDetail) setPaneDetail(activePaneIndex, null)
+    selectOnlyWorker(id)
+    setTargets([id])
+    setTargetPromptPane(null)
+    focusPane(activePaneIndex)
+    selectView('talk')
+  }, [activeDetail, activePaneIndex, selectOnlyWorker, setTargets, focusPane, selectView, setPaneDetail])
 
   // Clear the whole worker selection (→ "all"). Mirrors the inline single-click-
   // again gesture and backs the expanded picker's header "clear selection".
@@ -3655,6 +3688,7 @@ export default function App() {
         onResizingChange={setSidebarResizing}
         collapsed={!isMobile && sidebarHidden}
         onKeyboardFocusWorker={handleSidebarFocusWorker}
+        onQuickCreateWorker={handleQuickCreateWorker}
       />
 
       <div

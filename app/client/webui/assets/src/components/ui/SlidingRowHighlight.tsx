@@ -3,7 +3,8 @@
 // target (selection or hover) is just a CSS transition on `transform` and
 // `height` — no animation loop or FLIP bookkeeping. Geometry is measured from
 // the target row relative to the list's content box, so scrolling the list does
-// not move the band (it scrolls with the rows).
+// not move the band (it scrolls with the rows; sticky group headers are tracked
+// on scroll because their viewport rect stays pinned).
 import { useLayoutEffect, useRef, type RefObject } from 'react'
 
 interface SlidingRowHighlightProps {
@@ -34,7 +35,8 @@ export default function SlidingRowHighlight({ listRef, rowKey, matchIds, color, 
 
     const findRow = (): HTMLElement | null => {
       if (rowKey) {
-        return list.querySelector<HTMLElement>(`[data-row-key="${CSS.escape(rowKey)}"]`)
+        const escaped = CSS.escape(rowKey)
+        return list.querySelector<HTMLElement>(`[data-hover-key="${escaped}"], [data-row-key="${escaped}"]`)
       }
       if (matchIds && matchIds.size > 0) {
         for (const row of list.querySelectorAll<HTMLElement>('[data-worker-row]')) {
@@ -45,7 +47,10 @@ export default function SlidingRowHighlight({ listRef, rowKey, matchIds, color, 
       return null
     }
 
-    const update = () => {
+    // `animate=false` is used while scrolling a sticky group header: its
+    // viewport position is pinned while scrollTop advances, so the band must
+    // follow in the same frame instead of easing behind the pointer's scroll.
+    const update = (animate = true) => {
       const row = findRow()
       if (row) {
         const lr = list.getBoundingClientRect()
@@ -63,10 +68,18 @@ export default function SlidingRowHighlight({ listRef, rowKey, matchIds, color, 
           void el.offsetWidth
           el.style.transition = EASE
         } else if (!same) {
-          el.style.transition = EASE
+          if (animate) {
+            el.style.transition = EASE
+          } else {
+            el.style.transition = 'none'
+          }
           el.style.transform = `translateY(${next.top}px)`
           el.style.height = next.height + 'px'
           el.style.opacity = '1'
+          if (!animate) {
+            void el.offsetWidth
+            el.style.transition = EASE
+          }
         } else if (!lastVisible.current) {
           el.style.transition = EASE
           el.style.opacity = '1'
@@ -84,14 +97,22 @@ export default function SlidingRowHighlight({ listRef, rowKey, matchIds, color, 
 
     update()
 
+    const onScroll = () => update(false)
+    list.addEventListener('scroll', onScroll, { passive: true })
+
     // Row heights / positions can change without a target change (filtering,
     // folding, a sidebar resize wrapping text, drag reorder). Observe the list
     // and its rows so the band follows the row's new geometry.
-    if (typeof ResizeObserver === 'undefined') return
-    const ro = new ResizeObserver(update)
-    ro.observe(list)
-    list.querySelectorAll('[data-worker-row]').forEach((row) => ro.observe(row))
-    return () => ro.disconnect()
+    let ro: ResizeObserver | undefined
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(() => update())
+      ro.observe(list)
+      list.querySelectorAll('[data-row-key], [data-hover-key]').forEach((row) => ro!.observe(row))
+    }
+    return () => {
+      list.removeEventListener('scroll', onScroll)
+      ro?.disconnect()
+    }
   })
 
   return (

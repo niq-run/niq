@@ -158,8 +158,8 @@ export default async function run({ check, log }) {
     log('long model hover tip:', JSON.stringify(tip))
     check(!!tip && tip.text === LONG_MODEL && tip.position === 'fixed' && tip.pointerEvents === 'none' && tip.visibility === 'visible' && tip.opacity === '1',
       'hovering a clipped model row (not only its text) immediately shows a fixed non-interactive floating card with the full name', tip)
-    check(!!tip && tip.transitionDuration.split(',').every((d) => parseFloat(d) === 0) && tip.padding === '9px 11px' && tip.width === '280px' && parseFloat(tip.borderRadius) > 0,
-      'the side hover detail is immediate (no fade/delay) and uses the shared mention hint card chrome', tip)
+    check(!!tip && tip.transitionDuration.split(',').every((d) => parseFloat(d) === 0) && tip.padding === '3px 8px' && tip.width === '480px' && parseFloat(tip.borderRadius) > 0,
+      'the side hover detail is immediate (no fade/delay) and uses the shared compact hover-tip chrome', tip)
     check(!!tip && longPt && (tip.rect.l >= longPt.row.right - 1 || tip.rect.r <= longPt.row.left + 1) && (tip.rect.l >= longPt.panel.right - 1 || tip.rect.r <= longPt.panel.left + 1),
       'the full-name floating card opens outside the row/panel side instead of overlapping it', { tip: tip && tip.rect, row: longPt && longPt.row, panel: longPt && longPt.panel, side: tip && tip.side })
     // Leaving closes it immediately; a short row never opens one.
