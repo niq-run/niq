@@ -314,7 +314,7 @@ export default function TalkRows({ relevantEvents, resolvedQuotes, liveQuotes, r
   // with no separate tail renderer or placement special cases. They carry no
   // request/accounting shape and are replaced by their terminal event as soon
   // as it lands.
-  const rowFacts: { evt: EventPayload; alignRight: boolean; showBadge: boolean; roundUsage?: UsageParts; live?: { kind: 'thinking' | 'response'; traceId: string } }[] = []
+  const rowFacts: { evt: EventPayload; alignRight: boolean; workerId: string; showBadge: boolean; roundUsage?: UsageParts; live?: { kind: 'thinking' | 'response'; traceId: string } }[] = []
   // Agent-bridge events (pi / codex) are reshaped into the vocabulary the rows
   // already render; reason events pass through untouched. See agentEvents.ts.
   const displayEvents = useMemo(() => normalizeAgentEvents(relevantEvents), [relevantEvents])
@@ -557,11 +557,18 @@ export default function TalkRows({ relevantEvents, resolvedQuotes, liveQuotes, r
     // one as reason.thinking.
     if (evt.type === 'reason.thinking' && !getContentText(evt).trim()) continue
     let alignRight = isRightAligned(evt, ctx, talkWorkers)
+    let workerId = evt.worker_id
     if ((evt.type === 'request.progressed' || isToolResult(evt.type)) && evt.request_id) {
       const invocation = callByRequestId[evt.request_id]
-      if (invocation) alignRight = isRightAligned(invocation, ctx, talkWorkers)
+      if (invocation) {
+        alignRight = isRightAligned(invocation, ctx, talkWorkers)
+        // Progress/async replies are published by the executor (workspace),
+        // but belong to the caller's process run; otherwise each callee event
+        // breaks the folded run into alternating fragments.
+        if (invocation.worker_id) workerId = invocation.worker_id
+      }
     }
-    rowFacts.push({ evt, alignRight, showBadge: false, roundUsage: roundUsage.get(evt.trace_id || '') })
+    rowFacts.push({ evt, alignRight, workerId, showBadge: false, roundUsage: roundUsage.get(evt.trace_id || '') })
   }
 
   // Append the live streaming phases after the committed rows. The phase
@@ -582,6 +589,7 @@ export default function TalkRows({ relevantEvents, resolvedQuotes, liveQuotes, r
         rowFacts.push({
           evt,
           alignRight: isRightAligned(evt, ctx, talkWorkers),
+          workerId: evt.worker_id,
           showBadge: false,
           live: { kind, traceId: tr.traceId },
         })
@@ -627,14 +635,14 @@ export default function TalkRows({ relevantEvents, resolvedQuotes, liveQuotes, r
   let lastAvatarId = ''
   for (const i of visibleIdx) {
     const f = rowFacts[i]
-    const shouldShowAvatar = ctx.isReason(f.evt.worker_id) || ctx.isVisible(f.evt.worker_id) || f.evt.worker_id === ctx.humanId || f.alignRight
+    const shouldShowAvatar = ctx.isReason(f.workerId) || ctx.isVisible(f.workerId) || f.workerId === ctx.humanId || f.alignRight
     // No type is exempt from the avatar any more: a request.cancel or an
     // interrupted run is published by the worker that owns the turn, and
     // without its badge the row looked like it belonged to the message above it
     // (the human's abort). The streak check is what keeps one speaker's avatar
     // from repeating.
-    f.showBadge = shouldShowAvatar && f.evt.worker_id !== lastAvatarId
-    if (f.showBadge) lastAvatarId = f.evt.worker_id
+    f.showBadge = shouldShowAvatar && f.workerId !== lastAvatarId
+    if (f.showBadge) lastAvatarId = f.workerId
   }
 
   // Trailing avatar: at the end of every speaker run (the last visible row
@@ -651,7 +659,7 @@ export default function TalkRows({ relevantEvents, resolvedQuotes, liveQuotes, r
       const i = visibleIdx[v]
       const f = rowFacts[i]
       if (f.showBadge) {
-        runAvatar = f.evt.worker_id
+        runAvatar = f.workerId
         runUsage = null // new speaker: reset the run's usage label
       }
       if (f.evt.type === 'reason.response') runUsage = getUsageParts(f.evt, ctx.t)
@@ -752,7 +760,7 @@ export default function TalkRows({ relevantEvents, resolvedQuotes, liveQuotes, r
       case 'request.progressed': {
         const active = !resultsForRows[toolCallId(evt)]
         return (
-          <ProgressRow key={evt.id} evt={evt} callEvt={callByRequestId[toolCallId(evt)]} alignRight={alignRight} showBadge={showBadge} segmented={segmented} divider={divider} open={openToolId === evt.id} active={active} toggleTool={toggleTool} ctx={ctx} />
+          <ProgressRow key={evt.id} evt={evt} workerId={rowFacts[i].workerId} callEvt={callByRequestId[toolCallId(evt)]} alignRight={alignRight} showBadge={showBadge} segmented={segmented} divider={divider} open={openToolId === evt.id} active={active} toggleTool={toggleTool} ctx={ctx} />
         )
       }
       case 'request.completed':
@@ -760,7 +768,7 @@ export default function TalkRows({ relevantEvents, resolvedQuotes, liveQuotes, r
       case 'request.rejected':
       case 'request.canceled':
         return (
-          <AsyncResultRow key={evt.id} evt={evt} callEvt={callByRequestId[toolCallId(evt)]} alignRight={alignRight} showBadge={showBadge} segmented={segmented} divider={divider} open={openToolId === evt.id} toggleTool={toggleTool} ctx={ctx} />
+          <AsyncResultRow key={evt.id} evt={evt} workerId={rowFacts[i].workerId} callEvt={callByRequestId[toolCallId(evt)]} alignRight={alignRight} showBadge={showBadge} segmented={segmented} divider={divider} open={openToolId === evt.id} toggleTool={toggleTool} ctx={ctx} />
         )
       case 'reason.interrupted':
         return <InterruptedRow key={evt.id} evt={evt} ctx={ctx} />

@@ -13,6 +13,11 @@ import { getRoundMeta, isAgentResponseType } from '../../components/talk/talk-ut
 export interface BlockRowFact {
   evt: EventPayload
   alignRight: boolean
+  // The worker the row is attributed to for run folding / avatars. Defaults to
+  // the envelope's worker_id; correlated progress and async results inherit the
+  // caller invocation's worker so a callee's lifecycle event does not split the
+  // surrounding process run.
+  workerId?: string
   // Provisional streaming row (see TalkRows). It participates in folding like
   // its terminal row will, but must not end the preceding run's key: the run
   // keeps its identity while an answer is only streaming and changes once,
@@ -124,15 +129,16 @@ export function buildBlocks(rowFacts: BlockRowFact[], isNested?: (i: number) => 
       blocks.push({ kind: 'row', key: 'row:' + fact.evt.id, rowIndex: i })
       continue
     }
+    const workerId = fact.workerId ?? fact.evt.worker_id
     // A folded run cannot straddle a speaker or side change: its chip shows one
     // badge and one edge. The key is assigned later from the next visible row.
-    if (run && (run.alignRight !== fact.alignRight || run.workerId !== fact.evt.worker_id)) flush()
+    if (run && (run.alignRight !== fact.alignRight || run.workerId !== workerId)) flush()
     if (!run) {
       run = {
         key: '',
         rows: [],
         ids: [],
-        workerId: fact.evt.worker_id,
+        workerId,
         alignRight: fact.alignRight,
         tools: 0,
         thinking: 0,

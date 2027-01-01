@@ -1149,8 +1149,9 @@ function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, usage, in
 // real position in the timeline. It is intentionally separate from the
 // invocation ToolRow: the card can also fold progress via computeToolPartials,
 // but the chronological row preserves when the update arrived.
-function ProgressRowImpl({ evt, callEvt, alignRight, showBadge, segmented, divider, open, active = false, toggleTool, ctx }: {
+function ProgressRowImpl({ evt, workerId, callEvt, alignRight, showBadge, segmented, divider, open, active = false, toggleTool, ctx }: {
   evt: EventPayload
+  workerId: string
   callEvt?: EventPayload
   alignRight: boolean
   showBadge: boolean
@@ -1203,7 +1204,7 @@ function ProgressRowImpl({ evt, callEvt, alignRight, showBadge, segmented, divid
   const sepColor = dark ? 'rgba(128,128,128,0.2)' : 'rgba(128,128,128,0.15)'
   return (
     <div key={evt.id} data-evt-id={evt.id} style={outerStyle}>
-      <RowBadge ctx={ctx} workerId={evt.worker_id} showBadge={showBadge} alignRight={alignRight} extraPad />
+      <RowBadge ctx={ctx} workerId={workerId} showBadge={showBadge} alignRight={alignRight} extraPad />
       <div data-block="" data-request-progress={evt.request_id || ''} style={cardStyle}>
         <div onClick={() => toggleTool(evt.id)} style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, cursor: 'pointer', userSelect: 'none' }}>
           <span style={{ width: 8, height: 8, borderRadius: 4, background: colors.accent, flexShrink: 0, opacity: 0.6 }} />
@@ -1230,8 +1231,9 @@ function ProgressRowImpl({ evt, callEvt, alignRight, showBadge, segmented, divid
 // AsyncResultRow is the standalone terminal event for an async invocation,
 // rendered at the completion's real timestamp while the same event still pairs
 // into its invocation card through request_id.
-function AsyncResultRowImpl({ evt, callEvt, alignRight, showBadge, segmented, divider, open, toggleTool, ctx }: {
+function AsyncResultRowImpl({ evt, workerId, callEvt, alignRight, showBadge, segmented, divider, open, toggleTool, ctx }: {
   evt: EventPayload
+  workerId: string
   callEvt?: EventPayload
   alignRight: boolean
   showBadge: boolean
@@ -1270,7 +1272,7 @@ function AsyncResultRowImpl({ evt, callEvt, alignRight, showBadge, segmented, di
   const sepColor = dark ? 'rgba(128,128,128,0.2)' : 'rgba(128,128,128,0.15)'
   return (
     <div key={evt.id} data-evt-id={evt.id} style={outerStyle}>
-      <RowBadge ctx={ctx} workerId={evt.worker_id} showBadge={showBadge} alignRight={alignRight} extraPad />
+      <RowBadge ctx={ctx} workerId={workerId} showBadge={showBadge} alignRight={alignRight} extraPad />
       <div data-block="" data-async-result={evt.request_id || ''} style={cardStyle}>
         <div onClick={() => toggleTool(evt.id)} style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, cursor: 'pointer', userSelect: 'none' }}>
           <span style={{ width: 8, height: 8, borderRadius: 4, background: statusColor, flexShrink: 0, opacity: 0.5 }} />
@@ -1499,13 +1501,13 @@ const MemoToolRow = memo(ToolRowImpl,
 )
 const MemoProgressRow = memo(ProgressRowImpl,
   (p, n) =>
-    p.evt === n.evt && p.callEvt === n.callEvt && p.alignRight === n.alignRight &&
+    p.evt === n.evt && p.workerId === n.workerId && p.callEvt === n.callEvt && p.alignRight === n.alignRight &&
     p.showBadge === n.showBadge && p.segmented === n.segmented && p.divider === n.divider &&
     p.open === n.open && p.active === n.active && p.toggleTool === n.toggleTool && p.ctx === n.ctx,
 )
 const MemoAsyncResultRow = memo(AsyncResultRowImpl,
   (p, n) =>
-    p.evt === n.evt && p.callEvt === n.callEvt && p.alignRight === n.alignRight &&
+    p.evt === n.evt && p.workerId === n.workerId && p.callEvt === n.callEvt && p.alignRight === n.alignRight &&
     p.showBadge === n.showBadge && p.segmented === n.segmented && p.divider === n.divider &&
     p.open === n.open && p.toggleTool === n.toggleTool && p.ctx === n.ctx,
 )
