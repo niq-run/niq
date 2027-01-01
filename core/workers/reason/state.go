@@ -76,6 +76,9 @@ type pendingWork struct {
 type roundState struct {
 	isReasoning  bool
 	cancelReason context.CancelFunc
+	// roundAttemptID identifies the current outbound reasoning attempt; the
+	// completion event must match it before mutating state.
+	roundAttemptID string
 
 	roundCursor        int
 	roundGen           uint64

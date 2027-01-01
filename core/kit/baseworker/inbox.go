@@ -32,6 +32,15 @@ type Inbox struct {
 	deliveries <-chan coreworker.Delivery
 }
 
+// SubmitInternal enqueues a local-only internal event into this activation's
+// mailbox self-inbound stream.
+func (in *Inbox) SubmitInternal(ctx context.Context, evt coreworker.InternalEvent) error {
+	if in == nil || in.mb == nil {
+		return fmt.Errorf("baseworker: no mailbox")
+	}
+	return in.mb.SubmitInternal(ctx, evt)
+}
+
 // Ack marks the delivery processed and releases the next queued event.
 func (in *Inbox) Ack(seq uint64) {
 	if in != nil && in.mb != nil {
@@ -144,6 +153,41 @@ func (w *BaseWorker) Subscribe(ctx context.Context, patterns []event.EventPatter
 	return in.Subscribe(ctx, patterns)
 }
 
+// SubmitInternal enqueues a local-only internal event into the current
+// activation's mailbox. It fails when no activation inbox is open.
+func (w *BaseWorker) SubmitInternal(ctx context.Context, evt coreworker.InternalEvent) error {
+	b := w.bus()
+	b.mu.Lock()
+	in := b.inbox
+	b.mu.Unlock()
+	if in == nil {
+		return fmt.Errorf("baseworker: %s has no open inbox", w.ID())
+	}
+	return in.SubmitInternal(ctx, evt)
+}
+
+// ServeDeliveries consumes raw deliveries until the stream closes or ctx is
+// done. The handler is responsible for external event restore gates and for
+// dispatch of internal events; Ack is still issued only after the handler
+// returns.
+func (w *BaseWorker) ServeDeliveries(ctx context.Context, in *Inbox, handle func(context.Context, coreworker.Delivery)) {
+	if in == nil {
+		return
+	}
+	for {
+		select {
+		case d, ok := <-in.deliveries:
+			if !ok {
+				return
+			}
+			handle(ctx, d)
+			in.Ack(d.Seq)
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
 // ServeInbox consumes deliveries, applies the lazy-restore gate, invokes
 // handle synchronously and acknowledges only after the handler returns.
 func (w *BaseWorker) ServeInbox(ctx context.Context, in *Inbox, handle func(context.Context, event.Event)) {
@@ -156,7 +200,7 @@ func (w *BaseWorker) ServeInbox(ctx context.Context, in *Inbox, handle func(cont
 			if !ok {
 				return
 			}
-			if w.PrepareEvent(d.Event) {
+			if d.Internal == nil && w.PrepareEvent(d.Event) {
 				handle(ctx, d.Event)
 			}
 			in.Ack(d.Seq)

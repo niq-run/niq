@@ -7,11 +7,35 @@ import (
 	"github.com/niq-run/niq/core/itfs/event"
 )
 
-// Delivery is one routed event handed to a worker through its Mailbox.
+// InternalEvent is a local-only event produced by an activation's own async
+// executor (for example a reasoning or compaction completion). It enters the
+// worker through the same mailbox delivery stream as bus events, but is never
+// routed on the bus, persisted in event history, or subject to bus ACLs.
+type InternalEvent struct {
+	// Kind names the internal event type (for example "reason.completed").
+	Kind string `json:"kind"`
+	// ActivationID rejects late events produced by an older activation.
+	ActivationID uint64 `json:"activation_id,omitempty"`
+	// AttemptID correlates the event with the outbound operation that produced it.
+	AttemptID string `json:"attempt_id,omitempty"`
+	// Correlation optionally carries trace/round metadata.
+	Correlation string `json:"correlation,omitempty"`
+	// BestEffort marks ephemeral progress events that may be dropped under
+	// backpressure. Reliable completions leave this false.
+	BestEffort bool `json:"best_effort,omitempty"`
+	// Payload is the self-contained result/progress value.
+	Payload any `json:"payload,omitempty"`
+}
+
+// Delivery is one routed event handed to a worker through its Mailbox. Exactly
+// one of Event or Internal is set.
 type Delivery struct {
-	// Event is the delivered event. The mailbox has already filtered events
-	// whose ExpiresAt is in the past; a worker may re-check before applying it.
-	Event event.Event `json:"event"`
+	// Event is the delivered external event. The mailbox has already filtered
+	// events whose ExpiresAt is in the past; a worker may re-check before applying it.
+	Event event.Event `json:"event,omitempty"`
+	// Internal is a local activation event produced by the worker's own async
+	// executor. It has no bus envelope and is not persisted.
+	Internal *InternalEvent `json:"internal,omitempty"`
 	// Seq is a per-mailbox monotonically increasing sequence number used by
 	// Ack. It is local to the mailbox and has no meaning on the bus.
 	Seq uint64 `json:"seq"`
@@ -47,6 +71,12 @@ type Mailbox interface {
 	// it is not sent on the bus, does not imply redelivery or an offset, and
 	// acknowledging an unknown or already-acknowledged seq is ignored.
 	Ack(seq uint64)
+
+	// SubmitInternal enqueues a local-only internal event into the same delivery
+	// stream. BestEffort events may be dropped under backpressure; reliable
+	// completions use reserved capacity and return an error when the mailbox is
+	// closed or the context is done.
+	SubmitInternal(ctx context.Context, evt InternalEvent) error
 
 	// Subscribe replaces the worker's runtime subscription list (its attention).
 	// The runtime validates that every pattern is covered by the identity's

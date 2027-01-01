@@ -7,6 +7,7 @@ package mailbox
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"sync"
@@ -26,6 +27,13 @@ const DefaultCapacity = 64
 // a request is dropped because the mailbox is full.
 const DefaultRejectTimeout = 2 * time.Second
 
+// DefaultInternalReserve is extra capacity reserved for reliable self-inbound
+// completions so external backpressure cannot drop them.
+const DefaultInternalReserve = 8
+
+// ErrClosed is returned by SubmitInternal after the mailbox has closed.
+var ErrClosed = errors.New("mailbox: closed")
+
 // ErrConfigUnavailable reports that no declaration patcher was wired, so
 // Subscribe cannot persist the runtime subscription list. It is the shared
 // contract error from core/itfs/worker, re-exported for mailbox callers.
@@ -38,9 +46,12 @@ type Config struct {
 	// Channel is the activation's bus channel. Required. The mailbox receives
 	// events from it and sends rejection replies through it; Close closes it.
 	Channel corebus.WorkerSideChannel
-	// Capacity is the maximum number of events held by the mailbox, including
-	// the in-flight delivery. Zero means DefaultCapacity.
+	// Capacity is the maximum number of external events held by the mailbox,
+	// including the in-flight delivery. Zero means DefaultCapacity.
 	Capacity int
+	// InternalReserve is additional queue capacity reserved for reliable
+	// internal completions. Zero means DefaultInternalReserve.
+	InternalReserve int
 	// Now supplies the clock used for ExpiresAt filtering. Nil means time.Now.
 	Now func() time.Time
 	// Patcher persists runtime subscription changes. Nil makes Subscribe return
@@ -55,13 +66,14 @@ type Config struct {
 
 // Mailbox is the concrete worker.Mailbox implementation.
 type Mailbox struct {
-	workerID      string
-	ch            corebus.WorkerSideChannel
-	capacity      int
-	now           func() time.Time
-	patcher       worker.ConfigPatcher
-	rejectTimeout time.Duration
-	logf          func(string, ...any)
+	workerID        string
+	ch              corebus.WorkerSideChannel
+	capacity        int
+	internalReserve int
+	now             func() time.Time
+	patcher         worker.ConfigPatcher
+	rejectTimeout   time.Duration
+	logf            func(string, ...any)
 
 	rawCh <-chan event.Event
 	out   chan worker.Delivery
@@ -72,6 +84,7 @@ type Mailbox struct {
 	closeErr    error
 	wake        chan struct{}
 	ackWake     chan struct{}
+	stateCh     chan struct{}
 	wg          sync.WaitGroup
 	recvCancel  context.CancelFunc
 
@@ -91,6 +104,7 @@ type Mailbox struct {
 
 type queuedEvent struct {
 	evt        event.Event
+	internal   *worker.InternalEvent
 	receivedAt time.Time
 }
 
@@ -111,6 +125,9 @@ func New(cfg Config) (*Mailbox, error) {
 	if cfg.RejectTimeout <= 0 {
 		cfg.RejectTimeout = DefaultRejectTimeout
 	}
+	if cfg.InternalReserve <= 0 {
+		cfg.InternalReserve = DefaultInternalReserve
+	}
 	if cfg.Logf == nil {
 		cfg.Logf = log.Printf
 	}
@@ -127,19 +144,21 @@ func New(cfg Config) (*Mailbox, error) {
 	}
 
 	m := &Mailbox{
-		workerID:      cfg.WorkerID,
-		ch:            cfg.Channel,
-		capacity:      cfg.Capacity,
-		now:           cfg.Now,
-		patcher:       cfg.Patcher,
-		rejectTimeout: cfg.RejectTimeout,
-		logf:          cfg.Logf,
-		rawCh:         rawCh,
-		out:           make(chan worker.Delivery),
-		stopCh:        make(chan struct{}),
-		wake:          make(chan struct{}, 1),
-		ackWake:       make(chan struct{}, 1),
-		recvCancel:    cancel,
+		workerID:        cfg.WorkerID,
+		ch:              cfg.Channel,
+		capacity:        cfg.Capacity,
+		internalReserve: cfg.InternalReserve,
+		now:             cfg.Now,
+		patcher:         cfg.Patcher,
+		rejectTimeout:   cfg.RejectTimeout,
+		logf:            cfg.Logf,
+		rawCh:           rawCh,
+		out:             make(chan worker.Delivery),
+		stopCh:          make(chan struct{}),
+		wake:            make(chan struct{}, 1),
+		ackWake:         make(chan struct{}, 1),
+		stateCh:         make(chan struct{}),
+		recvCancel:      cancel,
 	}
 	m.wg.Add(2)
 	go m.pump()
@@ -189,6 +208,7 @@ func (m *Mailbox) Ack(seq uint64) {
 		m.inFlight = false
 		m.inFlightSeq = 0
 		released = true
+		m.notifyLocked()
 	}
 	m.mu.Unlock()
 	if released {
@@ -229,6 +249,66 @@ func (m *Mailbox) Dropped() (expired, full uint64) {
 	return m.droppedExpired.Load(), m.droppedFull.Load()
 }
 
+// SubmitInternal enqueues a local-only internal event. Reliable completions
+// (BestEffort=false) may use the reserved capacity and wait for space with ctx;
+// progress events (BestEffort=true) use the external budget and are dropped
+// when full without failing the caller.
+func (m *Mailbox) SubmitInternal(ctx context.Context, evt worker.InternalEvent) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		m.mu.Lock()
+		if m.closed {
+			m.mu.Unlock()
+			return ErrClosed
+		}
+		inFlight := 0
+		if m.inFlight {
+			inFlight = 1
+		}
+		limit := m.capacity + m.internalReserve
+		if evt.BestEffort {
+			limit = m.capacity
+		}
+		if len(m.queue)+inFlight >= limit {
+			if evt.BestEffort {
+				m.droppedFull.Add(1)
+				m.mu.Unlock()
+				return nil
+			}
+			ch := m.stateCh
+			m.mu.Unlock()
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-m.stopCh:
+				return ErrClosed
+			case <-ch:
+			}
+			continue
+		}
+		cp := evt
+		m.queue = append(m.queue, queuedEvent{internal: &cp, receivedAt: m.now()})
+		m.notifyLocked()
+		m.mu.Unlock()
+		m.signalWake()
+		return nil
+	}
+}
+
+// notifyLocked broadcasts a state change to waiters. Caller holds m.mu.
+func (m *Mailbox) notifyLocked() {
+	if m.stateCh == nil {
+		return
+	}
+	close(m.stateCh)
+	m.stateCh = make(chan struct{})
+}
+
 // Close stops the pump and delivery loop, closes the injected channel and
 // closes the delivery stream. It is idempotent.
 func (m *Mailbox) Close() error {
@@ -241,6 +321,7 @@ func (m *Mailbox) Close() error {
 func (m *Mailbox) stop() {
 	m.mu.Lock()
 	m.closed = true
+	m.notifyLocked()
 	m.mu.Unlock()
 	m.stopOnce.Do(func() {
 		m.recvCancel()
@@ -289,6 +370,7 @@ func (m *Mailbox) accept(evt event.Event) {
 		return
 	}
 	m.queue = append(m.queue, queuedEvent{evt: evt, receivedAt: now})
+	m.notifyLocked()
 	m.mu.Unlock()
 	m.signalWake()
 }
@@ -318,9 +400,10 @@ func (m *Mailbox) deliver() {
 		m.inFlight = true
 		m.inFlightSeq = seq
 		done := m.consumerDone
+		m.notifyLocked()
 		m.mu.Unlock()
 
-		d := worker.Delivery{Event: item.evt, Seq: seq, ReceivedAt: item.receivedAt}
+		d := worker.Delivery{Event: item.evt, Internal: item.internal, Seq: seq, ReceivedAt: item.receivedAt}
 		select {
 		case m.out <- d:
 		case <-m.stopCh:

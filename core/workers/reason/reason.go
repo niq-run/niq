@@ -5,7 +5,6 @@ package reason
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -14,34 +13,19 @@ import (
 
 	"github.com/niq-run/niq/core/itfs/event"
 	llm "github.com/niq-run/niq/core/itfs/llm"
+	coreworker "github.com/niq-run/niq/core/itfs/worker"
 	"github.com/niq-run/niq/core/kit/helper"
 	"github.com/niq-run/niq/core/workers/reason/requesttracker"
 	"github.com/niq-run/niq/core/workers/reason/transcript"
 )
 
-// reason runs one reasoning round. It is spawned by tryReason (the only
-// caller) on its own goroutine.
-//
-// The three context arguments have distinct jobs:
-//
-//   - ctx is the WAKE/FINALIZE context: passed in from tryReason's caller (the
-//     watch loop's run context, an endRoundLocked re-entry, or the compaction
-//     wake). It is handed to endRoundLocked / tryReason at the round's exit so
-//     the next gate evaluation lives under the same run context, and to
-//     handlers that broadcast / schedule outside the round's cancellation.
-//   - reasonCtx is the ROUND context: derived in tryReason at open and stored
-//     as cancelReason before this goroutine starts. It parents the LLM call
-//     and the stream (abort/interrupt cancel it), so a cancellation at any
-//     point — including before prepareReasoning — stops the request.
-//   - cancel is reasonCtx's CancelFunc (installed in tryReason and cleared from
-//     cancelReason by the exit paths); deferred here to release the context
-//     once the round has fully unwound (calling it twice is harmless).
+// reason is the synchronous compatibility entry for direct tests/embedded
+// callers. Production tryReason uses prepareAndLaunchReason: stateful prep runs
+// in process, executeReasonTask performs I/O only, and its result returns via
+// mailbox self-inbound to processInternal. This helper runs the same task and
+// feeds the result directly into processInternal on the calling goroutine.
 func (w *BaseReasonWorker) reason(ctx context.Context, reasonCtx context.Context, cancel context.CancelFunc) {
 	defer cancel()
-	// The round owns its cancelable context from the moment it opens
-	// (tryReason installs cancelReason before spawning this goroutine). An
-	// abort/interrupt that lands in this window cancels reasonCtx before the
-	// request is built: never send it — close the round as interrupted.
 	if reasonCtx.Err() != nil {
 		w.mu.Lock()
 		traceID := w.currentTraceID
@@ -49,64 +33,27 @@ func (w *BaseReasonWorker) reason(ctx context.Context, reasonCtx context.Context
 		w.finishCanceledBeforeStart(ctx, traceID)
 		return
 	}
-
-	// Phase 1: Setup (lock). Park leftover tools, snapshot state, build request.
-	// A nil request means prepareReasoning handled a context-window overflow
-	// before sending (it requested compression or ended the round with a clear
-	// error); there is nothing to stream.
 	traceID, req := w.prepareReasoning()
 	if req == nil {
 		return
 	}
-	// An abort may have landed while prepareReasoning held the lock (so the
-	// handler waited), canceling reasonCtx before we got here. Do not send.
 	if reasonCtx.Err() != nil {
 		w.finishCanceledBeforeStart(ctx, traceID)
 		return
 	}
-
-	// Phase 2: Streaming LLM call.
 	w.broadcastReasonStart(traceID)
-
-	// Wall-clock timing of the LLM request, measured from just before the call
-	// is issued to the moment the final message lands. It rides on the round's
-	// reason.response meta so consumers can render latency and TTFT.
-	start := time.Now()
-	stream, err := w.openStream(reasonCtx, req, traceID)
-	if err != nil {
-		w.handleStreamStartError(ctx, reasonCtx, traceID, err)
-		return
-	}
-
-	outcome := w.consumeStream(reasonCtx, stream, traceID, start)
-
-	// Phase 3: State update (lock).
 	w.mu.Lock()
-	w.cancelReason = nil
-
-	if outcome.interrupted {
-		w.finishInterrupted(ctx, traceID, outcome)
-		return
-	}
-	if outcome.streamErr != nil {
-		// A stream error is retryable only when no content was streamed yet
-		// (ttft == 0): once deltas went out, the UI already showed partial
-		// text that a re-run would duplicate, and the transcript does not
-		// retain that partial.
-		retryable := outcome.ttft == 0 && retryableFailure(outcome.streamErr)
-		w.broadcastErrorAndEnd(ctx, traceID, outcome.streamErr, retryable)
-		return
-	}
-
-	finalMsg, err := w.finalMessage(stream)
-	if err != nil {
-		w.broadcastErrorAndEnd(ctx, traceID, err, retryableFailure(err))
-		return
-	}
-	w.finishReasoning(ctx, traceID, finalMsg, roundTiming{
-		duration: time.Since(start),
-		ttft:     outcome.ttft,
-		thinking: outcome.thinking,
+	attemptID := w.roundAttemptID
+	actID := w.activationID
+	w.mu.Unlock()
+	input := w.reasonTaskInput(req, traceID, attemptID)
+	res := executeReasonTask(reasonCtx, input)
+	w.processInternal(ctx, coreworker.InternalEvent{
+		Kind:         internalReasonCompleted,
+		ActivationID: actID,
+		AttemptID:    attemptID,
+		Correlation:  traceID,
+		Payload:      res,
 	})
 }
 
@@ -412,27 +359,6 @@ func sanitizeImages(msgs []llm.Message) []llm.Message {
 	return out
 }
 
-// openStream starts the LLM stream, retrying on transient errors. Error
-// policy (what to retry, and what recovery to schedule for a terminal error)
-// lives in llmerror.go.
-func (w *BaseReasonWorker) openStream(reasonCtx context.Context, req *llm.CompletionRequest, traceID string) (*llm.EventStream, error) {
-	var stream *llm.EventStream
-	err := retry(reasonCtx, 5, func() (bool, error) {
-		client, buildErr := w.newClient()
-		if buildErr != nil {
-			return w.decideLLMError(reasonCtx, traceID, buildErr)
-		}
-		s, callErr := client.CompleteStream(reasonCtx, req)
-		if callErr == nil {
-			stream = s
-			w.resetRateLimitBackoff()
-			return false, nil
-		}
-		return w.decideLLMError(reasonCtx, traceID, callErr)
-	})
-	return stream, err
-}
-
 // renderTranscriptLocked returns the current transcript for a caller that is
 // NOT holding w.mu. It takes the lock itself: Render() is only safe under the
 // mutex (transcripts are passive; the caller serializes access), so callers
@@ -495,7 +421,7 @@ type roundTiming struct {
 // delta events, until the stream ends or the reasoning is interrupted. On
 // interruption it drains the stream and preserves any partial content
 // into the transcript so the next reasoning can continue from it.
-func (w *BaseReasonWorker) consumeStream(reasonCtx context.Context, stream *llm.EventStream, traceID string, start time.Time) streamOutcome {
+func consumeStreamTask(reasonCtx context.Context, stream *llm.EventStream, start time.Time, emit func(thinking, text string)) streamOutcome {
 	var (
 		thinkingBuf     strings.Builder
 		textBuf         strings.Builder
@@ -505,30 +431,27 @@ func (w *BaseReasonWorker) consumeStream(reasonCtx context.Context, stream *llm.
 		ttft            time.Duration
 		thinkingSpan    time.Duration
 	)
-	// recordTTFT stamps the first-token delay once, on whichever delta arrives
-	// first. Wall-clock is measured from the request start passed in by the
-	// caller, so connection/queueing latency is included.
 	recordTTFT := func() {
 		if ttft == 0 {
 			ttft = time.Since(start)
 		}
 	}
 
-	// Deltas are huddled into periodic batch events, so the webui streams live
-	// text in coarse chunks rather than per-token. 3s keeps the back-and-forth
-	// between the reason worker and the UI low while still feeling live for a
-	// human reading the output; flush cadence is the only "sync" here.
 	const batchInterval = 3 * time.Second
 	ticker := time.NewTicker(batchInterval)
 	defer ticker.Stop()
 
 	flushBatches := func() {
 		if thinkingBuf.Len() > 0 {
-			w.broadcastThinkingDelta(thinkingBuf.String(), traceID)
+			if emit != nil {
+				emit(thinkingBuf.String(), "")
+			}
 			thinkingBuf.Reset()
 		}
 		if textBuf.Len() > 0 {
-			w.broadcastTextDelta(textBuf.String(), traceID)
+			if emit != nil {
+				emit("", textBuf.String())
+			}
 			textBuf.Reset()
 		}
 	}
@@ -539,8 +462,6 @@ func (w *BaseReasonWorker) consumeStream(reasonCtx context.Context, stream *llm.
 	for !streamDone {
 		select {
 		case <-reasonCtx.Done():
-			// Interrupted: abort or new input preempted the reasoning. Save
-			// accumulated content before flushing (flush resets buffers).
 			interrupted = true
 			partialThinking = thinkingBuf.String()
 			partialText = textBuf.String()
@@ -548,53 +469,26 @@ func (w *BaseReasonWorker) consumeStream(reasonCtx context.Context, stream *llm.
 			stream.Drain(drainCtx)
 			drainCancel()
 			flushBatches()
-			// Preserve partial content to the working context.
-			if partialThinking != "" || partialText != "" {
-				var blocks []llm.ContentBlock
-				if partialThinking != "" {
-					blocks = append(blocks, llm.ContentBlock{Type: llm.ContentThinking, Text: partialThinking})
-				}
-				if partialText != "" {
-					blocks = append(blocks, llm.ContentBlock{Type: llm.ContentText, Text: partialText})
-				}
-				w.mu.Lock()
-				// The partial output was produced from the round's snapshot;
-				// anchor it before anything that arrived while it streamed.
-				w.transcript.Apply(transcript.PartialOutputPatch{
-					Message: llm.Message{
-						Role:       llm.RoleAssistant,
-						Content:    blocks,
-						StopReason: "interrupted",
-					},
-					Before: w.roundInsertAt(),
-				})
-				w.mu.Unlock()
-			}
 			streamDone = true
 
 		case <-ticker.C:
-			// Interval elapsed (3s): flush accumulated deltas as batch events.
 			flushBatches()
 
 		case evt, ok := <-stream.C():
 			if !ok {
-				// Stream exhausted: flush remaining content, then get final message.
 				flushBatches()
 				streamDone = true
 				break
 			}
 			switch e := evt.(type) {
 			case llm.EventThinkingDelta:
-				// Thinking delta: accumulate for batch flush.
 				recordTTFT()
 				thinkingSpan = time.Since(start)
 				thinkingBuf.WriteString(e.Delta)
 			case llm.EventTextDelta:
-				// Text delta: accumulate for batch flush.
 				recordTTFT()
 				textBuf.WriteString(e.Delta)
 			case llm.EventError:
-				// Stream error: flush what we have, surface in Phase 3.
 				streamErr = e.Err
 				flushBatches()
 				streamDone = true
@@ -612,6 +506,20 @@ func (w *BaseReasonWorker) consumeStream(reasonCtx context.Context, stream *llm.
 	}
 }
 
+// consumeStream is the direct/synchronous compatibility helper used by tests
+// and embedded callers; production runners use consumeStreamTask with a
+// self-inbound progress emitter so state mutation stays in process.
+func (w *BaseReasonWorker) consumeStream(reasonCtx context.Context, stream *llm.EventStream, traceID string, start time.Time) streamOutcome {
+	return consumeStreamTask(reasonCtx, stream, start, func(thinking, text string) {
+		if thinking != "" {
+			w.broadcastThinkingDelta(thinking, traceID)
+		}
+		if text != "" {
+			w.broadcastTextDelta(text, traceID)
+		}
+	})
+}
+
 // finalMessage retrieves the final message from a completed stream.
 //
 // The 5s timeout is a hang-guard, not a normal path: End/Abort always populate
@@ -619,50 +527,14 @@ func (w *BaseReasonWorker) consumeStream(reasonCtx context.Context, stream *llm.
 // the stream is exhausted Result returns immediately. The bound only matters if
 // a provider ends a stream without delivering a final message — it turns that
 // into an error instead of hanging the reasoning goroutine forever.
-func (w *BaseReasonWorker) finalMessage(stream *llm.EventStream) (llm.Message, error) {
+func finalMessageFromStream(stream *llm.EventStream) (llm.Message, error) {
 	resultCtx, resultCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer resultCancel()
 	return stream.Result(resultCtx)
 }
 
-// handleStreamStartError handles a failure to open the LLM stream. If the
-// request was interrupted (abort or new input preempted the reasoning), it
-// broadcasts the interrupted lifecycle quietly; otherwise it surfaces the error.
-// ctx is the wake/finalize context (handed to endRoundLocked); reasonCtx is the
-// round's cancelable context — its Err() tells an interruption from a failure.
-// Expects w.mu to be held.
-func (w *BaseReasonWorker) handleStreamStartError(ctx context.Context, reasonCtx context.Context, traceID string, err error) {
-	w.mu.Lock()
-	w.cancelReason = nil
-
-	if errors.Is(err, errRateLimitBackoff) {
-		// scheduleRateLimitBackoff already armed the retry timer; end the round
-		// quietly (endRoundLocked records lastAttempt=rate_limited). The timer's
-		// worker.retry (or a user retry / new input) triggers the next attempt —
-		// no tryReason. retryable=true rides on the end event so a client can
-		// offer the same "retry now" action while the backoff waits.
-		w.broadcastReasonEndMeta(traceID, StopReasonRateLimited, nil, map[string]any{"retryable": true})
-		w.endRoundLocked(ctx, false, attemptRateLimited, true)
-		return
-	}
-
-	if errors.Is(err, errCompactionDeferred) {
-		// The context overflowed and a compaction took over. End the round
-		// quietly as "compacting": the compaction's completion wakes the worker
-		// on the shrunk transcript. Scheduling a round here would only send the
-		// same over-length request again.
-		w.broadcastReasonEnd(traceID, StopReasonCompacting, nil)
-		w.endRoundLocked(ctx, false, attemptCompacting, false)
-		return
-	}
-
-	if reasonCtx.Err() != nil {
-		log.Printf("[reason %s] reasoning interrupted", w.ID())
-		w.finishInterruptedLocked(ctx, traceID, string(w.interruptReason), "")
-		return
-	}
-
-	w.broadcastErrorAndEnd(ctx, traceID, err, retryableFailure(err))
+func (w *BaseReasonWorker) finalMessage(stream *llm.EventStream) (llm.Message, error) {
+	return finalMessageFromStream(stream)
 }
 
 // finishInterruptedLocked closes a round that was canceled (abort or interrupt
@@ -695,13 +567,6 @@ func (w *BaseReasonWorker) finishCanceledBeforeStart(ctx context.Context, traceI
 	w.cancelReason = nil
 	w.broadcastReasonStart(traceID)
 	w.finishInterruptedLocked(ctx, traceID, string(w.interruptReason), "")
-}
-
-// finishInterrupted closes a round canceled mid-stream, preserving the partial
-// output the transcript already holds. Expects w.mu to be held; unlocks it and
-// calls tryReason before returning.
-func (w *BaseReasonWorker) finishInterrupted(ctx context.Context, traceID string, out streamOutcome) {
-	w.finishInterruptedLocked(ctx, traceID, string(w.interruptReason), out.partialThinking+out.partialText)
 }
 
 // finishReasoning completes a successful reasoning: records the final

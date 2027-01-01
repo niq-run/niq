@@ -360,3 +360,76 @@ func TestIdleTracksQueueAndInFlight(t *testing.T) {
 		t.Fatal("dropping an expired event made the mailbox non-idle")
 	}
 }
+
+func TestSubmitInternalUsesReserveWhenExternalFull(t *testing.T) {
+	ch := newFakeChannel(8)
+	m, err := New(Config{WorkerID: "w", Channel: ch, Capacity: 1, InternalReserve: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	deliveries, err := m.Receive(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ch.in <- event.New("external", "a", nil)
+	first := recvWithin(t, deliveries)
+	if first.Event.Type != "external" {
+		t.Fatalf("first = %+v, want external", first)
+	}
+	// External capacity is full (one in-flight) and further external traffic is
+	// dropped, but a reliable internal completion still enters via reserve.
+	ch.in <- event.New("external-dropped", "a", nil)
+	if err := m.SubmitInternal(context.Background(), worker.InternalEvent{
+		Kind: "test.completed", AttemptID: "a1", Payload: "ok",
+	}); err != nil {
+		t.Fatalf("SubmitInternal: %v", err)
+	}
+	m.Ack(first.Seq)
+	second := recvWithin(t, deliveries)
+	if second.Internal == nil || second.Internal.Kind != "test.completed" || second.Internal.AttemptID != "a1" {
+		t.Fatalf("second = %+v, want internal completion", second)
+	}
+	m.Ack(second.Seq)
+}
+
+func TestSubmitInternalBestEffortMayDropWhenFull(t *testing.T) {
+	ch := newFakeChannel(8)
+	m, err := New(Config{WorkerID: "w", Channel: ch, Capacity: 1, InternalReserve: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	deliveries, _ := m.Receive(context.Background())
+	ch.in <- event.New("external", "a", nil)
+	first := recvWithin(t, deliveries)
+	if err := m.SubmitInternal(context.Background(), worker.InternalEvent{
+		Kind: "progress", AttemptID: "a1", BestEffort: true,
+	}); err != nil {
+		t.Fatalf("best-effort SubmitInternal: %v", err)
+	}
+	m.Ack(first.Seq)
+	// The dropped progress must not produce a delivery; closing the mailbox
+	// makes the absence observable.
+	if err := m.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if d, ok := <-deliveries; ok {
+		t.Fatalf("unexpected delivery after dropped progress: %+v", d)
+	}
+}
+
+func TestSubmitInternalAfterCloseReturnsClosed(t *testing.T) {
+	ch := newFakeChannel(1)
+	m, err := New(Config{WorkerID: "w", Channel: ch})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.SubmitInternal(context.Background(), worker.InternalEvent{Kind: "late"}); !errors.Is(err, ErrClosed) {
+		t.Fatalf("SubmitInternal after Close = %v, want ErrClosed", err)
+	}
+}

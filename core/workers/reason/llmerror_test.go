@@ -89,33 +89,23 @@ func TestScheduleRateLimitBackoff(t *testing.T) {
 	}
 }
 
-func TestDecideLLMError(t *testing.T) {
-	ch := newTestChannel()
-	w := newTestWorker(nil, ch)
-	ctx := context.Background()
-
+func TestClassifyLLMErrorRetry(t *testing.T) {
 	cases := []struct {
-		name         string
-		err          *llm.LLMError
-		wantRetry    bool
-		wantCompress bool
+		name      string
+		err       *llm.LLMError
+		wantRetry bool
 	}{
-		{"rate limit schedules backoff", &llm.LLMError{Type: llm.ErrorRateLimit, Message: "429"}, false, false},
-		{"context length compresses", &llm.LLMError{Type: llm.ErrorContextLength, Message: "over limit"}, false, true},
-		{"bad request fails", &llm.LLMError{Type: llm.ErrorBadRequest, Message: "bad"}, false, false},
-		{"auth fails", &llm.LLMError{Type: llm.ErrorAuthFailed, Message: "no key"}, false, false},
-		{"timeout retries", &llm.LLMError{Type: llm.ErrorTimeout, Message: "slow"}, true, false},
+		{"rate limit is terminal at executor", &llm.LLMError{Type: llm.ErrorRateLimit, Message: "429"}, false},
+		{"context length is terminal at executor", &llm.LLMError{Type: llm.ErrorContextLength, Message: "over limit"}, false},
+		{"bad request fails", &llm.LLMError{Type: llm.ErrorBadRequest, Message: "bad"}, false},
+		{"auth fails", &llm.LLMError{Type: llm.ErrorAuthFailed, Message: "no key"}, false},
+		{"timeout retries", &llm.LLMError{Type: llm.ErrorTimeout, Message: "slow"}, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			before := len(ch.eventsOf(TypeContextCompress))
-			retry, _ := w.decideLLMError(ctx, "tr", tc.err)
+			retry, _ := classifyLLMErrorRetry(tc.err)
 			if retry != tc.wantRetry {
 				t.Fatalf("retry=%v, want %v", retry, tc.wantRetry)
-			}
-			gotCompress := len(ch.eventsOf(TypeContextCompress)) > before
-			if gotCompress != tc.wantCompress {
-				t.Fatalf("compress=%v, want %v", gotCompress, tc.wantCompress)
 			}
 		})
 	}

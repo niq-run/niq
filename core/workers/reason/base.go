@@ -21,13 +21,15 @@
 // out. The transcript is its only semantic state; everything else is a wait for
 // something the worker sent, a scheduling latch, or configuration.
 //
-// There are two entry points into asynchronous work, and both have the same
-// shape (read the transcript, call a model, write it back, hand control back to
-// the main line): a round, decided by tryReason, and a maintenance operation
-// such as compaction, decided by its own trigger and single-flight. Handlers
-// never call the reasoning model and never start a round; only tryReason opens
-// a round, only reason calls the LLM, and every exit path closes the round
-// through endRoundLocked. See README.md ("The model") for the invariants.
+// There are two long-running outbound actions, and both follow the unified
+// actor model: process prepares immutable input and starts a pure executor;
+// the executor never mutates worker state and returns a result through
+// self-inbound; process validates AttemptID/activation and applies the state
+// change. One action is a reasoning round (decided by tryReason), the other a
+// maintenance compaction (decided by its own trigger and single-flight).
+// Handlers never call the reasoning model directly and never start a round;
+// every exit path closes the round through endRoundLocked. See README.md
+// ("The model") for the invariants.
 //
 // This package deliberately contains no notion of *what* the worker is
 // attending to. The split is:
@@ -48,7 +50,6 @@ package reason
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -59,6 +60,7 @@ import (
 	"github.com/niq-run/niq/core/itfs/event"
 	"github.com/niq-run/niq/core/itfs/llm"
 	"github.com/niq-run/niq/core/itfs/program"
+	coreworker "github.com/niq-run/niq/core/itfs/worker"
 	"github.com/niq-run/niq/core/kit/baseworker"
 	"github.com/niq-run/niq/core/kit/helper"
 	"github.com/niq-run/niq/core/workers/reason/requesttracker"
@@ -371,20 +373,6 @@ func NewBaseReasonWorker(cfg Config) *BaseReasonWorker {
 // context.compress) lives in pkg/worker/reason and is built on exactly
 // these.
 
-// newClient builds a client for the current selection. It is called before
-// every LLM request: the binding reads the current configuration metadata and
-// the factory resolves credentials, so a rotated secret or an edited endpoint
-// applies on the next request.
-func (w *BaseReasonWorker) newClient() (llm.LLMProvider, error) {
-	if w.providers != nil {
-		return w.providers.NewClient()
-	}
-	if w.staticProvider != nil {
-		return w.staticProvider, nil
-	}
-	return nil, errors.New("no LLM provider configured")
-}
-
 // requestMeta builds the caller identity and causal context for one model
 // invocation. traceID is the round/compaction's captured trace snapshot (never
 // the live currentTraceID, which can change while a request is in flight).
@@ -443,6 +431,8 @@ func (w *BaseReasonWorker) Start(ctx context.Context) error {
 	runCtx, cancelFn := context.WithCancel(ctx)
 	w.cancelRun = cancelFn
 	w.runCtx = runCtx
+	w.stopping = false
+	w.activationID++
 
 	inbox, err := w.OpenInbox(runCtx)
 	if err != nil {
@@ -471,11 +461,26 @@ func (w *BaseReasonWorker) Start(ctx context.Context) error {
 // before each event; the handler starts deferred preload and runs the
 // reasoning gate after dispatch.
 func (w *BaseReasonWorker) watch(ctx context.Context, inbox *baseworker.Inbox) {
-	w.ServeInbox(ctx, inbox, func(ctx context.Context, evt event.Event) {
-		w.ensurePreload()
-		w.process(ctx, evt)
-		w.tryReason(ctx)
+	w.ServeDeliveries(ctx, inbox, func(ctx context.Context, d coreworker.Delivery) {
+		w.processDelivery(ctx, d)
 	})
+}
+
+// processDelivery is the unified process entry for mailbox deliveries. External
+// bus events go through the restored-state gate and ordinary handler dispatch;
+// internal self-inbound events go through their dedicated branch. Both Ack
+// only after the handler returns.
+func (w *BaseReasonWorker) processDelivery(ctx context.Context, d coreworker.Delivery) {
+	if d.Internal != nil {
+		w.processInternal(ctx, *d.Internal)
+		return
+	}
+	if !w.PrepareEvent(d.Event) {
+		return
+	}
+	w.ensurePreload()
+	w.process(ctx, d.Event)
+	w.tryReason(ctx)
 }
 
 // tryReason is the decision gate. It is called after every process() in the
@@ -484,60 +489,81 @@ func (w *BaseReasonWorker) watch(ctx context.Context, inbox *baseworker.Inbox) {
 // tools Pending (prepareReasoning parks them). While a round is running the
 // gate holds: arrivals are queued and re-evaluated when it ends.
 func (w *BaseReasonWorker) tryReason(ctx context.Context) {
+	var (
+		roundCtx  context.Context
+		cancel    context.CancelFunc
+		attemptID string
+	)
 	w.mu.Lock()
-	defer w.mu.Unlock()
-	if !w.Restored() {
+	if !w.Restored() || ctx.Err() != nil || w.stopping {
+		w.mu.Unlock()
 		return
 	}
-	// A canceled run context cannot host a round: opening one would cancel
-	// immediately and (with queued work) re-enter the gate forever on shutdown.
-	if ctx.Err() != nil {
-		return
-	}
-	// Publish activity facts whenever the gate leaves (defer LIFO: refresh runs
-	// before the unlock registered above).
-	defer w.refreshActivityLocked()
-
-	// Hold the first round until the one-time preload is in the transcript: the
-	// seed must be part of the prefix before any request goes out, or a later
-	// injection would invalidate the prompt cache. Only gates while a preload is
-	// actually in progress (Start kicks it off), so a worker used without Start
-	// (tests, embedded) reasons as before.
+	canStart := true
 	if w.preloadStarted && !w.preloaded {
-		return
+		canStart = false
 	}
-
 	if w.isReasoning {
-		return
+		canStart = false
 	}
-
-	if !w.hasUnhandled() && !w.hasUrgent() {
-		return
+	if canStart && !w.hasUnhandled() && !w.hasUrgent() {
+		canStart = false
 	}
-	// urgent overrides only the "nothing awaited" half: the round will park the
-	// pending tools. A gentle item (a late result, schedule-mode input, a tool
-	// result) waits until every Pending call settles, so it never parks work
-	// that is still in flight.
-	if !w.hasUrgent() && !w.requestTracker.Resolved() {
+	if canStart && !w.hasUrgent() && !w.requestTracker.Resolved() {
+		canStart = false
+	}
+	if !canStart {
+		w.refreshActivityLocked()
+		w.mu.Unlock()
 		return
 	}
 
 	w.isReasoning = true
-	// Opening a round consumes any rate-limit wait (the retry timer fired, or
-	// other input arrived): cancel the timer that would wake us and leave the
-	// waiting state. The attempt counter keeps counting the chain until a
-	// successful call.
 	w.cancelRateLimitRetryTimerLocked()
 	w.clearRateLimitWaitLocked()
-	// The most recent attempt is now in progress; its outcome is written back
-	// at the round's exit by endRoundLocked.
 	w.setLastAttemptLocked(attemptInProgress, false)
-	// The round owns its cancelable context from the moment it opens, so an
-	// abort or interrupt arriving before reason() reaches the stream can
-	// still cancel it (no window where cancelReason is nil while reasoning).
-	roundCtx, cancel := context.WithCancel(ctx)
+	roundCtx, cancel = context.WithCancel(ctx)
 	w.cancelReason = cancel
-	go w.reason(ctx, roundCtx, cancel)
+	attemptID = w.beginAttemptLocked(outboundReason, cancel)
+	w.roundAttemptID = attemptID
+	w.refreshActivityLocked()
+	w.mu.Unlock()
+
+	w.prepareAndLaunchReason(ctx, roundCtx, cancel, attemptID)
+}
+
+// prepareAndLaunchReason performs all stateful preparation in the serial
+// process context and then launches the I/O-only reasoning executor. Its
+// result returns through self-inbound and is applied by handleReasonCompleted.
+func (w *BaseReasonWorker) prepareAndLaunchReason(ctx context.Context, roundCtx context.Context, cancel context.CancelFunc, attemptID string) {
+	if roundCtx.Err() != nil {
+		cancel()
+		w.finishCanceledBeforeStart(ctx, w.CurrentTraceID())
+		return
+	}
+	traceID, req := w.prepareReasoning()
+	if req == nil {
+		cancel()
+		return
+	}
+	if roundCtx.Err() != nil {
+		cancel()
+		w.finishCanceledBeforeStart(ctx, traceID)
+		return
+	}
+	w.broadcastReasonStart(traceID)
+	input := w.reasonTaskInput(req, traceID, attemptID)
+	go func() {
+		res := executeReasonTask(roundCtx, input)
+		cancel()
+		w.submitInternal(input.submitCtx, coreworker.InternalEvent{
+			Kind:         internalReasonCompleted,
+			ActivationID: input.activationID,
+			AttemptID:    attemptID,
+			Correlation:  traceID,
+			Payload:      res,
+		})
+	}()
 }
 
 // endRoundLocked closes the in-flight round. It is the single place that clears
@@ -549,6 +575,9 @@ func (w *BaseReasonWorker) tryReason(ctx context.Context) {
 func (w *BaseReasonWorker) endRoundLocked(ctx context.Context, wake bool, outcome attemptOutcome, retryable bool) {
 	w.setLastAttemptLocked(outcome, retryable)
 	w.isReasoning = false
+	w.endAttemptLocked(w.roundAttemptID)
+	w.roundAttemptID = ""
+	w.cancelReason = nil
 	w.refreshActivityLocked()
 	w.mu.Unlock()
 	if wake {
@@ -599,7 +628,7 @@ func (w *BaseReasonWorker) semanticIdleLocked() bool {
 		facts.Compacting || facts.RateLimitPending || len(facts.TrackedTools) > 0 {
 		return false
 	}
-	if w.preloadStarted && !w.preloaded {
+	if w.preloadStarted && !w.preloaded || len(w.attempts) > 0 {
 		return false
 	}
 	return true
@@ -613,6 +642,7 @@ func (w *BaseReasonWorker) Stop() error {
 	if !w.started {
 		return nil
 	}
+	w.stopping = true
 	w.cancelRun()
 	w.cancelRun = nil
 	w.started = false
@@ -931,6 +961,15 @@ type BaseReasonWorker struct {
 	reasoningEffort *llm.ReasoningEffort
 
 	started bool
+	// stopping marks an activation that has been stopped; completions from
+	// its async executors must be discarded even if no inbox remains.
+	stopping bool
+	// activationID changes on every Start, rejecting late results from an
+	// earlier activation.
+	activationID uint64
+	// attemptSeq/attempts are the reason-local outbound operation tracker.
+	attemptSeq uint64
+	attempts   map[string]*outboundAttempt
 
 	// Scheduling facts, grouped by lifetime/ownership (see state.go):
 	//   roundState      — execution slot, cancel handle, round anchors, causes, lastAttempt

@@ -194,12 +194,11 @@ const (
 // keeps the prompt + a reasonable reply inside the window). 0 means the model
 // window is unknown: no budget check is possible, so the ladder starts at its
 // most faithful rung.
-func (w *BaseReasonWorker) compactionPromptBudgetTokens() int {
-	win := w.ContextWindow()
-	if win <= 0 {
+func compactionPromptBudgetFor(window int, budgetHard float64) int {
+	if window <= 0 {
 		return 0
 	}
-	limit := int(float64(win) * w.budgetHard)
+	limit := int(float64(window) * budgetHard)
 	reserve := preflightOutputReserve
 	if quarter := limit / 4; reserve > quarter {
 		reserve = quarter
@@ -211,6 +210,10 @@ func (w *BaseReasonWorker) compactionPromptBudgetTokens() int {
 		return limit / 2
 	}
 	return limit - reserve
+}
+
+func (w *BaseReasonWorker) compactionPromptBudgetTokens() int {
+	return compactionPromptBudgetFor(w.ContextWindow(), w.budgetHard)
 }
 
 // compactionPromptTokens estimates the token size of a summarization request
@@ -235,19 +238,43 @@ func isContextOverflowError(err error) bool {
 // summarizer prompt fits the model's window budget; a provider that still
 // rejects the call with ErrorContextLength degrades one more rung and retries
 // inside the same compaction attempt.
-func (w *BaseReasonWorker) compactTranscript(ctx context.Context, c *compaction) compactionOutcome {
-	req := c.req
-	tr := w.Transcript()
-	fork := c.fork
+type compactionTask struct {
+	workerID       string
+	sessionID      string
+	traceID        string
+	req            compactionRequest
+	fork           transcript.Fork
+	providers      llm.Binding
+	staticProvider llm.LLMProvider
+	contextWindow  int
+	budgetHard     float64
+}
 
+func (w *BaseReasonWorker) newCompactionTaskLocked(c *compaction) compactionTask {
+	return compactionTask{
+		workerID:       w.ID(),
+		sessionID:      w.sessionID,
+		traceID:        c.req.traceID,
+		req:            c.req,
+		fork:           c.fork,
+		providers:      w.providers,
+		staticProvider: w.staticProvider,
+		contextWindow:  w.contextWindow,
+		budgetHard:     w.budgetHard,
+	}
+}
+
+// executeCompactionTask is the I/O-only compaction executor. It summarizes a
+// pinned fork and returns the digest/outcome metadata; folding into the live
+// transcript and all ledger updates happen in the process completion branch.
+func executeCompactionTask(ctx context.Context, task compactionTask) compactionTaskResult {
+	req := task.req
 	directive := req.directive
 	if directive == "" {
 		directive = FallbackCompactDirective
 	}
-	msgs := fork.Messages()
+	msgs := task.fork.Messages()
 	previousDigest := currentDigest(msgs)
-	// The carried digest is supplied separately as <previous_summary>; do not
-	// include the head digest message again in the transcript projection.
 	if i := digestHeadIndex(msgs); i >= 0 {
 		without := make([]llm.Message, 0, len(msgs)-1)
 		without = append(without, msgs[:i]...)
@@ -255,90 +282,98 @@ func (w *BaseReasonWorker) compactTranscript(ctx context.Context, c *compaction)
 		msgs = without
 	}
 
-	prov, err := w.newClient()
+	prov, err := newLLMClient(task.providers, task.staticProvider)
 	if err != nil {
-		return w.failedOutcome(req, fmt.Errorf("no LLM provider available for summarization: %w", err))
+		return compactionTaskResult{err: fmt.Errorf("no LLM provider available for summarization: %w", err)}
 	}
-	meta := w.requestMeta(req.traceID, "compaction")
-	budget := w.compactionPromptBudgetTokens()
+	meta := &llm.RequestMeta{
+		WorkerID:    task.workerID,
+		SessionID:   task.sessionID,
+		TraceID:     task.traceID,
+		RequestKind: "compaction",
+	}
+	budget := compactionPromptBudgetFor(task.contextWindow, task.budgetHard)
 
-	var (
-		digest       string
-		level        projectionProfile
-		promptTokens int
-	)
 	for idx, lvl := range compactionProjectionLadder {
 		projection := projectTranscript(msgs, lvl)
 		sysPrompt := summarizeSystemPrompt(directive)
 		userPrompt := summarizeUserPrompt(previousDigest, projection)
-		promptTokens = compactionPromptTokens(sysPrompt, userPrompt)
+		promptTokens := compactionPromptTokens(sysPrompt, userPrompt)
 		if budget > 0 && promptTokens > budget {
 			if idx < len(compactionProjectionLadder)-1 {
 				log.Printf("[reason %s] compaction projection %s is ~%d tokens (budget %d) - degrading to %s",
-					w.ID(), lvl.name, promptTokens, budget, compactionProjectionLadder[idx+1].name)
+					task.workerID, lvl.name, promptTokens, budget, compactionProjectionLadder[idx+1].name)
 				continue
 			}
-			out := w.failedOutcome(req, fmt.Errorf(
-				"summarization prompt is ~%d tokens, exceeding the model budget %d even after projection level %s",
-				promptTokens, budget, lvl.name))
-			out.projectionLevel = lvl.name
-			out.promptTokens = promptTokens
-			return out
+			return compactionTaskResult{
+				projectionLevel: lvl.name,
+				promptTokens:    promptTokens,
+				err: fmt.Errorf(
+					"summarization prompt is ~%d tokens, exceeding the model budget %d even after projection level %s",
+					promptTokens, budget, lvl.name),
+			}
 		}
-		d, sumErr := summarize(ctx, prov, meta, projection, directive, previousDigest)
+		digest, sumErr := summarize(ctx, prov, meta, projection, directive, previousDigest)
 		if sumErr != nil {
 			if isContextOverflowError(sumErr) && idx < len(compactionProjectionLadder)-1 {
 				log.Printf("[reason %s] summarizer rejected projection %s (~%d tokens) with context overflow - degrading to %s",
-					w.ID(), lvl.name, promptTokens, compactionProjectionLadder[idx+1].name)
+					task.workerID, lvl.name, promptTokens, compactionProjectionLadder[idx+1].name)
 				continue
 			}
-			out := w.failedOutcome(req, fmt.Errorf("summarize: %w", sumErr))
-			out.projectionLevel = lvl.name
-			out.promptTokens = promptTokens
-			return out
+			return compactionTaskResult{
+				projectionLevel: lvl.name,
+				promptTokens:    promptTokens,
+				err:             fmt.Errorf("summarize: %w", sumErr),
+			}
 		}
-		digest = d
-		level = lvl
 		log.Printf("[reason %s] compaction projection: level=%s messages=%d prompt_tokens~%d budget=%d previous_summary=%v",
-			w.ID(), lvl.name, len(msgs), promptTokens, budget, previousDigest != "")
-		break
+			task.workerID, lvl.name, len(msgs), promptTokens, budget, previousDigest != "")
+		return compactionTaskResult{digest: digest, projectionLevel: lvl.name, promptTokens: promptTokens}
 	}
+	return compactionTaskResult{err: fmt.Errorf("compaction produced no projection")}
+}
 
-	res := w.foldCompactedTranscript(fork, digest)
-	used := tr.EstimatedTokens()
-	if res.Stale {
-		log.Printf("[reason %s] compaction result discarded: the transcript was rewritten mid-flight", w.ID())
-		return compactionOutcome{notes: []string{compactionStaleNote}, kept: res.Kept, projectionLevel: level.name, promptTokens: promptTokens}
-	}
-	if !res.Applied {
-		// Nothing folded: the whole transcript already fits the tail budget.
-		// Report the numbers so the model can judge its tail_tokens, and do not
-		// pull it back for a fruitless round.
-		out := compactionOutcome{
-			notes:           []string{compactionSkippedNote(used, w.TailTokens())},
-			kept:            res.Kept,
-			wake:            req.reason == ReasonModel,
-			projectionLevel: level.name,
-			promptTokens:    promptTokens,
-		}
-		if req.reason == ReasonPreflight || req.reason == ReasonOverflow {
-			out.fatal = compactionFatalNote(w.ContextWindow(), used, w.TailTokens())
+// applyCompactionTaskResultLocked computes the public outcome and folds a
+// successful digest into the live transcript. Caller holds w.mu.
+func (w *BaseReasonWorker) applyCompactionTaskResultLocked(c *compaction, res compactionTaskResult) compactionOutcome {
+	req := c.req
+	if res.err != nil {
+		out := w.failedOutcomeLocked(req, res.err)
+		if res.projectionLevel != "" {
+			out.projectionLevel = res.projectionLevel
+			out.promptTokens = res.promptTokens
 		}
 		return out
 	}
-
+	used := w.transcript.EstimatedTokens()
+	fold := w.foldCompactedTranscriptLocked(c.fork, res.digest)
+	if fold.Stale {
+		log.Printf("[reason %s] compaction result discarded: the transcript was rewritten mid-flight", w.ID())
+		return compactionOutcome{notes: []string{compactionStaleNote}, kept: fold.Kept, projectionLevel: res.projectionLevel, promptTokens: res.promptTokens}
+	}
+	if !fold.Applied {
+		out := compactionOutcome{
+			notes:           []string{compactionSkippedNote(used, w.tailTokens)},
+			kept:            fold.Kept,
+			wake:            req.reason == ReasonModel,
+			projectionLevel: res.projectionLevel,
+			promptTokens:    res.promptTokens,
+		}
+		if req.reason == ReasonPreflight || req.reason == ReasonOverflow {
+			out.fatal = compactionFatalNote(w.contextWindow, used, w.tailTokens)
+		}
+		return out
+	}
 	log.Printf("[reason %s] transcript compacted (tailTokens=%d, digest=%d chars, cut=%d, kept=%d, reason=%s, projection=%s, prompt_tokens~%d)",
-		w.ID(), w.TailTokens(), len(digest), res.Cut, res.Kept, req.reason, level.name, promptTokens)
+		w.ID(), w.tailTokens, len(res.digest), fold.Cut, fold.Kept, req.reason, res.projectionLevel, res.promptTokens)
 	return compactionOutcome{
-		applied: true,
-		cut:     res.Cut,
-		kept:    res.Kept,
-		notes:   []string{fmt.Sprintf(autoCompressDoneNote, res.Cut, res.Kept)},
-		// A manual compaction is a maintenance command, not work the model
-		// asked to resume: fold the transcript but do not start a new round.
+		applied:         true,
+		cut:             fold.Cut,
+		kept:            fold.Kept,
+		notes:           []string{fmt.Sprintf(autoCompressDoneNote, fold.Cut, fold.Kept)},
 		wake:            req.reason != ReasonManual,
-		projectionLevel: level.name,
-		promptTokens:    promptTokens,
+		projectionLevel: res.projectionLevel,
+		promptTokens:    res.promptTokens,
 	}
 }
 
@@ -348,6 +383,12 @@ func (w *BaseReasonWorker) compactTranscript(ctx context.Context, c *compaction)
 // loop). A request that was never sent (preflight/overflow) ends in a fatal
 // note, because nothing else will ever retry it.
 func (w *BaseReasonWorker) failedOutcome(req compactionRequest, err error) compactionOutcome {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.failedOutcomeLocked(req, err)
+}
+
+func (w *BaseReasonWorker) failedOutcomeLocked(req compactionRequest, err error) compactionOutcome {
 	out := compactionOutcome{
 		failed:  true,
 		notes:   []string{compactionFailedNote(err)},
@@ -355,7 +396,7 @@ func (w *BaseReasonWorker) failedOutcome(req compactionRequest, err error) compa
 		wake:    req.reason == ReasonModel,
 	}
 	if req.reason == ReasonPreflight || req.reason == ReasonOverflow {
-		out.fatal = compactionFatalNote(w.ContextWindow(), w.Transcript().EstimatedTokens(), w.TailTokens())
+		out.fatal = compactionFatalNote(w.contextWindow, w.transcript.EstimatedTokens(), w.tailTokens)
 	}
 	return out
 }
@@ -383,6 +424,10 @@ func (w *BaseReasonWorker) foldTranscript(fork transcript.Fork, head []llm.Messa
 func (w *BaseReasonWorker) foldCompactedTranscript(fork transcript.Fork, digest string) transcript.FoldResult {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	return w.foldCompactedTranscriptLocked(fork, digest)
+}
+
+func (w *BaseReasonWorker) foldCompactedTranscriptLocked(fork transcript.Fork, digest string) transcript.FoldResult {
 	applied := w.workspaces.Effective()
 	head := workspaceGuideMessagesFor(applied)
 	head = append(head, digestMessage(digest))

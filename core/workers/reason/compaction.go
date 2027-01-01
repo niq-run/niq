@@ -29,6 +29,7 @@ import (
 
 	"github.com/niq-run/niq/core/itfs/event"
 	"github.com/niq-run/niq/core/itfs/llm"
+	coreworker "github.com/niq-run/niq/core/itfs/worker"
 	"github.com/niq-run/niq/core/workers/reason/transcript"
 )
 
@@ -48,8 +49,9 @@ var compactionBackoff = []time.Duration{30 * time.Second, time.Minute, 2 * time.
 // compaction is one in-flight compaction: the request it serves and the
 // transcript fork it will fold.
 type compaction struct {
-	req  compactionRequest
-	fork transcript.Fork
+	req       compactionRequest
+	fork      transcript.Fork
+	attemptID string
 }
 
 // beginCompactionLocked starts a compaction unless one is already running or
@@ -62,51 +64,73 @@ func (w *BaseReasonWorker) beginCompactionLocked(req compactionRequest) (started
 	if w.compactionFailures >= maxCompactionFailures && time.Now().Before(w.compactionCooldown) {
 		return false, true
 	}
-	// The fence: the only positional write the worker can still owe is the
-	// in-flight round's output. The transcript adds its own (a pending tool
-	// result) on top.
 	writeAt := -1
 	if w.isReasoning && w.roundAnchor {
 		writeAt = w.roundCursor
 	}
-	c := &compaction{req: req, fork: w.transcript.Fork(writeAt)}
-	w.compaction = c
 	parent := w.runCtx
 	if parent == nil {
 		parent = context.Background()
 	}
-	go w.runCompaction(parent, c)
+	taskCtx, cancel := context.WithTimeout(parent, compactionTimeout)
+	attemptID := w.beginAttemptLocked(outboundCompaction, cancel)
+	c := &compaction{req: req, fork: w.transcript.Fork(writeAt), attemptID: attemptID}
+	task := w.newCompactionTaskLocked(c)
+	w.compaction = c
+	actID := w.activationID
+	go w.runCompactionTask(taskCtx, parent, actID, attemptID, task)
 	return true, false
 }
 
-// runCompaction executes one flight and always ends it: success, failure,
-// timeout or panic all converge on finishCompaction, so the flight pointer is
-// cleared and every fork is released exactly once.
-func (w *BaseReasonWorker) runCompaction(parent context.Context, c *compaction) {
-	ctx, cancel := context.WithTimeout(parent, compactionTimeout)
-	defer cancel()
+// runCompactionTask executes one summarization flight and returns its result
+// through self-inbound. It never mutates worker state.
+func (w *BaseReasonWorker) runCompactionTask(taskCtx context.Context, submitCtx context.Context, actID uint64, attemptID string, task compactionTask) {
+	res := executeCompactionTaskSafe(taskCtx, task)
+	w.submitInternal(submitCtx, coreworker.InternalEvent{
+		Kind:         internalCompactionCompleted,
+		ActivationID: actID,
+		AttemptID:    attemptID,
+		Correlation:  task.traceID,
+		Payload:      res,
+	})
+}
+
+func executeCompactionTaskSafe(ctx context.Context, task compactionTask) (res compactionTaskResult) {
 	defer func() {
 		if r := recover(); r != nil {
-			log.Printf("[reason %s] compaction panicked: %v", w.ID(), r)
-			// Only finish if the flight is still ours: a panic raised *inside*
-			// finishCompaction (after it cleared the pointer) must not re-apply
-			// the notes.
-			w.mu.Lock()
-			live := w.compaction == c
-			w.mu.Unlock()
-			if !live {
-				return
-			}
-			w.finishCompaction(c, w.failedOutcome(c.req, fmt.Errorf("compaction panicked: %v", r)))
+			res = compactionTaskResult{err: fmt.Errorf("compaction panicked: %v", r)}
 		}
 	}()
-	w.finishCompaction(c, w.compactTranscript(ctx, c))
+	return executeCompactionTask(ctx, task)
 }
 
 // finishCompaction records the outcome: apply the notes, retire the flight,
 // update the failure ledger, and wake the worker when the outcome asks for it.
 func (w *BaseReasonWorker) finishCompaction(c *compaction, out compactionOutcome) {
 	w.mu.Lock()
+	wakeCtx, wake := w.finishCompactionStateLocked(c, out)
+	w.mu.Unlock()
+	w.afterCompaction(c, out, wakeCtx, wake)
+}
+
+// completeCompaction applies a summarizer result on the process internal branch.
+func (w *BaseReasonWorker) completeCompaction(ctx context.Context, attemptID string, res compactionTaskResult) {
+	w.mu.Lock()
+	c := w.compaction
+	if c == nil || c.attemptID != attemptID {
+		w.mu.Unlock()
+		return
+	}
+	out := w.applyCompactionTaskResultLocked(c, res)
+	wakeCtx, wake := w.finishCompactionStateLocked(c, out)
+	w.mu.Unlock()
+	w.afterCompaction(c, out, wakeCtx, wake)
+}
+
+func (w *BaseReasonWorker) finishCompactionStateLocked(c *compaction, out compactionOutcome) (context.Context, bool) {
+	if c.attemptID != "" {
+		w.endAttemptLocked(c.attemptID)
+	}
 	if w.compaction == c {
 		w.compaction = nil
 	}
@@ -133,11 +157,10 @@ func (w *BaseReasonWorker) finishCompaction(c *compaction, out compactionOutcome
 		w.enqueue()
 	}
 	w.refreshActivityLocked()
-	w.mu.Unlock()
+	return wakeCtx, wake
+}
 
-	// An auto-triggered compaction has no tool pair to carry its outcome, so the
-	// completion is also published for observers. The model-invoked path already
-	// answered its call (the ack), so a second reply would be protocol noise.
+func (w *BaseReasonWorker) afterCompaction(c *compaction, out compactionOutcome, wakeCtx context.Context, wake bool) {
 	if c.req.callID == "" {
 		w.broadcastCompactionOutcome(c.req, out)
 	}
