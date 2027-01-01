@@ -5,7 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { fontSizes, POPUP_RADIUS, useTheme } from '../../theme'
 import { useI18n } from '../../i18n'
-import FontSizeChoices from './FontSizeChoices'
+import FontSizeChoices, { formatReadingFontSize } from './FontSizeChoices'
 import TextButton from '../ui/TextButton'
 import { pushEscape } from '../ui/escapeStack'
 
@@ -79,7 +79,7 @@ export default function FontSizePopover({ value, onChange, zIndex = 400 }: {
             Aa
           </span>
           <span style={{ fontSize: fontSizes.xs, color: colors.textDimmed, fontVariantNumeric: 'tabular-nums' }}>
-            {Math.round(value * 100)}%
+            {formatReadingFontSize(value)}
           </span>
         </span>
       </TextButton>
@@ -99,7 +99,7 @@ export default function FontSizePopover({ value, onChange, zIndex = 400 }: {
           <span style={{ color: colors.textMuted, fontSize: fontSizes.sm, whiteSpace: 'nowrap' }}>
             {t('view.fontSize')}
             <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, marginLeft: 6, fontVariantNumeric: 'tabular-nums' }}>
-              {Math.round(value * 100)}%
+              {formatReadingFontSize(value)}
             </span>
           </span>
           <FontSizeChoices value={value} onChange={onChange} hint={t('filePreview.fontSize.hint')} />

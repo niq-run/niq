@@ -6,7 +6,7 @@ import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties,
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import remarkFilePaths from '../../components/talk/remarkFilePaths'
-import { fontSizes, withAlphaColor } from '../../theme'
+import { fontSizes, READING_FONT_SIZE, withAlphaColor } from '../../theme'
 import { makeMdComponents, filePreviewUrlTransform } from '../../components/talk/MarkdownComponents'
 import CollapsibleCode from '../../components/ui/CollapsibleCode'
 import TextButton from '../../components/ui/TextButton'
@@ -291,7 +291,7 @@ function InputRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; alig
           padding: alignRight ? '10px 14px' : '6px 10px',
           // A message body is reading text, so it follows the view's text size;
           // everything else in the row (badges, time, trace link) stays fixed.
-          fontSize: Math.round((alignRight ? fontSizes.base : fontSizes.sm) * ctx.fontScale),
+          fontSize: Math.round((alignRight ? READING_FONT_SIZE : Math.round(fontSizes.sm * (READING_FONT_SIZE / fontSizes.md))) * ctx.fontScale),
           lineHeight: 1.5,
           // Body text one step below the chrome's full brightness: the bubble is
           // the largest block of text on screen, and at full contrast it glared

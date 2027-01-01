@@ -13,7 +13,7 @@ import TextButton from '../components/ui/TextButton'
 import { CONTROL_H, TextInput, controlButtonStyles } from '../components/ui/Form'
 import FontSizePopover from '../components/theme/FontSizePopover'
 import { FONT_SCALE_MAX, FONT_SCALE_MIN } from '../components/theme/FontSizeChoices'
-import { FULLSCREEN_WIDTH_DEFAULT, useTheme, fontSizes } from '../theme'
+import { FULLSCREEN_WIDTH_DEFAULT, useTheme, fontSizes, READING_FONT_SIZE } from '../theme'
 import { useI18n } from '../i18n'
 import { makeMdComponents, filePreviewUrlTransform } from '../components/talk/MarkdownComponents'
 import { FilePreviewOpenContext } from '../components/talk/filePreviewContext'
@@ -329,7 +329,7 @@ export default function FilePreviewView({ paneIndex, onClose, nav, focused = fal
       return (
         <div className="md-content" style={{
           padding: '16px 20px 24px', color: colors.text,
-          fontSize: Math.round(fontSizes.md * mdFontScale), lineHeight: 1.65,
+          fontSize: Math.round(READING_FONT_SIZE * mdFontScale), lineHeight: 1.65,
         }}>
           <FilePreviewOpenContext.Provider value={openFromPreview}>
             <Markdown remarkPlugins={[remarkGfm, remarkFilePaths]} urlTransform={filePreviewUrlTransform} components={makeMdComponents(dark, colors)}>

@@ -43,6 +43,11 @@ export const fontSizes = {
 
 export type FontSizeKey = keyof typeof fontSizes
 
+// Standard conversation reading size at 100% (the font-size control scales this
+// base, so the "standard" preset is 16px while the rest of the UI keeps its
+// compact chrome sizes).
+export const READING_FONT_SIZE = 16
+
 // ── Palette ──
 export interface Palette {
   bg: string

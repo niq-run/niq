@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import type { ReactNode } from 'react'
 import {useTheme, fontSizes, type Palette, POPUP_RADIUS } from '../../theme'
 import { useI18n } from '../../i18n'
-import FontSizeChoices from './FontSizeChoices'
+import FontSizeChoices, { formatReadingFontSize } from './FontSizeChoices'
 import WidthChoices from './WidthChoices'
 import TextButton from '../ui/TextButton'
 import StreamSweepDialog from '../talk/StreamSweepDialog'
@@ -190,7 +190,7 @@ export default function ViewSettingsControl({ settings, onToggle, onFontScale, o
             >
               {t('view.fontSize')}
               <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, marginLeft: 6, fontVariantNumeric: 'tabular-nums' }}>
-                {Math.round((settings.fontScale ?? 1) * 100)}%
+                {formatReadingFontSize(settings.fontScale ?? 1)}
               </span>
             </span>
             <FontSizeChoices value={settings.fontScale ?? 1} onChange={onFontScale} />

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
-import {useTheme, fontSizes, useFontScale, useFullscreenFontScale, useSetFullscreenFontScale, useFullscreenWidth, useSetFullscreenWidth, POPUP_RADIUS } from '../../theme'
+import {useTheme, fontSizes, READING_FONT_SIZE, useFontScale, useFullscreenFontScale, useSetFullscreenFontScale, useFullscreenWidth, useSetFullscreenWidth, POPUP_RADIUS } from '../../theme'
 import { useI18n } from '../../i18n'
 import { formatCompact, formatDateTime, formatDuration, formatElapsed, formatPercent, formatTime, getContentText, getRoundMeta, oneLine, splitSystemReminder, type TurnUsage, type TurnInput } from './talk-utils'
 import TurnUsagePopover, { TurnStartPicker } from './TurnUsagePopover'
@@ -322,7 +322,7 @@ function ResponseCard({ evtId, text, timestamp, dark, colors, t, durationMs, ttf
         cursor: cmdDown ? 'pointer' : 'auto',
         border: '1px solid ' + colors.border,
         padding: '12px 16px',
-        fontSize: Math.round(fontSizes.md * fontScale),
+        fontSize: Math.round(READING_FONT_SIZE * fontScale),
         lineHeight: 1.6,
         // Body text one step below full brightness (see InputRow): the reply is
         // the largest block of text, and full contrast glared on the bubble tone.

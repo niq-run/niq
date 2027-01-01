@@ -1,6 +1,6 @@
 import type { CSSProperties } from 'react'
 import SegmentedControl from '../ui/SegmentedControl'
-import { fontSizes, useTheme } from '../../theme'
+import { fontSizes, READING_FONT_SIZE, useTheme } from '../../theme'
 import { type StringKey, useI18n } from '../../i18n'
 
 // Reading-size range, shared by the presets, the slider and Cmd/Ctrl+wheel.
@@ -10,9 +10,20 @@ export const FONT_SCALE_MIN = 0.7
 export const FONT_SCALE_MAX = 2
 export const FONT_SCALE_STEP = 0.05
 
+// Reading body size at a given scale (at 100% this is READING_FONT_SIZE).
+export function readingFontSizePx(scale: number): number {
+  return Math.round(READING_FONT_SIZE * scale)
+}
+
+// Compact readout for the font-size controls: percentage plus the actual
+// reading text size in px, e.g. "100% · 16px".
+export function formatReadingFontSize(scale: number): string {
+  return `${Math.round(scale * 100)}% · ${readingFontSizePx(scale)}px`
+}
+
 // The text sizes offered wherever the app lets a reader pick one: multipliers
-// over the theme's body size. The labels are localized, the multipliers are not
-// (they are what gets persisted).
+// over the standard reading size (READING_FONT_SIZE, 16px at 100%). The labels
+// are localized, the multipliers are not (they are what gets persisted).
 export const FONT_SCALES: { value: number; label: StringKey }[] = [
   { value: 0.9, label: 'view.fontSize.small' },
   { value: 1, label: 'view.fontSize.standard' },

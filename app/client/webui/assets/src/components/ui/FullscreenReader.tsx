@@ -7,10 +7,10 @@
 // and behaviorally in sync.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type Ref, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
-import { fontSizes, POPUP_RADIUS, useTheme, withAlphaColor } from '../../theme'
+import { fontSizes, READING_FONT_SIZE, POPUP_RADIUS, useTheme, withAlphaColor } from '../../theme'
 import { useI18n } from '../../i18n'
 import { pushEscape } from './escapeStack'
-import FontSizeChoices from '../theme/FontSizeChoices'
+import FontSizeChoices, { formatReadingFontSize } from '../theme/FontSizeChoices'
 import WidthChoices from '../theme/WidthChoices'
 import { isMacDesktopApp } from '../../services/desktop'
 import { FullscreenLayerContext } from '../talk/fullscreen'
@@ -81,7 +81,7 @@ export function FullscreenSizeControl({
         }}
       >
         {t('view.fontSize')}
-        <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, marginLeft: 6, fontVariantNumeric: 'tabular-nums' }}>{Math.round(scale * 100)}%</span>
+        <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, marginLeft: 6, fontVariantNumeric: 'tabular-nums' }}>{formatReadingFontSize(scale)}</span>
       </span>
       {open && (
         <div
@@ -164,7 +164,7 @@ export default function FullscreenReader({
   if (!placement) return null
   const contentStyle: CSSProperties = {
     width: '100%', maxWidth: width + '%',
-    fontSize: Math.round(fontSizes.md * scale),
+    fontSize: Math.round(READING_FONT_SIZE * scale),
     lineHeight: 1.75,
     // The same body tone as the card: entering full screen must not change how
     // the text reads, only how much room it has.
