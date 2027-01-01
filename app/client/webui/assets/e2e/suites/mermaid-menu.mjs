@@ -162,6 +162,25 @@ async function testFullscreen(page, check, log) {
   const s = await page.js(CONTROL_STATE)
   check(!!s, 'full-screen Mermaid controls are present')
   if (!s) return
+  // The export/copy button in the full-screen toolbar opens on hover too.
+  const fsExport = await page.js(`(() => {
+    const d = document.querySelector('[role="dialog"][data-fullscreen-mode]')
+    const el = d && d.querySelector('[data-mermaid-export]')
+    if (!el) return null
+    const r = el.getBoundingClientRect()
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+  })()`)
+  if (fsExport) {
+    await mouseMove(page, fsExport.x, fsExport.y)
+    await page.wait(250)
+    const fsMenu = await page.js(MENU)
+    check(!!fsMenu && fsMenu.items.length >= 1, 'hovering the full-screen export/copy button opens the menu')
+    await mouseMove(page, 1200, 400)
+    await page.wait(350)
+    check(!(await page.js(MENU)), 'moving away from the full-screen export/copy button closes the menu')
+  } else {
+    check(false, 'full-screen export/copy button is present')
+  }
   log('fullscreen controls:', JSON.stringify({ corner: s.corner, wrapBg: s.wrapBg, pctBg: s.pct.bg, close: s.close, radius }))
   const opaque = (c) => /^rgb\(/.test(c) || /^rgba\([^)]*,\s*1\)$/.test(c)
   check(s.wrapBg === 'rgba(0, 0, 0, 0)', 'full-screen control group has no overall background', s.wrapBg)

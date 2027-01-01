@@ -79,8 +79,19 @@ export default function MenuButton({
     activeMenu = { owner: ownerRef.current, close: closeRef.current }
   }, [disabled])
 
+  // Pointer events are the primary hover signal; keep a mouseenter fallback
+  // for desktop shells where pointerenter is absent or reports no pointer
+  // type. The timestamp debounces the same entry delivered by both events,
+  // while touch taps (where hover media is false) never open on hover.
+  const hoverSeenAtRef = useRef(0)
   const hoverOpen = (e: PointerEvent) => {
+    hoverSeenAtRef.current = Date.now()
     if (e.pointerType === 'mouse') openMenu()
+  }
+  const hoverOpenFallback = () => {
+    if (Date.now() - hoverSeenAtRef.current < 500) return
+    if (typeof window !== 'undefined' && window.matchMedia && !window.matchMedia('(hover: hover)').matches) return
+    openMenu()
   }
   const keepOpen = () => { if (open) window.clearTimeout(closeTimerRef.current) }
   const scheduleClose = () => {
@@ -158,6 +169,7 @@ export default function MenuButton({
             aria-haspopup="menu"
             aria-expanded={open}
             onPointerEnter={openOnHover ? hoverOpen : undefined}
+            onMouseEnter={openOnHover ? hoverOpenFallback : undefined}
             onMouseDown={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation()
@@ -184,6 +196,7 @@ export default function MenuButton({
           aria-expanded={open}
           disabled={disabled}
           onPointerEnter={openOnHover && (variant === 'icon' || variant === 'single') ? hoverOpen : undefined}
+          onMouseEnter={openOnHover && (variant === 'icon' || variant === 'single') ? hoverOpenFallback : undefined}
           onMouseDown={(e) => e.stopPropagation()}
           onClick={(e) => {
             e.stopPropagation()
