@@ -36,7 +36,14 @@ func layer(pkg string) int {
 // an edge needs a reason recorded here — and the test fails until one is. This
 // is a declaration point, not a ban: a genuine need is expected to appear and
 // be justified, case by case, rather than be reasoned away.
-var workerEdges = map[[2]string]string{}
+var workerEdges = map[[2]string]string{
+	// reason-family pure engines share the transcript model and prompt/context
+	// helpers as implementation libraries, not as independent workers.
+	{"core/workers/reason/compactor", "core/workers/reason/prompt"}:     "compactor uses workspace-guide prompt helpers for digest placement",
+	{"core/workers/reason/compactor", "core/workers/reason/transcript"}: "compactor consumes transcript.Fork and the shared transcript estimator",
+	{"core/workers/reason/context", "core/workers/reason/prompt"}:       "context breakdown attributes system-prompt and program sections",
+	{"core/workers/reason/context", "core/workers/reason/transcript"}:   "context breakdown uses transcript.EstimateByKind and transcript estimation",
+}
 
 func isUnder(pkg, parent string) bool {
 	return pkg == parent || strings.HasPrefix(pkg, parent+"/")

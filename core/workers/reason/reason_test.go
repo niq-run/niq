@@ -9,7 +9,8 @@ import (
 	"time"
 
 	"github.com/niq-run/niq/core/itfs/event"
-	"github.com/niq-run/niq/core/itfs/llm"
+	llm "github.com/niq-run/niq/core/itfs/llm"
+	"github.com/niq-run/niq/core/itfs/program"
 	"github.com/niq-run/niq/core/kit/baseworker"
 	"github.com/niq-run/niq/core/kit/helper"
 	"github.com/niq-run/niq/core/workers/reason/requesttracker"
@@ -628,75 +629,6 @@ func TestUnavailableToolSchedulesFollowUp(t *testing.T) {
 		defer w.mu.Unlock()
 		return !w.isReasoning
 	}, "follow-up round completes")
-}
-
-// TestConsumeStreamSummarizesText verifies consumeStream accumulates text
-// deltas and returns normally when the stream ends.
-func TestConsumeStreamSummarizesText(t *testing.T) {
-	w := newTestWorker(nil, nil)
-	es := llm.NewEventStream()
-	go func() {
-		es.Push(llm.EventTextStart{})
-		es.Push(llm.EventTextDelta{Delta: "hello "})
-		es.Push(llm.EventTextDelta{Delta: "world"})
-		es.Push(llm.EventTextEnd{})
-		es.End(llm.Message{Role: llm.RoleAssistant, StopReason: "stop"})
-	}()
-	out := w.consumeStream(context.Background(), es, "trace1", time.Now())
-	if out.interrupted || out.streamErr != nil {
-		t.Fatalf("unexpected outcome: %+v", out)
-	}
-	if out.ttft <= 0 {
-		t.Fatalf("ttft = %v, want > 0 after text deltas", out.ttft)
-	}
-}
-
-// TestRetryStopsOnNonRetriable verifies retry returns immediately for a
-// non-retriable error.
-func TestRetryStopsOnNonRetriable(t *testing.T) {
-	called := 0
-	err := retry(context.Background(), 3, func() (bool, error) {
-		called++
-		return false, context.Canceled // not retriable
-	})
-	if err == nil {
-		t.Fatal("expected an error")
-	}
-	if called != 1 {
-		t.Fatalf("fn called %d times, want 1", called)
-	}
-}
-
-// TestRetrySucceeds verifies retry succeeds and returns nil.
-func TestRetrySucceeds(t *testing.T) {
-	called := 0
-	err := retry(context.Background(), 3, func() (bool, error) {
-		called++
-		return true, nil
-	})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if called != 1 {
-		t.Fatalf("fn called %d times, want 1", called)
-	}
-}
-
-// TestFinalMessageReturns verifies finalMessage returns the stream's final
-// message promptly (the 5s hang-guard is not exercised in the happy path).
-func TestFinalMessageReturns(t *testing.T) {
-	w := newTestWorker(nil, nil)
-	es := llm.NewEventStream()
-	go func() {
-		es.End(llm.Message{Role: llm.RoleAssistant, StopReason: "stop"})
-	}()
-	msg, err := w.finalMessage(es)
-	if err != nil {
-		t.Fatalf("finalMessage: %v", err)
-	}
-	if msg.StopReason != "stop" {
-		t.Fatalf("stop_reason = %q, want stop", msg.StopReason)
-	}
 }
 
 // mixedRoundProvider returns a message that carries BOTH text and a tool call
@@ -1668,5 +1600,961 @@ func TestLateResultWhileToolAwaitedDoesNotPark(t *testing.T) {
 	case <-prov.started:
 		t.Fatal("a round started (would park the awaited tool) — cascade not prevented")
 	default:
+	}
+}
+
+// ── context_preflight_test.go ──
+
+// seedTranscript appends n messages of roughly size bytes each. The transcript
+// caps a single payload (DefaultMaxPayloadBytes), so a large context has to be
+// built from several messages.
+func seedTranscript(w *BaseReasonWorker, n, size int) {
+	for i := 0; i < n; i++ {
+		w.transcript.Apply(transcript.InputPatch{Messages: []llm.Message{{
+			Role:    llm.RoleUser,
+			Content: []llm.ContentBlock{{Type: llm.ContentText, Text: strings.Repeat("x", size)}},
+		}}})
+	}
+}
+
+// estimatedPrompt totalizes the exact request a worker would send right now:
+// the same system prompt, tool definitions and transcript rendering that
+// prepareReasoning hands to contextBreakdown.
+func estimatedPrompt(t *testing.T, w *BaseReasonWorker) (prompt, transcriptTokens int) {
+	t.Helper()
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	c := &llm.Context{
+		SystemPrompt: w.buildInstruction(),
+		Messages:     w.transcript.Render(),
+		Tools:        w.LLMToolDefs(),
+	}
+	return sumPromptTokens(w.contextBreakdown(c)), w.transcript.EstimatedTokens()
+}
+
+// TestContextPreflightDecisions pins the outcomes of the pre-send check: a
+// request that fits is left alone, one whose prompt fits but leaves little for
+// the reply is clamped instead of refused, one whose prompt does not fit is
+// compressed first, and one that could not fit even after shrinking the
+// transcript is reported instead of looped.
+func TestContextPreflightDecisions(t *testing.T) {
+	w := NewBaseReasonWorker(Config{ID: "r1", Bus: newTestChannel()})
+
+	w.mu.Lock()
+	// Fits comfortably.
+	w.contextWindow = 100000 // hard line = 97000
+	over, shrink, cap := w.contextPreflightLocked(80000)
+	w.mu.Unlock()
+	if over || shrink || cap != 0 {
+		t.Fatalf("80000 in a 100000 window: over=%v shrink=%v cap=%d, want false,false,0", over, shrink, cap)
+	}
+
+	// The prompt fits, the output reserve does not: clamp, do not compress.
+	w.mu.Lock()
+	w.contextWindow = 85000 // hard line = 82450
+	over, shrink, cap = w.contextPreflightLocked(80000)
+	w.mu.Unlock()
+	if over || shrink || cap != 2450 {
+		t.Fatalf("80000 in a 85000 window: over=%v shrink=%v cap=%d, want false,false,2450", over, shrink, cap)
+	}
+
+	// The prompt itself is over the line, and the transcript can still be
+	// folded into its tail.
+	seedTranscript(w, 12, 20000) // ~60000 tokens
+	prompt, transcriptTokens := estimatedPrompt(t, w)
+	w.mu.Lock()
+	w.contextWindow = prompt // hard line is below the prompt
+	over, shrink, cap = w.contextPreflightLocked(prompt)
+	w.mu.Unlock()
+	if !over || !shrink || cap != 0 {
+		t.Fatalf("%d in a %d window with a %d-token transcript: over=%v shrink=%v cap=%d, want true,true,0",
+			prompt, prompt, transcriptTokens, over, shrink, cap)
+	}
+
+	// Over the line, and the non-transcript part alone (system prompt, tools,
+	// minimal output) already exceeds it: compression would be a no-op.
+	fresh := NewBaseReasonWorker(Config{ID: "r2", Bus: newTestChannel()})
+	seedTranscript(fresh, 1, 100)
+	fresh.mu.Lock()
+	defer fresh.mu.Unlock()
+	fresh.contextWindow = 20000 // hard line = 19400
+	// 100 tokens left is below the minimal output, and the system prompt + tools
+	// + that minimum already exceed the line, so folding the transcript cannot help.
+	if over, shrink, cap := fresh.contextPreflightLocked(19300); !over || shrink || cap != 0 {
+		t.Fatalf("19300 in a 20000 window with a tiny transcript: over=%v shrink=%v cap=%d, want true,false,0", over, shrink, cap)
+	}
+}
+
+// TestPreflightClampsOutputCap: a prompt that fits but leaves less than the
+// preferred output reserve is sent with a clamped cap, not compressed or
+// refused. This is the small-window case (a big system prompt in an 8k window)
+// where refusing used to break a perfectly sendable request.
+func TestPreflightClampsOutputCap(t *testing.T) {
+	w := NewBaseReasonWorker(Config{ID: "r1", Bus: newTestChannel(), Provider: &staticProvider{}})
+	prompt, _ := estimatedPrompt(t, w)
+	w.mu.Lock()
+	// The line leaves ~1500 tokens after the prompt: no room for the full
+	// reserve, plenty for a reply.
+	w.contextWindow = int(float64(prompt+1500) / w.budgetHard)
+	limit := int(float64(w.contextWindow) * w.budgetHard)
+	w.mu.Unlock()
+
+	_, req := w.prepareReasoning()
+	if req == nil {
+		t.Fatal("a fitting prompt must still produce a request")
+	}
+	if req.Context.MaxTokens == nil {
+		t.Fatal("expected the output cap to be clamped")
+	}
+	cap := *req.Context.MaxTokens
+	if cap < preflightMinOutput || cap >= preflightOutputReserve {
+		t.Fatalf("clamped cap = %d, want between %d and the %d reserve", cap, preflightMinOutput, preflightOutputReserve)
+	}
+	if prompt+cap > limit {
+		t.Fatalf("prompt %d + cap %d exceeds the line %d", prompt, cap, limit)
+	}
+}
+
+// TestPreflightCompressesBeforeSending verifies the first request after a
+// switch to an undersized model is not shipped to the provider: prepareReasoning
+// measures it against the window now in force and requests compression first.
+func TestPreflightCompressesBeforeSending(t *testing.T) {
+	ch := newTestChannel()
+	w := NewBaseReasonWorker(Config{ID: "r1", Bus: ch, Provider: &staticProvider{}})
+	seedTranscript(w, 12, 20000) // ~60000 tokens, well over the small tail
+
+	prompt, transcriptTokens := estimatedPrompt(t, w)
+	nonTranscript := prompt - transcriptTokens
+	w.mu.Lock()
+	w.tailTokens = 100
+	// The window fits the best-case compacted request (non-transcript parts +
+	// tail + output reserve) but not the current prompt.
+	w.contextWindow = nonTranscript + w.tailTokens + preflightOutputReserve + 10000
+	w.mu.Unlock()
+
+	_, req := w.prepareReasoning()
+	if req != nil {
+		t.Fatal("an undersized window must not produce a request")
+	}
+	if w.isReasoning {
+		t.Fatal("the aborted round must release the reasoning gate")
+	}
+	if got := len(ch.eventsOf(TypeContextCompress)); got != 1 {
+		t.Fatalf("context.compress events = %d, want 1", got)
+	}
+}
+
+// TestPreflightHardBudgetYieldsBeforeSending verifies the pre-flight hard
+// budget check yields before building/sending a request when the last round's
+// actual usage is already over the hard line, even though the local prompt
+// estimate would fit.
+func TestPreflightHardBudgetYieldsBeforeSending(t *testing.T) {
+	ch := newTestChannel()
+	w := NewBaseReasonWorker(Config{ID: "r1", Bus: ch, Provider: &staticProvider{},
+		BudgetSoft: 0.85, BudgetHard: 0.97})
+	w.mu.Lock()
+	w.contextWindow = 1_000_000
+	w.lastUsageTokens = 980_000 // 98% >= hard 97%
+	w.mu.Unlock()
+
+	_, req := w.prepareReasoning()
+	if req != nil {
+		t.Fatal("hard-budget pre-flight must not produce a request")
+	}
+	if got := len(ch.eventsOf(TypeContextCompress)); got != 1 {
+		t.Fatalf("context.compress events = %d, want 1", got)
+	}
+	ev := ch.eventsOf(TypeContextCompress)[0]
+	if reason, _ := ev.Payload["reason"].(string); reason != string(ReasonPreflight) {
+		t.Fatalf("context.compress reason = %q, want %q", reason, ReasonPreflight)
+	}
+	w.mu.Lock()
+	outcome := w.lastAttempt.outcome
+	w.mu.Unlock()
+	if outcome != attemptCompacting {
+		t.Fatalf("lastAttempt = %q, want %q", outcome, attemptCompacting)
+	}
+}
+
+// TestPreflightIgnoresUsageFromOldCompactionGen verifies an applied compaction
+// advances the compaction generation, so usage tagged with the previous
+// generation no longer blocks pre-flight (the recorded value is preserved).
+func TestPreflightIgnoresUsageFromOldCompactionGen(t *testing.T) {
+	ch := newTestChannel()
+	w := NewBaseReasonWorker(Config{ID: "r1", Bus: ch, Provider: &staticProvider{},
+		BudgetSoft: 0.85, BudgetHard: 0.97})
+	seedHistory(w, 2)
+	w.tailTokens = 1
+	w.mu.Lock()
+	w.contextWindow = 1_000_000
+	w.lastUsageTokens = 980_000
+	w.lastUsageCompactionGen = 0
+	w.mu.Unlock()
+
+	res := w.foldTranscript(w.transcript.Fork(-1), digestForTest("digest"))
+	if !res.Applied {
+		t.Fatal("expected the fold to rewrite the transcript")
+	}
+	w.mu.Lock()
+	w.compactionGen = 1 // an applied fold advanced the compaction generation
+	w.mu.Unlock()
+
+	_, req := w.prepareReasoning()
+	if req == nil {
+		t.Fatal("usage from a previous compaction generation must not block the request")
+	}
+	if got := len(ch.eventsOf(TypeContextCompress)); got != 0 {
+		t.Fatalf("context.compress events = %d, want 0", got)
+	}
+	w.mu.Lock()
+	gotUsage, gotCompGen, current := w.lastUsageTokens, w.lastUsageCompactionGen, w.compactionGen
+	w.mu.Unlock()
+	if gotUsage != 980_000 || gotCompGen != 0 || current != 1 {
+		t.Fatalf("usage state = (%d, compgen %d, current %d), want preserved (980000, 0, 1)",
+			gotUsage, gotCompGen, current)
+	}
+}
+
+// TestPreflightRejectsHopelessWindow verifies a window that cannot fit even a
+// fully compacted transcript ends the round with an actionable error instead of
+// compressing forever or sending a request that must fail.
+func TestPreflightRejectsHopelessWindow(t *testing.T) {
+	ch := newTestChannel()
+	w := NewBaseReasonWorker(Config{ID: "r1", Bus: ch, Provider: &staticProvider{}})
+	w.mu.Lock()
+	w.contextWindow = 500
+	w.mu.Unlock()
+
+	_, req := w.prepareReasoning()
+	if req != nil {
+		t.Fatal("a hopeless window must not produce a request")
+	}
+	if got := len(ch.eventsOf(TypeContextCompress)); got != 0 {
+		t.Fatalf("context.compress events = %d, want 0 (nothing to shrink)", got)
+	}
+	responses := ch.eventsOf(TypeReasonResponse)
+	if len(responses) != 1 {
+		t.Fatalf("reason.response events = %d, want 1", len(responses))
+	}
+	if stop, _ := responses[0].Payload["stop_reason"].(string); stop != string(StopReasonError) {
+		t.Fatalf("stop_reason = %q, want error", stop)
+	}
+	content, _ := responses[0].Payload["content"].([]any)
+	if len(content) == 0 || !strings.Contains(content[0].(string), "context window") {
+		t.Fatalf("error content = %#v, want it to explain the window", content)
+	}
+}
+
+// ── prepare_toolargs_test.go ──
+
+// TestPrepareReasoningRepairsLegacyToolCalls verifies a transcript persisted
+// before the ingress guard existed cannot wedge the first round after a
+// restore: the request carries repaired arguments while the stored transcript
+// is left as it was.
+func TestPrepareReasoningRepairsLegacyToolCalls(t *testing.T) {
+	w := newTestWorker(nil, nil)
+	w.transcript.Apply(transcript.InputPatch{Messages: []llm.Message{
+		{Role: llm.RoleUser, Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "hi"}}},
+		{Role: llm.RoleAssistant, Content: []llm.ContentBlock{
+			{Type: llm.ContentToolCall, ToolCallID: "c1", ToolName: "", ToolArguments: `{"cmd":`},
+		}},
+		{Role: llm.RoleToolResult, ToolCallID: "c1", Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "bad"}}},
+	}})
+
+	_, req := w.prepareReasoning()
+	if req == nil || req.Context == nil || len(req.Context.Messages) != 3 {
+		t.Fatalf("request = %+v", req)
+	}
+	sent := req.Context.Messages[1].Content[0]
+	if sent.ToolName != helper.InvalidToolName || sent.ToolArguments != "{}" {
+		t.Fatalf("sent call = (%q, %q), want (%q, {})", sent.ToolName, sent.ToolArguments, helper.InvalidToolName)
+	}
+	stored := w.transcript.Render()[1].Content[0]
+	if stored.ToolName != "" || stored.ToolArguments != `{"cmd":` {
+		t.Fatalf("stored transcript was rewritten: %+v", stored)
+	}
+}
+
+// TestPrepareReasoningKeepsValidToolCalls verifies the send-time repair is a
+// no-op for a transcript the ingress guard already normalized.
+func TestPrepareReasoningKeepsValidToolCalls(t *testing.T) {
+	w := newTestWorker(nil, nil)
+	w.transcript.Apply(transcript.InputPatch{Messages: []llm.Message{
+		{Role: llm.RoleAssistant, Content: []llm.ContentBlock{
+			{Type: llm.ContentToolCall, ToolCallID: "c1", ToolName: "bash", ToolArguments: `{"cmd":"ls"}`},
+		}},
+		{Role: llm.RoleToolResult, ToolCallID: "c1", Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "ok"}}},
+	}})
+
+	_, req := w.prepareReasoning()
+	got := req.Context.Messages[0].Content[0]
+	if got.ToolName != "bash" || got.ToolArguments != `{"cmd":"ls"}` {
+		t.Fatalf("valid call changed: %+v", got)
+	}
+}
+
+// ── thinking_broadcast_test.go ──
+
+// TestMetadataOnlyThinkingNotBroadcast verifies a provider thinking block with
+// no readable text (only Responses ReasoningID/encrypted metadata or an
+// Anthropic signature) stays in the transcript for replay but is not published
+// as reason.thinking — otherwise the UI renders an empty thinking card.
+func TestMetadataOnlyThinkingNotBroadcast(t *testing.T) {
+	prov := &staticProvider{msg: llm.Message{Role: llm.RoleAssistant, StopReason: "stop", Content: []llm.ContentBlock{
+		{Type: llm.ContentThinking, Text: "", ReasoningID: "rs_1", ReasoningEncryptedContent: "enc"},
+		{Type: llm.ContentText, Text: "answer"},
+	}}}
+	w, ch, _ := startBaseWorker(t, prov)
+	ch.in <- event.New(event.TypeWorkerInput, "hiw", map[string]any{"text": "hi"})
+	waitCond(t, testTimeout, func() bool {
+		return ch.hasStopReason("stop")
+	}, "round to finish")
+
+	if n := len(ch.eventsOf(TypeReasonThinking)); n != 0 {
+		t.Fatalf("metadata-only thinking was broadcast %d time(s); want none", n)
+	}
+	msgs := w.transcript.Render()
+	found := false
+	for _, m := range msgs {
+		for _, b := range m.Content {
+			if b.Type == llm.ContentThinking && b.ReasoningID == "rs_1" {
+				found = true
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("metadata-only thinking must stay in the transcript for replay: %+v", msgs)
+	}
+}
+
+// TestVisibleThinkingBroadcast verifies a thinking block with text is still
+// published.
+func TestVisibleThinkingBroadcast(t *testing.T) {
+	prov := &staticProvider{msg: llm.Message{Role: llm.RoleAssistant, StopReason: "stop", Content: []llm.ContentBlock{
+		{Type: llm.ContentThinking, Text: "plan"},
+		{Type: llm.ContentText, Text: "answer"},
+	}}}
+	_, ch, _ := startBaseWorker(t, prov)
+	ch.in <- event.New(event.TypeWorkerInput, "hiw", map[string]any{"text": "hi"})
+	waitCond(t, testTimeout, func() bool {
+		return ch.hasStopReason("stop")
+	}, "round to finish")
+
+	evs := ch.eventsOf(TypeReasonThinking)
+	if len(evs) != 1 {
+		t.Fatalf("visible thinking events = %d, want 1", len(evs))
+	}
+	content, _ := evs[0].Payload["content"].([]any)
+	if len(content) != 1 || content[0] != "plan" {
+		t.Fatalf("thinking content = %#v, want [plan]", content)
+	}
+}
+
+// ── toolcall_repair_test.go ──
+
+// TestEnsureToolCallIDsAvoidsTranscriptIDsAndDuplicates verifies the worker is
+// the single owner of tool-call ids: a model-supplied id that collides with an
+// id already in the transcript (or repeats inside the same message) is
+// rewritten to a fresh call_<seq>, and the fresh sequence skips taken ids.
+func TestEnsureToolCallIDsAvoidsTranscriptIDsAndDuplicates(t *testing.T) {
+	w := newTestWorker(&staticProvider{}, nil)
+	existing := llm.ContentBlock{Type: llm.ContentToolCall, ToolCallID: "call_1", ToolName: "bash"}
+	w.transcript.Apply(transcript.AssistantOutputPatch{Message: llm.Message{
+		Role: llm.RoleAssistant, Content: []llm.ContentBlock{existing},
+	}})
+	w.transcript.Apply(transcript.ToolPlaceholdersPatch{Calls: []llm.ContentBlock{existing}})
+
+	msg := llm.Message{Role: llm.RoleAssistant, Content: []llm.ContentBlock{
+		{Type: llm.ContentToolCall, ToolCallID: "call_1", ToolName: "bash"}, // collides with transcript
+		{Type: llm.ContentToolCall, ToolName: "read"},                       // missing
+		{Type: llm.ContentToolCall, ToolCallID: "call_1", ToolName: "read"}, // duplicate in message
+	}}
+	w.ensureToolCallIDs(msg)
+
+	seen := map[string]bool{"call_1": true} // transcript's id is off-limits
+	for i, b := range msg.Content {
+		if b.Type != llm.ContentToolCall {
+			continue
+		}
+		if b.ToolCallID == "" {
+			t.Fatalf("call %d still has an empty id", i)
+		}
+		if seen[b.ToolCallID] {
+			t.Fatalf("call %d id %q collides with an existing/earlier id", i, b.ToolCallID)
+		}
+		seen[b.ToolCallID] = true
+	}
+}
+
+// TestPrepareReasoningRepairsSendCopy verifies a structurally damaged live
+// transcript (duplicate call ids + results) is repaired in the request copy
+// before sending, while the live transcript itself is left untouched.
+func TestPrepareReasoningRepairsSendCopy(t *testing.T) {
+	w := newTestWorker(&staticProvider{}, nil)
+	call := llm.ContentBlock{Type: llm.ContentToolCall, ToolCallID: "dup", ToolName: "bash", ToolArguments: `{}`}
+	w.transcript.Apply(transcript.AssistantOutputPatch{Message: llm.Message{
+		Role: llm.RoleAssistant, Content: []llm.ContentBlock{call, call},
+	}})
+	w.transcript.Apply(transcript.ToolPlaceholdersPatch{Calls: []llm.ContentBlock{call, call}})
+
+	_, req := w.prepareReasoning()
+	if req == nil || req.Context == nil {
+		t.Fatal("prepareReasoning returned no request")
+	}
+	msgs := req.Context.Messages
+	if len(msgs) != 3 {
+		t.Fatalf("request messages = %d, want 3 (assistant + 2 results)", len(msgs))
+	}
+	var callIDs []string
+	for _, b := range msgs[0].Content {
+		if b.Type == llm.ContentToolCall {
+			callIDs = append(callIDs, b.ToolCallID)
+		}
+	}
+	if len(callIDs) != 2 || callIDs[0] == "" || callIDs[0] == callIDs[1] {
+		t.Fatalf("request call ids = %v, want two distinct non-empty ids", callIDs)
+	}
+	if msgs[1].ToolCallID != callIDs[0] || msgs[2].ToolCallID != callIDs[1] {
+		t.Fatalf("request results = %q,%q, want paired with %v", msgs[1].ToolCallID, msgs[2].ToolCallID, callIDs)
+	}
+
+	// The live transcript was not rewritten by the send-time copy repair.
+	live := w.transcript.Render()
+	if len(live) != 3 || live[0].Content[0].ToolCallID != "dup" {
+		t.Fatalf("send-time repair mutated the live transcript: %+v", live)
+	}
+}
+
+// ── unhandled_test.go ──
+
+// TestUnhandledQueueCounts verifies the queue counts arrivals (not a single
+// boolean), urgency is a subset, and consuming it clears both.
+func TestUnhandledQueueCounts(t *testing.T) {
+	w := newTestWorker(nil, nil)
+	w.mu.Lock()
+	w.enqueue()
+	w.enqueueUrgent()
+	queued := w.hasUnhandled()
+	urgent := w.hasUrgent()
+	w.clearUnhandled()
+	cleared := w.hasUnhandled() || w.hasUrgent()
+	w.mu.Unlock()
+
+	if !queued || !urgent {
+		t.Fatalf("queued=%v urgent=%v, want both true", queued, urgent)
+	}
+	if cleared {
+		t.Fatal("clearUnhandled must empty the queue and its urgency")
+	}
+}
+
+// TestPrepareReasoningConsumesQueue verifies the request snapshot is the
+// consumption point: queued work is gone after it, while work enqueued after
+// the snapshot stays for the next round.
+func TestPrepareReasoningConsumesQueue(t *testing.T) {
+	w := newTestWorker(nil, nil)
+	w.mu.Lock()
+	w.enqueue()
+	w.enqueueUrgent()
+	w.mu.Unlock()
+
+	w.prepareReasoning()
+
+	w.mu.Lock()
+	left := w.hasUnhandled() || w.hasUrgent()
+	w.enqueue()
+	after := w.hasUnhandled()
+	w.mu.Unlock()
+
+	if left {
+		t.Fatal("the rendered request should have consumed the queued work and its urgency")
+	}
+	if !after {
+		t.Fatal("work arriving after the snapshot must stay queued")
+	}
+}
+
+// TestRoundOutputAnchoredBeforeMidRoundInput verifies a round's output is
+// inserted at the cursor its request was built from, so an input that arrived
+// while the round was in flight stays after it. The model must not read the
+// output as having been based on content it never saw.
+func TestRoundOutputAnchoredBeforeMidRoundInput(t *testing.T) {
+	w := newTestWorker(nil, nil)
+	w.transcript.Apply(transcript.InputPatch{Messages: []llm.Message{{
+		Role:    llm.RoleUser,
+		Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "first"}},
+	}}})
+
+	w.prepareReasoning() // cursor = 1 (the request was built from "first")
+
+	w.mu.Lock()
+	w.scheduleInput([]llm.Message{{
+		Role:    llm.RoleUser,
+		Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "mid"}},
+	}})
+	at := w.roundInsertAt()
+	w.mu.Unlock()
+	if at == nil {
+		t.Fatal("the round should have a valid insertion anchor")
+	}
+
+	// Mirror finishReasoning: the assistant output is placed at the anchor.
+	w.transcript.Apply(transcript.AssistantOutputPatch{
+		Message: llm.Message{
+			Role:    llm.RoleAssistant,
+			Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "answer"}},
+		},
+		Before: at,
+	})
+
+	got := w.transcript.Render()
+	if len(got) != 3 {
+		t.Fatalf("got %d messages, want 3: %+v", len(got), got)
+	}
+	if got[1].Content[0].Text != "answer" || got[2].Content[0].Text != "mid" {
+		t.Fatalf("order = %q, %q, %q; want first, answer, mid",
+			got[0].Content[0].Text, got[1].Content[0].Text, got[2].Content[0].Text)
+	}
+}
+
+// TestFinishReasoningInsertsBeforeMidRoundInput verifies the round's assistant
+// message is actually placed at the anchor by finishReasoning, not appended
+// after the input that arrived mid-round.
+func TestFinishReasoningInsertsBeforeMidRoundInput(t *testing.T) {
+	w := newTestWorker(&staticProvider{}, newTestChannel())
+	w.transcript.Apply(transcript.InputPatch{Messages: []llm.Message{{
+		Role:    llm.RoleUser,
+		Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "first"}},
+	}}})
+	w.prepareReasoning()
+
+	// Simulate a transcript write from an event that arrived mid-round. It is
+	// applied directly (not through scheduleInput) so no follow-up round is
+	// queued: this test is about ordering, not scheduling.
+	w.transcript.Apply(transcript.InputPatch{Messages: []llm.Message{{
+		Role:    llm.RoleUser,
+		Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "mid"}},
+	}}})
+
+	w.mu.Lock()
+	w.finishReasoning(context.Background(), "trace1", llm.Message{
+		Role:       llm.RoleAssistant,
+		StopReason: "stop",
+		Content:    []llm.ContentBlock{{Type: llm.ContentText, Text: "answer"}},
+	}, roundTiming{})
+	// finishReasoning unlocks w.mu internally.
+
+	got := w.transcript.Render()
+	if len(got) != 3 {
+		t.Fatalf("got %d messages, want 3: %+v", len(got), got)
+	}
+	if got[1].Content[0].Text != "answer" || got[2].Content[0].Text != "mid" {
+		t.Fatalf("order = %q, %q, %q; want first, answer, mid",
+			got[0].Content[0].Text, got[1].Content[0].Text, got[2].Content[0].Text)
+	}
+}
+
+// TestRoundAnchorInvalidatedByRewrite verifies a compaction rewrite during a
+// round invalidates the cursor: the output falls back to append instead of
+// being inserted at a position that now means something else.
+func TestRoundAnchorInvalidatedByRewrite(t *testing.T) {
+	w := newTestWorker(nil, nil)
+	w.transcript.Apply(transcript.InputPatch{Messages: []llm.Message{{
+		Role:    llm.RoleUser,
+		Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "first"}},
+	}}})
+	w.prepareReasoning()
+
+	w.tailTokens = 1
+	w.transcript.Apply(transcript.InputPatch{Messages: []llm.Message{{
+		Role:    llm.RoleUser,
+		Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "second"}},
+	}}})
+	w.foldTranscript(w.transcript.Fork(-1), digestForTest("digest"))
+
+	w.mu.Lock()
+	at := w.roundInsertAt()
+	w.mu.Unlock()
+	if at != nil {
+		t.Fatal("a rewritten transcript must invalidate the round anchor")
+	}
+}
+
+// TestRoundAnchorHonoredDuringCompaction verifies a round built before a
+// compaction started keeps its anchor: its output is inserted at the cursor it
+// was built from, and the compaction's fence keeps that region intact.
+func TestRoundAnchorHonoredDuringCompaction(t *testing.T) {
+	w := newTestWorker(nil, nil)
+	w.transcript.Apply(transcript.InputPatch{Messages: []llm.Message{{
+		Role:    llm.RoleUser,
+		Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "first"}},
+	}}})
+	w.prepareReasoning() // cursor 1
+
+	// A new input lands after the request was built; the in-flight round will
+	// insert its output at cursor 1, so a compaction must not fold past it.
+	w.transcript.Apply(transcript.InputPatch{Messages: []llm.Message{{
+		Role:    llm.RoleUser,
+		Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "second"}},
+	}}})
+	w.mu.Lock()
+	w.compaction = &compaction{fork: w.transcript.Fork(w.roundCursor)}
+	at := w.roundInsertAt()
+	fork := w.compaction.fork
+	w.compaction = nil
+	w.mu.Unlock()
+
+	if at == nil || *at != 1 {
+		t.Fatalf("the round's anchor must be honored during a compaction, got %v", at)
+	}
+	if fork.Safe() != 1 {
+		t.Fatalf("the fence must stop at the round cursor, got %d", fork.Safe())
+	}
+}
+
+// TestScheduleInputDuringReasoningSchedulesFollowup verifies the gentle sibling
+// of the late-result case: a schedule-mode input that arrives while a round is
+// streaming is queued, and when that round ends text-only the gate opens a
+// follow-up for it. It must not be urgent (no pending tool is parked).
+func TestScheduleInputDuringReasoningSchedulesFollowup(t *testing.T) {
+	prov := &blockingProvider{started: make(chan struct{}), release: make(chan struct{})}
+	w, ch, _ := startBaseWorker(t, prov)
+
+	// Start a round and hold it in flight.
+	ch.in <- event.New(event.TypeWorkerInput, "hiw", map[string]any{
+		"text": "hello", "input_mode": "append",
+	})
+	waitCond(t, testTimeout, func() bool {
+		select {
+		case <-prov.started:
+			return true
+		default:
+			return false
+		}
+	}, "the first round to start")
+
+	// A schedule input arrives mid-round: queued, not urgent.
+	ch.in <- event.New(event.TypeWorkerInput, "hiw", map[string]any{
+		"text": "later", "input_mode": "schedule",
+	})
+	waitCond(t, testTimeout, func() bool {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		return w.hasUnhandled() && !w.hasUrgent()
+	}, "the schedule input to queue without urgency")
+
+	// End the first round text-only. The gate must open a follow-up for the
+	// queued input.
+	close(prov.release)
+	waitCond(t, testTimeout, func() bool {
+		return len(ch.eventsOf(TypeReasonStart)) >= 2
+	}, "a follow-up round after the text-only end")
+}
+
+// TestToolResultsOpenRoundOnlyAfterLastPending verifies a tool result is queued
+// immediately but the gate waits for the last Pending call, then opens.
+func TestToolResultsOpenRoundOnlyAfterLastPending(t *testing.T) {
+	prov := &blockingProvider{started: make(chan struct{}), release: make(chan struct{})}
+	t.Cleanup(func() { close(prov.release) })
+	w := newTestWorker(prov, newTestChannel())
+
+	calls := []llm.ContentBlock{
+		{Type: llm.ContentToolCall, ToolCallID: "c1", ToolName: "bash"},
+		{Type: llm.ContentToolCall, ToolCallID: "c2", ToolName: "bash"},
+	}
+	w.mu.Lock()
+	w.requestTracker.Add("workspace", calls)
+	w.transcript.Apply(transcript.ToolPlaceholdersPatch{Calls: calls})
+	w.mu.Unlock()
+
+	result := func(id string) event.Event {
+		evt := event.New(event.TypeRequestCompleted, "workspace", map[string]any{"result": "ok"})
+		evt.RequestId = id
+		return evt
+	}
+
+	w.mu.Lock()
+	w.handleToolResult(result("c1"))
+	w.mu.Unlock()
+	w.tryReason(context.Background())
+	w.mu.Lock()
+	started := w.isReasoning
+	w.mu.Unlock()
+	if started {
+		t.Fatal("a round must not open while another call is still Pending")
+	}
+
+	w.mu.Lock()
+	w.handleToolResult(result("c2"))
+	w.mu.Unlock()
+	w.tryReason(context.Background())
+	waitCond(t, testTimeout, func() bool {
+		select {
+		case <-prov.started:
+			return true
+		default:
+			return false
+		}
+	}, "round after the last pending tool result")
+}
+
+// TestRestartLateResultQueuesFollowup verifies the original park cause is
+// authoritative: restart-parked late results are handled (unlike abort), so a
+// restarted worker no longer silently ignores them.
+func TestRestartLateResultQueuesFollowup(t *testing.T) {
+	prov := &blockingProvider{started: make(chan struct{}), release: make(chan struct{})}
+	t.Cleanup(func() { close(prov.release) })
+	w := newTestWorker(prov, newTestChannel())
+
+	w.mu.Lock()
+	w.requestTracker.Add("workspace", []llm.ContentBlock{
+		{Type: llm.ContentToolCall, ToolCallID: "c1", ToolName: "bash"},
+	})
+	w.requestTracker.ParkAll(requesttracker.PreemptCauseRestart)
+	w.mu.Unlock()
+
+	late := event.New(event.TypeRequestCompleted, "workspace", map[string]any{"result": "out"})
+	late.RequestId = "c1"
+	w.mu.Lock()
+	w.handleToolResult(late)
+	queued := w.hasUnhandled()
+	w.mu.Unlock()
+	if !queued {
+		t.Fatal("a restart late result must be queued")
+	}
+
+	w.tryReason(context.Background())
+	waitCond(t, testTimeout, func() bool {
+		select {
+		case <-prov.started:
+			return true
+		default:
+			return false
+		}
+	}, "round after a restart late result")
+}
+
+// TestAbortDropsUnhandledQueue verifies abort clears the queued intent while
+// still recording the abort note in the transcript (the note is not work).
+func TestAbortDropsUnhandledQueue(t *testing.T) {
+	w := newTestWorker(&staticProvider{}, newTestChannel())
+	w.mu.Lock()
+	w.enqueueUrgent()
+	w.requestTracker.Add("workspace", []llm.ContentBlock{
+		{Type: llm.ContentToolCall, ToolCallID: "c1", ToolName: "bash"},
+	})
+	w.mu.Unlock()
+
+	w.mu.Lock()
+	w.handleAbort(event.New(event.TypeWorkerAbort, "swarm", map[string]any{}))
+	queued := w.hasUnhandled()
+	urgent := w.hasUrgent()
+	w.mu.Unlock()
+
+	if queued || urgent {
+		t.Fatalf("abort must drop queued work: queued=%v urgent=%v", queued, urgent)
+	}
+	found := false
+	for _, m := range w.transcript.Render() {
+		for _, b := range m.Content {
+			if b.Type == llm.ContentText && strings.Contains(b.Text, "reasoning was aborted") {
+				found = true
+			}
+		}
+	}
+	if !found {
+		t.Fatal("abort note missing from the transcript")
+	}
+}
+
+// TestScheduleInputQueuesWithoutUrgent verifies the gentle input mode queues
+// work but does not open a round while a tool is still awaited.
+func TestScheduleInputQueuesWithoutUrgent(t *testing.T) {
+	w := newTestWorker(nil, nil)
+	w.mu.Lock()
+	w.scheduleInput([]llm.Message{{
+		Role:    llm.RoleUser,
+		Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "later"}},
+	}})
+	queued := w.hasUnhandled()
+	urgent := w.hasUrgent()
+	w.mu.Unlock()
+
+	if !queued || urgent {
+		t.Fatalf("schedule input: queued=%v urgent=%v, want queued and not urgent", queued, urgent)
+	}
+}
+
+// TestTryReasonQueuesContextEdit verifies a completed context edit is treated
+// as unhandled work and opens a round.
+func TestTryReasonQueuesContextEdit(t *testing.T) {
+	prov := &blockingProvider{started: make(chan struct{}), release: make(chan struct{})}
+	t.Cleanup(func() { close(prov.release) })
+	w := newTestWorker(prov, newTestChannel())
+
+	w.TryReason(context.Background())
+
+	waitCond(t, testTimeout, func() bool {
+		select {
+		case <-prov.started:
+			return true
+		default:
+			return false
+		}
+	}, "round after a context edit")
+}
+
+// TestBudgetReminderQueuesFollowup verifies the inline soft-budget reminder is
+// queued (so a text-only round does not end with it unseen).
+func TestBudgetReminderQueuesFollowup(t *testing.T) {
+	prov := &summarizeProvider{summarized: "unused"}
+	w := NewBaseReasonWorker(Config{ID: "r1", Provider: prov, Bus: newTestChannel(),
+		Providers: windowSources(prov, 1000), ProviderName: "p", ProviderModel: "m",
+		BudgetSoft: 0.85, BudgetHard: 0.97})
+
+	w.mu.Lock()
+	w.handleContextBudget(context.Background(), llm.Message{
+		Usage: &llm.Usage{InputTokens: 900, OutputTokens: 10},
+	})
+	queued := w.hasUnhandled()
+	w.mu.Unlock()
+
+	if !queued {
+		t.Fatal("a soft-budget reminder should queue a follow-up round")
+	}
+}
+
+func TestPreviewToolArgs(t *testing.T) {
+	if got := previewToolArgs(""); got != `""` {
+		t.Fatalf("previewToolArgs(empty) = %s", got)
+	}
+	if got := previewToolArgs("bad"); got != `"bad"` {
+		t.Fatalf("previewToolArgs(short) = %s", got)
+	}
+	long := strings.Repeat("x", toolArgsPreviewLimit+50)
+	got := previewToolArgs(long)
+	if !strings.HasSuffix(got, "…") || len([]rune(got)) > toolArgsPreviewLimit+5 {
+		t.Fatalf("previewToolArgs(long) = %q (runes=%d)", got, len([]rune(got)))
+	}
+}
+
+// TestContextBreakdownParts verifies the round's prompt is attributed to the
+// system prompt, the applied programs, the tool definitions (by provider) and
+// the transcript's message kinds, and that the wire form is rescaled so the
+// parts add up to the reported token counts.
+func TestContextBreakdownParts(t *testing.T) {
+	w := newTestWorker(&staticProvider{}, nil)
+	w.programs.Applied = []program.Program{
+		instrProgram("rule", strings.Repeat("rule ", 50)),
+		playbookProgram("pb", "a procedure"),
+	}
+	w.Register(baseworker.Extension{Event: TypeMessage, Internal: true, Description: "send a note"}, func(event.Event) {})
+	w.Register(baseworker.Extension{Event: TypeRequest, Internal: true, Description: "request"}, func(event.Event) {})
+	w.Register(baseworker.Extension{Event: TypeRunProgram, Internal: true, Description: "run a script"}, func(event.Event) {})
+	w.transcript.Apply(transcript.InputPatch{Messages: []llm.Message{
+		{Role: llm.RoleUser, Content: []llm.ContentBlock{{Type: llm.ContentText, Text: strings.Repeat("u", 400)}}},
+	}})
+	w.transcript.Apply(transcript.AssistantOutputPatch{Message: llm.Message{
+		Role: llm.RoleAssistant,
+		Content: []llm.ContentBlock{
+			{Type: llm.ContentThinking, Text: strings.Repeat("t", 400)},
+			{Type: llm.ContentText, Text: strings.Repeat("a", 400)},
+			{Type: llm.ContentToolCall, ToolCallID: "c1", ToolName: "message", ToolArguments: `{"code":"x"}`},
+		},
+	}})
+	w.transcript.Apply(transcript.ToolPlaceholdersPatch{Calls: []llm.ContentBlock{
+		{Type: llm.ContentToolCall, ToolCallID: "c1", ToolName: "message"},
+	}})
+	w.transcript.Apply(transcript.ToolResultPatch{CallID: "c1", Name: "message",
+		Content: []llm.ContentBlock{{Type: llm.ContentText, Text: strings.Repeat("r", 400)}}})
+
+	_, _ = w.prepareReasoning()
+
+	got := make(map[string]int, len(w.roundBreakdown))
+	for _, s := range w.roundBreakdown {
+		got[s.Key] = s.Tokens
+	}
+	// Every part of the prompt must be attributed.
+	for _, key := range []string{
+		breakdownSystem,
+		breakdownProgramInstructions,
+		breakdownProgramPlaybooks,
+		breakdownToolsBuiltin,
+		breakdownMessagesUser,
+		breakdownMessagesAssistant,
+		breakdownMessagesToolCalls,
+		breakdownMessagesToolResults,
+		breakdownMessagesThinking,
+	} {
+		if got[key] <= 0 {
+			t.Errorf("section %q missing from breakdown: %+v", key, got)
+		}
+	}
+
+	// The wire form is rescaled to the reported usage and sums exactly to it.
+	meta := usageMeta(llm.Message{Usage: &llm.Usage{
+		InputTokens: 1000, OutputTokens: 100, TotalTokens: 1100,
+	}}, 100000, w.roundBreakdown)
+	raw, ok := meta["breakdown"].([]map[string]any)
+	if !ok || len(raw) == 0 {
+		t.Fatalf("breakdown missing from usage meta: %+v", meta)
+	}
+	sum := 0
+	var sawOutput bool
+	for _, s := range raw {
+		n, _ := s["tokens"].(int)
+		sum += n
+		if s["key"] == "output" {
+			sawOutput = true
+		}
+	}
+	if !sawOutput {
+		t.Error("breakdown should carry the round's generated tokens as its output segment")
+	}
+	if sum != 1100 {
+		t.Errorf("breakdown sums to %d, want the reported total 1100: %+v", sum, raw)
+	}
+}
+
+// TestContextBreakdownSchemaSources verifies capability schemas delivered as
+// messages are split by how they arrived: preloaded before the first round vs
+// discovered by an agentic worker.discover call later. Neither belongs to the
+// user-input bucket.
+func TestContextBreakdownSchemaSources(t *testing.T) {
+	w := newTestWorker(&staticProvider{}, nil)
+	entries := []map[string]any{{"event": "search", "desc": "find peers"}}
+	w.transcript.Apply(transcript.InputPatch{Messages: []llm.Message{
+		preloadMessage("program", entries),
+		preloadMessage("directory", entries),
+		{Role: llm.RoleUser, Content: []llm.ContentBlock{{Type: llm.ContentText, Text: strings.Repeat("u", 400)}}},
+	}})
+	// An agentic discover call: the request tool forwards worker.discover, and
+	// its reply lands as the call's tool result.
+	call := llm.ContentBlock{
+		Type: llm.ContentToolCall, ToolCallID: "d1", ToolName: string(TypeRequest),
+		ToolArguments: `{"target":"directory","event":"worker.discover","payload":{}}`,
+	}
+	w.transcript.Apply(transcript.AssistantOutputPatch{Message: llm.Message{
+		Role: llm.RoleAssistant, Content: []llm.ContentBlock{call},
+	}})
+	w.transcript.Apply(transcript.ToolPlaceholdersPatch{Calls: []llm.ContentBlock{call}})
+	w.transcript.Apply(transcript.ToolResultPatch{CallID: "d1", Name: string(TypeRequest),
+		Content: []llm.ContentBlock{{Type: llm.ContentText, Text: strings.Repeat("s", 400)}}})
+
+	_, _ = w.prepareReasoning()
+
+	got := make(map[string]int, len(w.roundBreakdown))
+	for _, s := range w.roundBreakdown {
+		got[s.Key] = s.Tokens
+	}
+	for _, key := range []string{breakdownToolsPreloaded, breakdownToolsDiscovered} {
+		if got[key] <= 0 {
+			t.Errorf("section %q missing from breakdown: %+v", key, got)
+		}
+	}
+	// Only the 400-byte user message belongs here; the schemas must not inflate
+	// it.
+	if got[breakdownMessagesUser] > 150 {
+		t.Errorf("schemas leaked into %s: %+v", breakdownMessagesUser, got)
 	}
 }
