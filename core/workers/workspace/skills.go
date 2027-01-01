@@ -32,9 +32,10 @@ type skillToolSpec struct {
 }
 
 var skillListSpec = skillToolSpec{
-	desc: "List the skills available inside this workspace's mounts. A skill is a directory containing SKILL.md; this returns its name, description and absolute path (frontmatter metadata only, not the instructions). Use read on the returned path — and its sibling files — to load a skill when a task matches its description. Optionally filter by a query over name, description and path.",
+	desc: "List the skills available inside this workspace's mounts. A skill is a directory containing SKILL.md; this returns its name, description and absolute path (frontmatter metadata only, not the instructions). Use read on the returned path — and its sibling files — to load a skill when a task matches its description. Optionally filter by a query over name, description and path, and/or scan only one mount by passing its root path (from mount.list).",
 	params: map[string]any{"type": "object", "properties": map[string]any{
 		"query": map[string]any{"type": "string", "description": "Optional case-insensitive keyword filter over skill name, description and path."},
+		"mount": map[string]any{"type": "string", "description": "Optional mount root path (from mount.list) to scan only that mounted directory; omit to scan all mounts."},
 	}},
 	resp: baseworker.ObjectSchema(map[string]any{
 		"skills": baseworker.ArraySchema(baseworker.ObjectSchema(map[string]any{
@@ -44,6 +45,7 @@ var skillListSpec = skillToolSpec{
 			"mount":       map[string]any{"type": "string", "description": "The mount root the skill was found under"},
 		})),
 		"total": map[string]any{"type": "integer", "description": "Number of skills returned"},
+		"mount": map[string]any{"type": "string", "description": "The mount the caller restricted the scan to, when one was given"},
 	}),
 }
 
@@ -65,7 +67,8 @@ func (w *WorkspaceWorker) registerSkillsExtension() {
 // handleSkills serves a skills request: it asks the backend for the skills in
 // its mounts, applies an optional query filter, and replies with the list.
 func (w *WorkspaceWorker) handleSkills(evt event.Event) {
-	skills, err := w.listSkills(context.Background())
+	mount, _ := evt.Payload["mount"].(string)
+	skills, err := w.listSkills(context.Background(), mount)
 	if err != nil {
 		w.ReplyFailed(evt.WorkerId, evt.RequestId, err.Error(), evt.TraceID)
 		return
@@ -73,21 +76,26 @@ func (w *WorkspaceWorker) handleSkills(evt event.Event) {
 	if query, _ := evt.Payload["query"].(string); strings.TrimSpace(query) != "" {
 		skills = filterSkills(skills, query)
 	}
-	w.ReplyCompleted(evt.WorkerId, evt.RequestId, map[string]any{
+	reply := map[string]any{
 		"skills": skills,
 		"total":  len(skills),
-	}, evt.TraceID)
+	}
+	if strings.TrimSpace(mount) != "" {
+		reply["mount"] = mount
+	}
+	w.ReplyCompleted(evt.WorkerId, evt.RequestId, reply, evt.TraceID)
 }
 
-// listSkills asks the backend for its skills. A backend without a SkillLister
-// has no skills (empty, not an error) — discovery stays a backend capability,
-// optional like every other interface in wsbackend.
-func (w *WorkspaceWorker) listSkills(ctx context.Context) ([]backend.Skill, error) {
+// listSkills asks the backend for its skills, optionally restricted to one
+// mount. A backend without a SkillLister has no skills (empty, not an error) —
+// discovery stays a backend capability, optional like every other interface in
+// wsbackend.
+func (w *WorkspaceWorker) listSkills(ctx context.Context, mount string) ([]backend.Skill, error) {
 	sl, ok := w.backend.(backend.SkillLister)
 	if !ok {
 		return nil, nil
 	}
-	return sl.Skills(ctx)
+	return sl.Skills(ctx, mount)
 }
 
 // filterSkills applies a case-insensitive keyword filter over name, description
@@ -119,7 +127,7 @@ func filterSkills(skills []backend.Skill, query string) []backend.Skill {
 // worker.readme guide: one "name — path" line per skill, or a hint when none are
 // found.
 func (w *WorkspaceWorker) skillSummary() string {
-	skills, err := w.listSkills(context.Background())
+	skills, err := w.listSkills(context.Background(), "")
 	if err != nil {
 		return "(skills could not be read: " + err.Error() + ")"
 	}

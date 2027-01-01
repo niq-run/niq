@@ -2253,27 +2253,16 @@ export default function App() {
     setSelectedWorkerId(prev => prev === id ? null : id)
   }, [])
 
-  // Open a worker's detail page directly (e.g. right-click on a talk badge):
-  // select it and switch to the workers view, which renders the detail panel.
-  // Open a worker's detail page as an in-place overlay (e.g. right-click on a
-  // talk badge), without navigating away from the current view. An optional tab
-  // lands directly on it — the badge menu's Readme entry uses that.
+  // Open a worker's detail page as an in-place modal overlay, without
+  // navigating away from the current view. An optional tab lands directly on
+  // it — the badge menu's Readme entry uses that. This is always a modal: a
+  // workspace detail (WorkspaceView) enters a split pane only through an
+  // explicit split action (openWorkerDetailInSplit / openWorkerDetailInPane).
   const openWorkerDetail = useCallback((id: string, tab?: WorkerDetailTab) => {
     clearWorkerUnread(id)
-    const worker = workers.find((w) => w.id === id)
-    // When a split is on screen (or the active single pane already shows a
-    // detail), a special worker's detail replaces that pane's view instead of
-    // opening the modal overlay. Reason workers stay on the modal: the pane
-    // detail surface is for the worker-specific UIs that follow (e.g. a
-    // workspace file viewer / diff).
-    if (view === 'talk' && worker && !isReasonFamilyType(worker.type) && (splitShown || activeContent.kind !== 'talk')) {
-      setDetailOverlayId(null)
-      setPaneDetail(activePaneIndex, { workerId: id, tab })
-      return
-    }
     setDetailOverlayTab(tab ?? null)
     setDetailOverlayId(id)
-  }, [clearWorkerUnread, workers, view, splitShown, activeContent, activePaneIndex, setPaneDetail])
+  }, [clearWorkerUnread])
 
   // Watch the clipboard when the window regains focus: a copied worker
   // declaration (workers.json or a third-party README JSON) is offered as a

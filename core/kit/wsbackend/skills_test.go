@@ -87,11 +87,62 @@ func TestEmbeddedSkillsUsesMounts(t *testing.T) {
 	writeSkill(t, mount, "skills/review", "---\nname: review\n---\n")
 
 	b := NewEmbeddedBackend([]string{mount})
-	skills, err := b.Skills(context.Background())
+	skills, err := b.Skills(context.Background(), "")
 	if err != nil {
 		t.Fatalf("Skills: %v", err)
 	}
 	if len(skills) != 1 || skills[0].Name != "review" {
 		t.Fatalf("skills = %+v", skills)
+	}
+}
+
+// TestEmbeddedSkillsSelectsMount verifies a caller can scan one mount, that an
+// unknown mount is an error instead of a silently empty result, and that an
+// empty selector scans every mount.
+func TestEmbeddedSkillsSelectsMount(t *testing.T) {
+	m1 := t.TempDir()
+	m2 := t.TempDir()
+	writeSkill(t, m1, "skills/one", "---\nname: one\n---\n")
+	writeSkill(t, m2, "skills/two", "---\nname: two\n---\n")
+
+	b := NewEmbeddedBackend([]string{m1, m2})
+	all, err := b.Skills(context.Background(), "")
+	if err != nil || len(all) != 2 {
+		t.Fatalf("all skills = %+v, err=%v, want 2", all, err)
+	}
+	only2, err := b.Skills(context.Background(), m2)
+	if err != nil {
+		t.Fatalf("Skills(m2): %v", err)
+	}
+	if len(only2) != 1 || only2[0].Name != "two" || only2[0].Mount != m2 {
+		t.Fatalf("Skills(m2) = %+v, want only two from m2", only2)
+	}
+	if _, err := b.Skills(context.Background(), filepath.Join(m1, "nope")); err == nil {
+		t.Fatal("unknown mount must return an error")
+	}
+}
+
+// TestScanSkillsFairAcrossMounts verifies a first mount with many skills cannot
+// exhaust the entry allowance and hide a later mount's skill.
+func TestScanSkillsFairAcrossMounts(t *testing.T) {
+	m1 := t.TempDir()
+	m2 := t.TempDir()
+	for i := 0; i < skillMaxEntries+10; i++ {
+		writeSkill(t, m1, filepath.Join("skills", "a"+string(rune('0'+i%10))+string(rune('a'+i/10))), "---\nname: x\n---\n")
+	}
+	writeSkill(t, m2, "skills/zzz", "---\nname: zzz-fair\n---\n")
+
+	skills := scanSkills(context.Background(), []string{m1, m2})
+	found := false
+	for _, s := range skills {
+		if s.Name == "zzz-fair" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("skill from second mount was starved: got %d skills", len(skills))
+	}
+	if len(skills) > skillMaxEntries {
+		t.Fatalf("skills = %d, want <= %d", len(skills), skillMaxEntries)
 	}
 }

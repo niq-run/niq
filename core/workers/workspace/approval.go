@@ -41,6 +41,11 @@ type pendingApproval struct {
 	Approver   string         `json:"approver,omitempty"` // who the request was sent to
 	Name       string         `json:"name,omitempty"`     // original tool call, if any
 	Args       map[string]any `json:"args,omitempty"`     // tool-call arguments, if any
+	// MCPAction / MCPPayload park an mcp.server.add or mcp.server.update
+	// request behind the approver. Non-empty MCPAction discriminates this flow
+	// from mount expansion and escaped-tool re-dispatch.
+	MCPAction  string         `json:"mcp_action,omitempty"`
+	MCPPayload map[string]any `json:"mcp_payload,omitempty"`
 }
 
 // toolCall rebuilds the parked tool call for re-dispatch.
@@ -256,6 +261,13 @@ func (w *WorkspaceWorker) handleElicitationResponse(evt event.Event) {
 		}
 		w.ReplyFailed(pending.CallerID, pending.CallID, msg, pending.TraceID)
 		answer(nil, map[string]any{"request_id": requestID, "action": action, "resolved": true})
+		return
+	}
+
+	if pending.MCPAction != "" {
+		// Applying an MCP server add/update may spawn/list a process; run it off
+		// the event loop like every other potentially slow workspace operation.
+		go w.finishApprovedMCPAction(pending, requestID, action, answer)
 		return
 	}
 

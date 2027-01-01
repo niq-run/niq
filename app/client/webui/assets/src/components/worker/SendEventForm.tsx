@@ -4,6 +4,7 @@ import { useI18n } from '../../i18n'
 import type { EventPayload, WatchEntry } from '../../types'
 import { fetchEventsByRequest, sendWorkerEvent } from '../../services/api'
 import CollapsibleCode from '../ui/CollapsibleCode'
+import Modal from '../ui/Modal'
 import SegmentedControl from '../ui/SegmentedControl'
 import { Field, TextArea, TextInput, buttonStyles } from '../ui/Form'
 
@@ -13,6 +14,42 @@ interface SendEventFormProps {
   // False while the worker has not answered worker.discover yet: an empty list
   // then means "still asking", not "this worker accepts nothing".
   resolved?: boolean
+}
+
+// eventPrefix is the namespace before the first dot: "mcp.tool.call" -> "mcp",
+// "read" -> "". Plain events join one ungrouped group; namespaced events fold
+// into one collapsible group per prefix, generically for every worker.
+function eventPrefix(event: string): string {
+  const i = event.indexOf('.')
+  return i > 0 ? event.slice(0, i) : ''
+}
+
+interface EventGroup {
+  prefix: string
+  entries: WatchEntry[]
+}
+
+// groupWatch splits a watch list into one ungrouped group (no-dot events) plus
+// one group per dotted namespace prefix, preserving each side's incoming
+// (alphabetical) order.
+function groupWatch(watch: WatchEntry[]): EventGroup[] {
+  const ungrouped: WatchEntry[] = []
+  const byPrefix = new Map<string, WatchEntry[]>()
+  for (const w of watch) {
+    const prefix = eventPrefix(w.event)
+    if (!prefix) {
+      ungrouped.push(w)
+      continue
+    }
+    const list = byPrefix.get(prefix)
+    if (list) list.push(w)
+    else byPrefix.set(prefix, [w])
+  }
+  const groups = Array.from(byPrefix.entries())
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([prefix, entries]) => ({ prefix, entries }))
+  if (ungrouped.length > 0) groups.unshift({ prefix: '', entries: ungrouped })
+  return groups
 }
 
 // Render one form control from a JSON Schema. Supported types: string, number,
@@ -72,13 +109,18 @@ function controlForParam(
   )
 }
 
-// SendEventForm renders a form for one watch entry: the event type plus inputs
-// generated from its parameter schema. Sending publishes the event to the
-// worker as HIW, with the collected values as the top-level payload.
+// SendEventForm lists a worker's watch contract grouped by event namespace.
+// Clicking an event opens a dialog overlay with schema-generated parameter
+// inputs; sending publishes the event to the worker as HIW with the collected
+// values as the top-level payload and shows the correlated reply below.
 export default function SendEventForm({ workerId, watch, resolved = true }: SendEventFormProps) {
   const { colors } = useTheme()
   const { t } = useI18n()
   const [selected, setSelected] = useState<string>(watch[0]?.event ?? '')
+  const groups = useMemo(() => groupWatch(watch), [watch])
+  // Groups are expanded by default; clicking a group header folds it.
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({})
+  const [eventOpen, setEventOpen] = useState(false)
   // The contract usually arrives after this form mounts (the discover round
   // trip): adopt its first event instead of staying on the empty initial pick.
   useEffect(() => {
@@ -92,7 +134,7 @@ export default function SendEventForm({ workerId, watch, resolved = true }: Send
   // The last sent exchange, shown below the form: the sent event + the
   // worker's reply correlated by request id.
   const [sent, setSent] = useState<{ type: string; reqId: string; payload: Record<string, any>; reply?: EventPayload } | null>(null)
-  // Invalidates an in-flight reply poll when the form unmounts or another event
+  // Invalidates an in-flight reply poll when the dialog closes or another event
   // is sent: the loop is a background tail, not part of the send.
   const pollToken = useRef(0)
   useEffect(() => () => { pollToken.current++ }, [])
@@ -136,6 +178,21 @@ export default function SendEventForm({ workerId, watch, resolved = true }: Send
     }
   }
 
+  const openEvent = (name: string) => {
+    setSelected(name)
+    setForm({})
+    setExtra('')
+    setError('')
+    setDone('')
+    setSent(null)
+    setEventOpen(true)
+  }
+
+  const closeEvent = () => {
+    setEventOpen(false)
+    pollToken.current++
+  }
+
   const submit = async () => {
     setBusy(true)
     setError('')
@@ -175,74 +232,117 @@ export default function SendEventForm({ workerId, watch, resolved = true }: Send
 
   return (
     <div style={{ marginTop: 6 }}>
-      <div style={{ marginBottom: 10 }}>
-        <SegmentedControl
-          ariaLabel={t('wd.eventPick')}
-          wrap
-          value={selected}
-          options={watch.map((w) => ({ value: w.event, label: w.event, title: w.desc }))}
-          onChange={(v) => { setSelected(v); setForm({}); setExtra(''); setError(''); setDone(''); setSent(null) }}
-        />
-      </div>
-      {entry && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          {entry.desc && <div style={{ fontSize: fontSizes.sm, color: colors.textDimmed, marginBottom: 4 }}>{entry.desc}</div>}
-          {Object.keys(properties).length === 0 && !open ? (
-            <div style={{ fontSize: fontSizes.sm, color: colors.textDimmed }}>{t('wd.eventNoParams')}</div>
-          ) : (
-            Object.entries(properties).map(([k, schema]) =>
-              controlForParam(k, schema, form[k], (v) => setForm((f) => ({ ...f, [k]: v })), colors),
-            )
-          )}
-          {open && (
-            <Field label={t('wd.eventExtra')} hint={t('wd.eventExtraHint')} style={{ marginBottom: 0 }}>
-              <TextArea
-                value={extra}
-                onChange={(e) => setExtra(e.target.value)}
-                placeholder={'{\n  "path": "/tmp/demo"\n}'}
-                rows={4}
-              />
-            </Field>
-          )}
-          <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-            <span
-              onClick={submit}
-              className={busy ? undefined : 'btn-hover'}
-              style={{ ...buttonStyles(colors).accent, cursor: busy ? 'default' : 'pointer', opacity: busy ? 0.6 : 1 }}
+      <div style={{ marginBottom: 10, display: 'flex', flexDirection: 'column', gap: 6 }}>
+        {groups.map((g) => {
+          const key = g.prefix
+          const openGroup = !collapsedGroups[key]
+          const label = g.prefix ? g.prefix + '.*' : t('wd.eventGroup.ungrouped')
+          return (
+            <div
+              key={g.prefix || '__ungrouped__'}
+              style={{
+                border: '1px solid ' + colors.borderLight,
+                borderRadius: 4,
+                background: colors.trackBg,
+                overflow: 'hidden',
+              }}
             >
-              {busy ? t('wd.sending') : t('wd.send')}
-            </span>
-            {done && <span style={{ color: colors.toolCompleted, fontSize: fontSizes.sm }}>{done}</span>}
-            {error && <span style={{ color: colors.toolFailed, fontSize: fontSizes.sm }}>{error}</span>}
-          </div>
-          {/* Sent event + its reply, shown right under the form after sending. */}
-          {sent && (
-            <div style={{ borderTop: '1px solid ' + colors.border, paddingTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <div style={{ fontSize: fontSizes.sm, color: colors.textDim }}>
-                {t('wd.eventSentPreview')} <strong style={{ color: colors.text }}>{sent.type}</strong>
+              <div
+                role="button"
+                aria-expanded={openGroup}
+                className="btn-hover"
+                onClick={() => setCollapsedGroups((prev) => ({ ...prev, [key]: openGroup }))}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  minHeight: 30,
+                  padding: '0 10px',
+                  cursor: 'pointer',
+                  userSelect: 'none',
+                  fontSize: fontSizes.sm,
+                  color: colors.textDim,
+                }}
+              >
+                <span style={{ fontFamily: g.prefix ? 'ui-monospace, SFMono-Regular, Menlo, monospace' : undefined }}>{label}</span>
               </div>
-              {Object.keys(sent.payload).length > 0 && (
-                <div style={{ minWidth: 0 }}>
-                  <CollapsibleCode code={JSON.stringify(sent.payload, null, 2)} language="json" />
-                </div>
-              )}
-              <div style={{ fontSize: fontSizes.sm, color: colors.textDim }}>
-                {t('wd.eventResponse')}
-                {sent.reply ? <span style={{ color: colors.textDimmed }}> · {sent.reply.type}</span> : null}:
-              </div>
-              {sent.reply ? (
-                <div style={{ minWidth: 0 }}>
-                  <CollapsibleCode
-                    code={JSON.stringify(sent.reply.payload ?? {}, null, 2)}
-                    language="json"
+              {openGroup && (
+                <div style={{ padding: 6, borderTop: '1px solid ' + colors.borderLight, background: colors.bg }}>
+                  <SegmentedControl
+                    ariaLabel={g.prefix || t('wd.eventGroup.ungrouped')}
+                    wrap
+                    value=""
+                    options={g.entries.map((w) => ({ value: w.event, label: w.event, title: w.desc }))}
+                    onChange={openEvent}
                   />
                 </div>
-              ) : (
-                <span style={{ fontSize: fontSizes.sm, color: colors.textDimmed }}>{t('wd.eventWaiting')}</span>
               )}
             </div>
-          )}
-        </div>
+          )
+        })}
+      </div>
+
+      {eventOpen && entry && (
+        <Modal onClose={closeEvent} title={entry.event} width={520} maxHeight="80vh">
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12, paddingTop: 4 }}>
+            {entry.desc && <div style={{ fontSize: fontSizes.sm, color: colors.textDimmed, lineHeight: 1.5 }}>{entry.desc}</div>}
+            {Object.keys(properties).length === 0 && !open ? (
+              <div style={{ fontSize: fontSizes.sm, color: colors.textDimmed }}>{t('wd.eventNoParams')}</div>
+            ) : (
+              Object.entries(properties).map(([k, schema]) =>
+                controlForParam(k, schema, form[k], (v) => setForm((f) => ({ ...f, [k]: v })), colors),
+              )
+            )}
+            {open && (
+              <Field label={t('wd.eventExtra')} hint={t('wd.eventExtraHint')} style={{ marginBottom: 0 }}>
+                <TextArea
+                  value={extra}
+                  onChange={(e) => setExtra(e.target.value)}
+                  placeholder={'{\n  "path": "/tmp/demo"\n}'}
+                  rows={4}
+                />
+              </Field>
+            )}
+            <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+              <span
+                onClick={submit}
+                className={busy ? undefined : 'btn-hover'}
+                style={{ ...buttonStyles(colors).accent, cursor: busy ? 'default' : 'pointer', opacity: busy ? 0.6 : 1 }}
+              >
+                {busy ? t('wd.sending') : t('wd.send')}
+              </span>
+              {done && <span style={{ color: colors.toolCompleted, fontSize: fontSizes.sm }}>{done}</span>}
+              {error && <span style={{ color: colors.toolFailed, fontSize: fontSizes.sm }}>{error}</span>}
+            </div>
+            {/* Sent event + its reply, shown right under the form after sending. */}
+            {sent && (
+              <div style={{ borderTop: '1px solid ' + colors.border, paddingTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ fontSize: fontSizes.sm, color: colors.textDim }}>
+                  {t('wd.eventSentPreview')} <strong style={{ color: colors.text }}>{sent.type}</strong>
+                </div>
+                {Object.keys(sent.payload).length > 0 && (
+                  <div style={{ minWidth: 0 }}>
+                    <CollapsibleCode code={JSON.stringify(sent.payload, null, 2)} language="json" />
+                  </div>
+                )}
+                <div style={{ fontSize: fontSizes.sm, color: colors.textDim }}>
+                  {t('wd.eventResponse')}
+                  {sent.reply ? <span style={{ color: colors.textDimmed }}> · {sent.reply.type}</span> : null}:
+                </div>
+                {sent.reply ? (
+                  <div style={{ minWidth: 0 }}>
+                    <CollapsibleCode
+                      code={JSON.stringify(sent.reply.payload ?? {}, null, 2)}
+                      language="json"
+                    />
+                  </div>
+                ) : (
+                  <span style={{ fontSize: fontSizes.sm, color: colors.textDimmed }}>{t('wd.eventWaiting')}</span>
+                )}
+              </div>
+            )}
+          </div>
+        </Modal>
       )}
     </div>
   )

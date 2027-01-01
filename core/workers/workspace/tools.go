@@ -134,6 +134,8 @@ func SchemaDump() []map[string]any {
 	// in toolSpecs; include it here so a reason worker seeding this contract also
 	// learns it exists.
 	out = append(out, skillSchemaEntry())
+	// Local stdio MCP discovery/management extensions (mcp.go), same reason.
+	out = append(out, mcpSchemaEntries()...)
 	return out
 }
 
@@ -354,6 +356,7 @@ func (w *WorkspaceWorker) registerExtensions() {
 	w.registerMountExtensions()
 	w.registerModeExtension()
 	w.registerSkillsExtension()
+	w.registerMCPExtensions()
 	w.registerApproverExtension()
 	w.registerElicitationResponseExtension()
 	w.registerReadme()

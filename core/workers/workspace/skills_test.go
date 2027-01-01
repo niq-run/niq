@@ -78,9 +78,54 @@ func TestReadmeIncludesSkills(t *testing.T) {
 	w.buildHandlers()
 
 	text := w.readmeText()
-	for _, want := range []string{"skills { query? }", "## Skills", "review", filepath.Join(mount, "skills", "review")} {
+	for _, want := range []string{"skills { query?, mount? }", "## Skills", "review", filepath.Join(mount, "skills", "review")} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("readme missing %q:\n%s", want, text)
 		}
+	}
+}
+
+// TestSkillsMountParam verifies the skills tool honors a mount selector and
+// returns an error for an unknown mount.
+func TestSkillsMountParam(t *testing.T) {
+	m1 := t.TempDir()
+	m2 := t.TempDir()
+	writeSkill(t, m1, "skills/one", "---\nname: one\n---\n")
+	writeSkill(t, m2, "skills/two", "---\nname: two\ndescription: second mount\n---\n")
+
+	b := backend.NewEmbeddedBackend([]string{m1, m2})
+	ch := &stubChannel{}
+	w := New(Config{ID: "ws-skills-mount", Bus: ch, Backend: b})
+	w.buildHandlers()
+
+	evt := event.New(TypeSkillList, "caller", map[string]any{"mount": m2})
+	evt.RequestId = "r2"
+	if !w.DispatchExtension(evt) {
+		t.Fatal("workspace does not serve skills")
+	}
+	reply, ok := ch.waitForReplyTo("r2", event.TypeRequestCompleted, time.Second)
+	if !ok {
+		t.Fatalf("no reply, last = %v", ch.lastReplyType())
+	}
+	skills, _ := reply.Payload["skills"].([]backend.Skill)
+	if len(skills) != 1 || skills[0].Name != "two" || skills[0].Mount != m2 {
+		t.Fatalf("reply skills = %+v, want only two from m2", reply.Payload["skills"])
+	}
+	if reply.Payload["mount"] != m2 {
+		t.Fatalf("reply mount = %v, want %q", reply.Payload["mount"], m2)
+	}
+
+	bad := event.New(TypeSkillList, "caller", map[string]any{"mount": filepath.Join(m1, "missing")})
+	bad.RequestId = "r3"
+	if !w.DispatchExtension(bad) {
+		t.Fatal("workspace does not serve skills")
+	}
+	failed, ok := ch.waitForReplyTo("r3", event.TypeRequestFailed, time.Second)
+	if !ok {
+		t.Fatalf("unknown mount did not fail, last = %v", ch.lastReplyType())
+	}
+	errText, _ := failed.Payload["error"].(string)
+	if !strings.Contains(errText, "not mounted") {
+		t.Fatalf("error = %q, want not mounted", errText)
 	}
 }

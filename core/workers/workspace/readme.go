@@ -47,8 +47,8 @@ func (w *WorkspaceWorker) readmeText() string {
 	}
 
 	return fmt.Sprintf(
-		"%s\n\n## Current\n\n- mode: %s\n- mounts: %s\n- primary mount: %s\n- approver: %s\n- tools available: %s\n\n## Skills\n\n%s\n",
-		workspaceReadme, mode, mountList, primary, approver, toolList, w.skillSummary())
+		"%s\n\n## Current\n\n- mode: %s\n- mounts: %s\n- primary mount: %s\n- approver: %s\n- tools available: %s\n- MCP servers: %s\n\n## Skills\n\n%s\n",
+		workspaceReadme, mode, mountList, primary, approver, toolList, w.mcpSummary(), w.skillSummary())
 }
 
 // workspaceReadme is the agent-facing usage guide returned by worker.readme.
@@ -73,9 +73,26 @@ File and search:
   process and preserves the partial output.
 
 Workspace skills:
-- skills { query? } — list the skills (directories containing SKILL.md) inside
-  the mounts, with name, description and path. This returns metadata only; read
-  the skill's path when a task matches its description.
+- skills { query?, mount? } — list the skills (directories containing SKILL.md)
+  inside the mounts, with name, description and path. Pass mount (a root from
+  mount.list) to scan only that mounted directory. This returns metadata only;
+  read the skill's path when a task matches its description.
+
+Local (stdio) MCP servers:
+- mcp.server.list {} — list configured local MCP servers (name, command, status,
+  tool count).
+- mcp.tool.list { server, refresh? } — list one server's tools (names and short
+  descriptions only).
+- mcp.tool.desc { server, tools: [...] } — fetch input/output schemas for the
+  chosen tools.
+- mcp.tool.call { server, tool, arguments } — invoke a tool on that server.
+- mcp.server.add { name, command, args?, cwd?, env?, allowed_tools? } — add and
+  persist a stdio server (starts it and lists its tools). Non-approver requests
+  wait for the approver's consent; requires readwrite mode.
+- mcp.server.update { name, ...fields } — change, reconnect and persist a server;
+  same approval and mode rules as add.
+- mcp.server.remove { name } — remove a server, terminate its process and
+  persist.
 
 Boundary and mode:
 - mount.add { path } — mount an extra directory. A non-approver's request waits
@@ -108,6 +125,11 @@ Boundary and mode:
 - Skills live in the mounts as directories with a SKILL.md entry. Call 'skills'
   before a filesystem task to see whether a skill already covers it; do not
   assume an installed skill will be found without looking.
+- Local MCP servers run as host subprocesses with host privileges: the mount
+  boundary constrains files and cwd, not what the server process itself can
+  reach. Adding/updating a server is privileged and approval-gated; calling MCP
+  tools and starting servers require readwrite mode (read-only allows
+  server.list and cached tool discovery only).
 - A non-zero exit code from bash is a result, not a tool failure — read the exit
   code and stderr to decide what happened.
 - mount.add / mount.remove / approver.set are configuration: they change this

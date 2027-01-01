@@ -25,6 +25,7 @@ import type {
   WorkerCredential,
   WorkerInfo,
   WorkerSkillListResult,
+  McpServerWriteBody,
 } from '../types'
 
 // Control-plane base: the control plane owns the origin for the whole product —
@@ -743,9 +744,11 @@ export async function fetchWorkerMounts(id: string, signal?: AbortSignal): Promi
 
 // fetchWorkerSkills asks a workspace worker for the skills visible in its
 // mounted directories over the bus (skills), so the talk input can offer
-// skill references without a bespoke endpoint per skill.
-export async function fetchWorkerSkills(id: string, signal?: AbortSignal): Promise<WorkerSkillListResult> {
-  const res = await fetch(p(`/api/workers/${encodeURIComponent(id)}/skills`), { signal })
+// skill references without a bespoke endpoint per skill. Passing mount limits
+// the scan to one mounted directory.
+export async function fetchWorkerSkills(id: string, signal?: AbortSignal, mount?: string): Promise<WorkerSkillListResult> {
+  const q = mount ? `?mount=${encodeURIComponent(mount)}` : ''
+  const res = await fetch(p(`/api/workers/${encodeURIComponent(id)}/skills${q}`), { signal })
   if (!res.ok) throw new Error((await res.text()).trim() || 'skills failed: ' + res.status)
   return res.json()
 }
@@ -987,16 +990,16 @@ export function mcpDescribeTool(id: string, server: string, tools: string[]): Pr
 
 export function mcpAddServer(
   id: string,
-  body: { name: string; url: string; protocol?: string; headers?: Record<string, string>; allowed_tools?: string[] },
+  body: McpServerWriteBody,
 ): Promise<AskResult> {
-  return askWorker(id, 'mcp.server.add', body, { timeoutMs: 30000 })
+  return askWorker(id, 'mcp.server.add', body as unknown as Record<string, unknown>, { timeoutMs: 30000 })
 }
 
 export function mcpUpdateServer(
   id: string,
-  body: { name: string; url?: string; protocol?: string; headers?: Record<string, string>; allowed_tools?: string[] },
+  body: McpServerWriteBody,
 ): Promise<AskResult> {
-  return askWorker(id, 'mcp.server.update', body, { timeoutMs: 30000 })
+  return askWorker(id, 'mcp.server.update', body as unknown as Record<string, unknown>, { timeoutMs: 30000 })
 }
 
 export function mcpRemoveServer(id: string, name: string): Promise<AskResult> {

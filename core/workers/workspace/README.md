@@ -1,11 +1,13 @@
 # workspace — the agent's environment: files, shell, and skills
 
-Workspace Worker provides file read, write, edit, shell command execution, and
-discovery of the skills installed in its mounts. It stands in for the "environment" a
-mainstream cloud agent is given: a reason worker discovers it through the directory
-worker, then discovers what it offers (including `skills`). Skill *use* goes back
-through the ordinary file tools — discovery returns metadata, the instructions are
-read with `read`.
+Workspace Worker provides file read, write, edit, shell command execution,
+discovery of the skills installed in its mounts, and local **stdio MCP** servers
+(configured per workspace and exposed through the same progressive discovery
+surface as the remote `mcp` worker). It stands in for the "environment" a
+mainstream cloud agent is given: a reason worker discovers it through the
+directory worker, then discovers what it offers (including `skills`). Skill *use*
+goes back through the ordinary file tools — discovery returns metadata, the
+instructions are read with `read`.
 
 ## Architecture
 
@@ -114,6 +116,76 @@ The scan is bounded so a large mount stays cheap (depth, total directories, entr
 known-heavy subtrees (`node_modules`, `.git`, `vendor`, …) are skipped, and a skill's
 subtree is not descended into (a nested `SKILL.md` is not a second skill). An optional
 `query` filters over name, description and path.
+
+`skills` also accepts an optional `mount` parameter (a root path from `mount.list`):
+when supplied, only that mounted directory is scanned and an unknown mount is an
+error (the message lists the available mounts). Omitting it scans all mounts. When
+scanning multiple mounts, directory and entry budgets are allocated per mount so a
+large first mount cannot starve the others; the entry allowance is split evenly
+across the mounts being scanned.
+
+## Local (stdio) MCP servers
+
+A workspace can declare local stdio MCP servers in `params.mcp_servers` (also
+editable at runtime through the MCP management events). The workspace backend
+owns process startup via the optional `wsbackend.CommandStarter` capability
+(`EmbeddedBackend` implements it with `os/exec`; `cwd` resolves inside the mount
+boundary and defaults to the primary mount).
+
+```jsonc
+{
+  "mcp_servers": [
+    {
+      "name": "filesystem",
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "/proj/workspace"],
+      "cwd": ".",
+      "env": { "API_KEY": "vault://demo/api-key" }, // resolved at spawn
+      "allowed_tools": ["read_file", "list_directory"] // optional
+    }
+  ]
+}
+```
+
+The bus surface mirrors the remote `mcp` worker's progressive tools:
+
+| Event | Purpose |
+|---|---|
+| `mcp.server.list` | List configured servers (name, command, status, cached tool count, pid/protocol once connected). |
+| `mcp.server.add` | Add a server at runtime, start it, list its tools, persist (`{ name, command, args?, cwd?, env?, allowed_tools? }`). |
+| `mcp.server.update` | Change fields, replace the client, reconnect/re-list, persist (`{ name, ...fields }`). |
+| `mcp.server.remove` | Remove the server, terminate its process, persist (`{ name }`). |
+| `mcp.tool.list` | List one server's tools (name + one-line description only; `refresh` re-fetches). |
+| `mcp.tool.desc` | Batch input/output schemas for chosen tools (`{ server, tools: [...] }`). |
+| `mcp.tool.call` | Invoke a tool (`{ server, tool, arguments }`); `isError` becomes `request.failed`. |
+
+Behavior and boundaries:
+
+- **Lazy, shared session**: a server spawns on its first `tool.list` / `tool.call`
+  (or eagerly on `server.add` to prime and validate the tool list), is shared by
+  concurrent calls, and is respawned on the next call after a failure.
+  `mcp.server.update` / `remove` / worker `Stop` close the session and terminate
+  the process group (stdin close → grace period → SIGTERM/SIGKILL).
+- **Persistence**: `params.mcp_servers` (or the standalone declaration's
+  `mcp_servers` field) is the single source of truth, written through
+  `PatchConfig`. Runtime changes roll back if the declaration write fails.
+  `Snapshot()` carries no server config.
+- **Approval and mode**: spawning a local command is host-level execution.
+  `mcp.server.add` / `update` require the normal read/write mode and, like
+  `mount.add`, a non-approver request parks behind `elicitation.request` until
+  the approver accepts; `remove` narrows capability and is not approval-gated.
+  `mcp.tool.call` also requires read/write mode. In read-only mode
+  `mcp.server.list` works, and `tool.list` / `tool.desc` only serve the cache (or
+  an already-running session) without spawning.
+- **Environment**: children inherit only a minimal host environment (`PATH`,
+  `HOME`, `USER`, `TMPDIR`, `LANG`, platform basics) and then the configured
+  `env`, whose values are resolved against the shared credential resolver at
+  spawn time (stdio env is fixed per process; restart/update to pick up a new
+  secret). `env` values are never included in `mcp.server.list` or approval
+  context (only key names are shown).
+- **Progressive only**: remote tools never become individual bus extensions; the
+  event surface stays the fixed `mcp.*` set above. `mcp.server.list` is also
+  summarized in `worker.readme`.
 
 ## Tool routing
 
@@ -284,7 +356,9 @@ func (b *MyBackend) Write(ctx context.Context, path, content string) error { ...
 | `approver.go` | approver.set — runtime handover of the approval role |
 | `mode.go` | mode.set (readwrite/readonly) extension |
 | `tools.go` | tool handler assembly from backend interfaces |
-| `skills.go` | `skills` tool: projects the backend's `SkillLister` as a capability, applies the query filter, and summarizes skills in the readme |
+| `skills.go` | `skills` tool: projects the backend's `SkillLister` as a capability, applies the mount selector and query filter, and summarizes skills in the readme |
+| `mcp.go` | local stdio MCP servers: `params.mcp_servers` parsing, progressive `mcp.server.*` / `mcp.tool.*` extensions, approval-gated mutations, persistence, readme summary |
+| `mcp_client.go` | one stdio MCP server behind the official go-sdk client: lazy spawn/connect, shared session, tool list/call, process/session cleanup |
 
 ## Design constraints
 

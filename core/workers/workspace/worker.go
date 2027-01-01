@@ -47,6 +47,11 @@ type Config struct {
 	// survive a restart (the approval inbox, the mode, the approver). Baseworker
 	// machinery; nil leaves signalling off.
 	OnDurableChange func()
+
+	// MCPServers is the declared baseline of local stdio MCP servers
+	// (params.mcp_servers). Runtime mcp.server.add/remove/update patch the
+	// declaration and mutate the live client set.
+	MCPServers []MCPServerConfig
 }
 
 // WorkspaceWorker is a worker.ManagedWorker that provides file, command,
@@ -78,6 +83,14 @@ type WorkspaceWorker struct {
 	approver         string
 	pendingMu        sync.Mutex
 	pendingApprovals map[string]*pendingApproval
+
+	// Local stdio MCP servers (mcp.go). mcpMu guards the client/cache maps;
+	// each client guards its own session/process. Tool calls and handler
+	// goroutines read them concurrently with runtime add/update/remove.
+	mcpMu          sync.Mutex
+	mcpClients     map[string]*stdioMCPClient
+	mcpTools       map[string][]mcpToolInfo
+	mcpToolsExpiry map[string]time.Time
 }
 
 func New(cfg Config) *WorkspaceWorker {
@@ -88,6 +101,21 @@ func New(cfg Config) *WorkspaceWorker {
 		approver:         cfg.Approver,
 		pendingApprovals: make(map[string]*pendingApproval),
 		activeCalls:      make(map[string]*activeToolCall),
+		mcpClients:       make(map[string]*stdioMCPClient),
+		mcpTools:         make(map[string][]mcpToolInfo),
+		mcpToolsExpiry:   make(map[string]time.Time),
+	}
+	for _, sc := range cfg.MCPServers {
+		valid, err := validateMCPServerConfig(sc)
+		if err != nil {
+			log.Printf("[workspace %s] ignoring invalid MCP server %q: %v", cfg.ID, sc.Name, err)
+			continue
+		}
+		if _, exists := w.mcpClients[valid.Name]; exists {
+			log.Printf("[workspace %s] ignoring duplicate MCP server %q", cfg.ID, valid.Name)
+			continue
+		}
+		w.mcpClients[valid.Name] = w.newMCPClient(valid)
 	}
 	// Durable-change signalling is the base's machinery (baseworker); the
 	// mechanism only decides when to raise it (see handleModeSet /
@@ -133,14 +161,21 @@ func (w *WorkspaceWorker) Start(ctx context.Context) error {
 
 func (w *WorkspaceWorker) Stop() error {
 	w.mu.Lock()
-	defer w.mu.Unlock()
 	if !w.started {
+		w.mu.Unlock()
 		return nil
 	}
-	w.cancelRun()
+	cancel := w.cancelRun
 	w.cancelRun = nil
 	w.runCtx = nil
 	w.started = false
+	w.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	// Terminate stdio MCP child processes off the lock: Close waits for each
+	// process to exit (briefly) and may signal its process group.
+	w.stopMCPClients()
 	return nil
 }
 

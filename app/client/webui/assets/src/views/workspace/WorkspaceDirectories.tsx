@@ -1,15 +1,140 @@
 // Workspace directories: one list where each mounted directory shows its git
-// branches and diff line counts, with inline remove and add controls. This is
-// the gate for future file/terminal/diff detail built on the same workspace
-// view data model.
-import { useState } from 'react'
-import { fontSizes, useTheme } from '../../theme'
+// branches and diff line counts, with inline remove and add controls. Paths use
+// a middle ellipsis (keeping both ends readable) and reveal the full path on
+// hover; each repository's branch/diff info sits immediately after its path.
+import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { fontSizes, type Palette, useTheme } from '../../theme'
 import { useI18n } from '../../i18n'
 import { CONTROL_H, TextInput, controlButtonStyles } from '../../components/ui/Form'
 import type { WorkspaceRepoGit } from './workspaceGit'
 import WorkspaceSection from './WorkspaceSection'
 
 const MONO = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
+
+let pathMeasureCtx: CanvasRenderingContext2D | null | undefined
+
+// middleEllipsis shortens text to maxWidth pixels by keeping both ends and
+// hiding the middle behind an ellipsis, so a path's leading root and trailing
+// directory name both stay recognisable.
+function middleEllipsis(text: string, maxWidth: number, font: string): string {
+  if (typeof document === 'undefined' || !text) return text
+  if (pathMeasureCtx === undefined) pathMeasureCtx = document.createElement('canvas').getContext('2d')
+  const ctx = pathMeasureCtx
+  if (!ctx || maxWidth <= 0) return text
+  ctx.font = font
+  const measure = (value: string) => ctx.measureText(value).width
+  if (measure(text) <= maxWidth) return text
+  let head = Math.ceil(text.length * 0.6)
+  let tail = text.length - head
+  const build = () => text.slice(0, head) + '\u2026' + (tail > 0 ? text.slice(text.length - tail) : '')
+  while (measure(build()) > maxWidth && (head > 1 || tail > 1)) {
+    if (head > tail * 1.2) head -= 1
+    else tail -= 1
+  }
+  return build()
+}
+
+// PathWithMeta renders a path followed immediately by its metadata (primary
+// marker, branch pill, diff counts). The row's width is measured so the path
+// middle-ellipsizes to leave room for the metadata; title carries the full
+// path for hover.
+function PathWithMeta({
+  path,
+  meta,
+  metaKey = '',
+  fontSize,
+  color,
+  style,
+}: {
+  path: string
+  meta?: React.ReactNode
+  metaKey?: string
+  fontSize: number
+  color: string
+  style?: CSSProperties
+}) {
+  const rowRef = useRef<HTMLSpanElement>(null)
+  const metaRef = useRef<HTMLSpanElement>(null)
+  const [shown, setShown] = useState(path)
+  const font = `${fontSize}px ${MONO}`
+
+  useLayoutEffect(() => {
+    const row = rowRef.current
+    if (!row) return
+    const update = () => {
+      const rowW = row.clientWidth
+      if (rowW <= 0) return
+      const metaW = metaRef.current ? metaRef.current.getBoundingClientRect().width : 0
+      const gap = metaRef.current ? 8 : 0
+      setShown(middleEllipsis(path, rowW - metaW - gap, font))
+    }
+    update()
+    let ro: ResizeObserver | null = null
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(update)
+      ro.observe(row)
+      if (metaRef.current) ro.observe(metaRef.current)
+    } else {
+      window.addEventListener('resize', update)
+    }
+    return () => {
+      if (ro) ro.disconnect()
+      else window.removeEventListener('resize', update)
+    }
+  }, [path, font, metaKey])
+
+  return (
+    <span
+      ref={rowRef}
+      style={{ flex: '1 1 auto', minWidth: 0, display: 'flex', alignItems: 'center', gap: 8, ...style }}
+    >
+      <span
+        title={path}
+        style={{
+          flex: '0 1 auto', minWidth: 0, overflow: 'hidden', whiteSpace: 'nowrap',
+          fontFamily: MONO, fontSize, color, lineHeight: '20px',
+        }}
+      >
+        {shown}
+      </span>
+      {meta && (
+        <span ref={metaRef} style={{ flexShrink: 0, display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+          {meta}
+        </span>
+      )}
+    </span>
+  )
+}
+
+function RepoGitMeta({ repo, colors }: { repo: WorkspaceRepoGit; colors: Palette }) {
+  return (
+    <>
+      <span
+        title={repo.branch}
+        style={{
+          maxWidth: 160, boxSizing: 'border-box', padding: '1px 7px', borderRadius: 4,
+          border: '1px solid ' + colors.accentBorder, background: colors.accentBg,
+          color: colors.accent, fontFamily: MONO, fontSize: fontSizes.xs,
+          lineHeight: '16px', textAlign: 'left', whiteSpace: 'nowrap',
+          overflow: 'hidden', textOverflow: 'ellipsis',
+        }}
+      >
+        {repo.branch || '\u2014'}
+      </span>
+      <span style={{
+        display: 'inline-flex', alignItems: 'center', gap: 6,
+        fontFamily: MONO, fontSize: fontSizes.xs, lineHeight: '16px',
+      }}>
+        <span style={{ color: repo.additions > 0 ? colors.toolCompleted : colors.textDimmed }}>
+          +{repo.additions}
+        </span>
+        <span style={{ color: repo.deletions > 0 ? colors.toolFailed : colors.textDimmed }}>
+          -{repo.deletions}
+        </span>
+      </span>
+    </>
+  )
+}
 
 export default function WorkspaceDirectories({
   mounts, primary, repos, loading, onAdd, onRemove,
@@ -27,14 +152,6 @@ export default function WorkspaceDirectories({
   const [busy, setBusy] = useState<'' | 'add' | 'remove'>('')
   const [busyPath, setBusyPath] = useState('')
   const [error, setError] = useState('')
-  // Branch pills hug their own text, but share one left edge: the branch
-  // column is sized to the longest branch name (in monospace `ch`) so the
-  // short ones do not get stretched into wide boxes.
-  const maxBranchChars = Math.min(24, repos.reduce(
-    (max, repo) => Math.max(max, [...(repo.branch || '—')].length),
-    4,
-  ))
-  const branchColumn = `calc(${maxBranchChars}ch + 18px)`
 
   const submitAdd = async () => {
     const trimmed = path.trim()
@@ -76,16 +193,29 @@ export default function WorkspaceDirectories({
           {t('workspaceView.loading')}
         </div>
       ) : mounts.length === 0 ? (
-        <div style={{ padding: '12px 14px', color: colors.textDimmed, fontSize: fontSizes.sm }}>
+        <div style={{ padding: '14px', color: colors.textDimmed, fontSize: fontSizes.sm }}>
           {t('workspaceView.mounts.empty')}
         </div>
       ) : mounts.map((mount, i) => {
         const mountRepos = repos.filter((repo) => repo.mount === mount)
         const removing = busy === 'remove' && busyPath === mount
         // A mount that is itself the git repository (no child repos) shows its
-        // branch and diff counts inline beside the directory path, instead of
-        // leaving an empty left column on a second line.
+        // branch and diff counts inline after the directory path.
         const selfRepo = mountRepos.length === 1 && mountRepos[0].path === mount ? mountRepos[0] : null
+        const primaryTag = mount === primary ? (
+          <span style={{
+            flexShrink: 0, color: colors.accent, fontSize: fontSizes.xs,
+            lineHeight: '20px', whiteSpace: 'nowrap',
+          }}>
+            {t('workspaceView.mounts.primary')}
+          </span>
+        ) : null
+        const mountMeta = (primaryTag || selfRepo) ? (
+          <>
+            {primaryTag}
+            {selfRepo && <RepoGitMeta repo={selfRepo} colors={colors} />}
+          </>
+        ) : null
         return (
           <div
             key={mount}
@@ -96,55 +226,13 @@ export default function WorkspaceDirectories({
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-              <span style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'baseline', gap: 4 }}>
-                <span
-                  title={mount}
-                  style={{
-                    flex: '0 1 auto', minWidth: 0, fontFamily: MONO, fontSize: fontSizes.sm, lineHeight: '20px',
-                    color: colors.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                  }}
-                >
-                  {mount}
-                </span>
-                {mount === primary && (
-                  <span style={{
-                    flexShrink: 0, color: colors.accent, fontSize: fontSizes.xs,
-                    lineHeight: '20px', whiteSpace: 'nowrap',
-                  }}>
-                    {t('workspaceView.mounts.primary')}
-                  </span>
-                )}
-                {selfRepo && (
-                  <span style={{
-                    alignSelf: 'center', flexShrink: 0, marginLeft: 4,
-                    display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 0,
-                  }}>
-                    <span
-                      title={selfRepo.branch}
-                      style={{
-                        maxWidth: 160, boxSizing: 'border-box', padding: '1px 7px', borderRadius: 4,
-                        border: '1px solid ' + colors.accentBorder, background: colors.accentBg,
-                        color: colors.accent, fontFamily: MONO, fontSize: fontSizes.xs,
-                        lineHeight: '16px', textAlign: 'left', whiteSpace: 'nowrap',
-                        overflow: 'hidden', textOverflow: 'ellipsis',
-                      }}
-                    >
-                      {selfRepo.branch || '—'}
-                    </span>
-                    <span style={{
-                      display: 'inline-flex', alignItems: 'center', gap: 6,
-                      fontFamily: MONO, fontSize: fontSizes.xs, lineHeight: '16px',
-                    }}>
-                      <span style={{ color: selfRepo.additions > 0 ? colors.toolCompleted : colors.textDimmed }}>
-                        +{selfRepo.additions}
-                      </span>
-                      <span style={{ color: selfRepo.deletions > 0 ? colors.toolFailed : colors.textDimmed }}>
-                        -{selfRepo.deletions}
-                      </span>
-                    </span>
-                  </span>
-                )}
-              </span>
+              <PathWithMeta
+                path={mount}
+                meta={mountMeta}
+                metaKey={`${mount === primary}|${selfRepo?.branch || ''}|${selfRepo?.additions ?? 0}|${selfRepo?.deletions ?? 0}`}
+                fontSize={fontSizes.sm}
+                color={colors.text}
+              />
               <span
                 role="button"
                 aria-label={t('workspaceView.mounts.remove')}
@@ -177,60 +265,22 @@ export default function WorkspaceDirectories({
                 </span>
               </div>
             )}
-            {!selfRepo && mountRepos.map((repo) => {
-              const showPath = repo.path !== mount
-              return (
-                <div
-                  key={repo.path}
-                  data-workspace-repo={repo.path}
-                  data-workspace-branch={repo.branch}
-                  style={{
-                    display: 'flex', alignItems: 'center', gap: 10, marginTop: 5,
-                    minWidth: 0, fontSize: fontSizes.xs,
-                  }}
-                >
-                  <span
-                    title={showPath ? repo.path : undefined}
-                    style={{
-                      flex: 1, minWidth: 0, fontFamily: MONO, fontSize: fontSizes.xs, lineHeight: 1.65,
-                      color: colors.textDimmed,
-                      overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                    }}
-                  >
-                    {showPath ? repo.path : ''}
-                  </span>
-                  <span style={{
-                    flexShrink: 0, display: 'grid', gridTemplateColumns: branchColumn + ' 96px', columnGap: 10,
-                    alignItems: 'center', minWidth: 0,
-                  }}>
-                    <span
-                      title={repo.branch}
-                      style={{
-                        justifySelf: 'start', maxWidth: '100%', boxSizing: 'border-box',
-                        padding: '1px 7px', borderRadius: 4,
-                        border: '1px solid ' + colors.accentBorder, background: colors.accentBg,
-                        color: colors.accent, fontFamily: MONO, fontSize: fontSizes.xs,
-                        lineHeight: '16px', textAlign: 'left', whiteSpace: 'nowrap',
-                        overflow: 'hidden', textOverflow: 'ellipsis',
-                      }}
-                    >
-                      {repo.branch || '—'}
-                    </span>
-                    <span style={{
-                      display: 'grid', gridTemplateColumns: '1fr 1fr', columnGap: 6,
-                      fontFamily: MONO, fontSize: fontSizes.xs, lineHeight: '16px',
-                    }}>
-                      <span style={{ textAlign: 'right', color: repo.additions > 0 ? colors.toolCompleted : colors.textDimmed }}>
-                        +{repo.additions}
-                      </span>
-                      <span style={{ textAlign: 'right', color: repo.deletions > 0 ? colors.toolFailed : colors.textDimmed }}>
-                        -{repo.deletions}
-                      </span>
-                    </span>
-                  </span>
-                </div>
-              )
-            })}
+            {!selfRepo && mountRepos.map((repo) => (
+              <div
+                key={repo.path}
+                data-workspace-repo={repo.path}
+                data-workspace-branch={repo.branch}
+                style={{ display: 'flex', alignItems: 'center', marginTop: 5, minWidth: 0 }}
+              >
+                <PathWithMeta
+                  path={repo.path}
+                  meta={<RepoGitMeta repo={repo} colors={colors} />}
+                  metaKey={`${repo.branch}|${repo.additions}|${repo.deletions}`}
+                  fontSize={fontSizes.xs}
+                  color={colors.textDimmed}
+                />
+              </div>
+            ))}
           </div>
         )
       })}

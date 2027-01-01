@@ -46,6 +46,10 @@ func buildWorkspaceSpec(ctx builtin.BuildContext, cfg coreworker.WorkerManifest)
 		id = "ws-" + helper.SafeName(mounts[0])
 	}
 	approver := approverParam(p)
+	mcpServers, err := workspace.ParseMCPServersParam(p)
+	if err != nil {
+		return coreworker.SpawnSpec{}, fmt.Errorf("workspace: %w", err)
+	}
 	params := p
 	params["mounts"] = mounts
 	params["approver"] = approver
@@ -79,10 +83,11 @@ func buildWorkspaceSpec(ctx builtin.BuildContext, cfg coreworker.WorkerManifest)
 			}
 		}
 		return workspace.New(workspace.Config{
-			ID:       id,
-			Bus:      ch,
-			Backend:  wsbackend.NewEmbeddedBackend(mounts),
-			Approver: approver,
+			ID:         id,
+			Bus:        ch,
+			Backend:    wsbackend.NewEmbeddedBackend(mounts),
+			Approver:   approver,
+			MCPServers: mcpServers,
 			// The mount set and the approval role are configuration: a runtime
 			// mount.add / mount.remove / approver.set patches params.mounts /
 			// params.approver, so the declaration and the live worker stay one
@@ -118,7 +123,7 @@ func approverParam(p map[string]any) string {
 }
 
 // ── spawn contract ──
-var spawnParamsWorkspace = []builtin.ParamSpec{{Name: "mounts"}, {Name: "path"}, {Name: "approver"}}
+var spawnParamsWorkspace = []builtin.ParamSpec{{Name: "mounts"}, {Name: "path"}, {Name: "approver"}, {Name: "mcp_servers"}}
 
 func workspaceIdentitySeed() corebus.IdentitySeed {
 	// The workspace replies to tool calls (request.*), asks its approver to

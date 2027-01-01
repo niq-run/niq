@@ -161,11 +161,11 @@ export default function McpWorkerPanel({
           key: draftKey++,
           orig: s.name,
           name: s.name,
-          url: s.url,
+          url: s.url || '',
           protocol,
           headers,
           allowedTools,
-          oURL: s.url,
+          oURL: s.url || '',
           oProtocol: protocol,
           oHeaders: headersKey(headers),
           oAllowed: allowedTools.join('\n'),
@@ -354,6 +354,7 @@ export default function McpWorkerPanel({
   const [descByServer, setDescByServer] = useState<Record<string, Record<string, McpToolInfo>>>({})
   const [descBusy, setDescBusy] = useState<Record<string, boolean>>({})
   const [descErr, setDescErr] = useState<Record<string, string>>({})
+  const [descOpen, setDescOpen] = useState<Record<string, boolean>>({})
 
   // loadTools renders a server's list. Expanding uses the worker's cached list
   // (fast); the explicit refresh action asks for a fresh remote fetch, which is
@@ -607,27 +608,36 @@ export default function McpWorkerPanel({
                     ) : !tools || tools.length === 0 ? (
                       <div style={hintStyle(colors)}>{t('mcp.tools.none')}</div>
                     ) : (
-                      tools.map((tool) => (
-                        <div key={tool.name} style={{ marginBottom: 10 }}>
-                          <div style={{ display: 'flex', gap: 8, alignItems: 'baseline', flexWrap: 'wrap' }}>
-                            <code style={{ color: colors.text, fontSize: fontSizes.sm, fontFamily: monoFont }}>{tool.name}</code>
-                            {tool.description && (
-                              <span style={{ color: colors.textDim, fontSize: fontSizes.xs, lineHeight: 1.5 }}>{tool.description}</span>
-                            )}
-                          </div>
-                          {(() => {
-                            const dkey = s.name + '\n' + tool.name
-                            const desc = descByServer[s.name]?.[tool.name]
-                            return (
-                              <details
-                                style={{ marginTop: 2 }}
-                                onToggle={(e) => {
-                                  if (e.currentTarget.open) void loadDesc(s.name, tool.name)
+                      tools.map((tool) => {
+                        const dkey = s.name + '\n' + tool.name
+                        const desc = descByServer[s.name]?.[tool.name]
+                        const expanded = !!descOpen[dkey]
+                        return (
+                          <div key={tool.name} style={{ marginBottom: 10 }}>
+                            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                              <span
+                                role="button"
+                                aria-expanded={expanded}
+                                className="btn-hover"
+                                onClick={() => {
+                                  const next = !expanded
+                                  setDescOpen((prev) => ({ ...prev, [dkey]: next }))
+                                  if (next) void loadDesc(s.name, tool.name)
+                                }}
+                                style={{
+                                  display: 'inline-flex', alignItems: 'center', height: 22,
+                                  padding: '0 6px', margin: '0 -6px', borderRadius: 4,
+                                  cursor: 'pointer', userSelect: 'none',
                                 }}
                               >
-                                <summary style={{ cursor: 'pointer', color: colors.textDimmed, fontSize: fontSizes.xs }}>
-                                  {t('mcp.tools.definition')}
-                                </summary>
+                                <code style={{ color: colors.text, fontSize: fontSizes.sm, fontFamily: monoFont, lineHeight: 1 }}>{tool.name}</code>
+                              </span>
+                              {tool.description && (
+                                <span style={{ color: colors.textDim, fontSize: fontSizes.xs, lineHeight: 1.5 }}>{tool.description}</span>
+                              )}
+                            </div>
+                            {expanded && (
+                              <div style={{ marginTop: 4 }}>
                                 {descBusy[dkey] ? (
                                   <div style={hintStyle(colors)}>{t('mcp.tools.descLoading')}</div>
                                 ) : descErr[dkey] ? (
@@ -651,11 +661,11 @@ export default function McpWorkerPanel({
                                     )}
                                   </>
                                 ) : null}
-                              </details>
-                            )
-                          })()}
-                        </div>
-                      ))
+                              </div>
+                            )}
+                          </div>
+                        )
+                      })
                     )}
                     {toolsBusy !== s.name && (
                       <TextButton band onClick={() => void loadTools(s.name, true)}>{t('mcp.tools.refresh')}</TextButton>

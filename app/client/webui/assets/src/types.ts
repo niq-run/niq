@@ -479,12 +479,35 @@ export type ViewMode = 'talk' | 'events' | 'approvals' | 'workers' | 'mcp' | 'pr
 // worker is an ordinary worker; a single one can front several servers.
 export interface McpServerInfo {
   name: string
-  url: string
+  url?: string
   protocol?: string
   // "connected" (a live session) | "configured" (not connected yet)
   status?: string
   // Cached tool count; agentic mode only fills it once the tool list is read.
   tools?: number
+  // Local stdio transport fields (workspace worker's MCP bridge).
+  transport?: string
+  command?: string
+  cwd?: string
+  pid?: number
+  protocol_version?: string
+  server_info?: { name?: string; version?: string }
+  last_error?: string
+}
+
+// McpServerWriteBody is the shared mutation payload for mcp.server.add /
+// mcp.server.update. Remote mcp workers read url/protocol/headers; workspace
+// workers read command/args/cwd/env. Both accept allowed_tools.
+export interface McpServerWriteBody {
+  name: string
+  url?: string
+  protocol?: string
+  headers?: Record<string, string>
+  command?: string
+  args?: string[]
+  cwd?: string
+  env?: Record<string, string>
+  allowed_tools?: string[]
 }
 
 // McpToolInfo is one tool. mcp.tool.list reports name + description only;
@@ -639,7 +662,7 @@ export interface ProjectStartResult {
 // workers, workspace.attach / workspace.detach) is likewise offered for reason
 // workers. 'io' is the input/output history of an agent-bridge worker
 // (pi / codex).
-export type WorkerDetailTab = 'info' | 'mounts' | 'readme' | 'io' | 'context' | 'model' | 'programs' | 'workspaces' | 'events' | 'perms' | (string & {})
+export type WorkerDetailTab = 'info' | 'mounts' | 'mcp' | 'readme' | 'io' | 'context' | 'model' | 'programs' | 'workspaces' | 'events' | 'perms' | (string & {})
 
 // WorkerSkill is one skill a workspace worker exposes in its mounts: the
 // SKILL.md frontmatter metadata plus the directory to read for instructions.

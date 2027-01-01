@@ -12,7 +12,7 @@ import { awaitReply } from './awaitReply'
 import { isDesktopShell, readDesktopLocalFile } from './desktop'
 
 export type FilePreviewProtocol = 'file' | 'workspace'
-export type FilePreviewRenderType = 'text' | 'markdown' | 'html'
+export type FilePreviewRenderType = 'text' | 'markdown' | 'html' | 'image'
 
 export interface FilePreviewSource {
   /** Canonical URL used as the tab identity. */
@@ -102,12 +102,19 @@ export function filePreviewUrlFromText(raw: string): string | null {
   return normalizeFilePreviewUrl(text)
 }
 
+const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'ico', 'avif', 'svg'])
+
+function previewExt(path: string): string {
+  const clean = path.split(/[?#]/)[0].toLowerCase()
+  const name = clean.slice(clean.lastIndexOf('/') + 1)
+  return name.includes('.') ? name.slice(name.lastIndexOf('.') + 1) : ''
+}
+
 export function inferFilePreviewRenderType(url: string): FilePreviewRenderType {
   let path = url
   try { path = parseFilePreviewSource(url).path } catch { /* fall back to the raw string */ }
-  const clean = path.split(/[?#]/)[0].toLowerCase()
-  const name = clean.slice(clean.lastIndexOf('/') + 1)
-  const ext = name.includes('.') ? name.slice(name.lastIndexOf('.') + 1) : ''
+  const ext = previewExt(path)
+  if (IMAGE_EXTS.has(ext)) return 'image'
   if (ext === 'md' || ext === 'markdown' || ext === 'mdown' || ext === 'mkd') return 'markdown'
   if (ext === 'html' || ext === 'htm') return 'html'
   return 'text'
@@ -162,4 +169,75 @@ export async function readFilePreview(url: string): Promise<string> {
   const reply = await awaitReply(reqId, { tries: 80, intervalMs: 150 })
   if (!reply) throw new Error('no reply from ' + source.workerId)
   return parseWorkspaceReadReply(reply, source)
+}
+
+export interface FilePreviewImage {
+  /** Data URL or same-origin preview URL ready for an <img> src. */
+  src: string
+  mime: string
+}
+
+function parseWorkspaceImageReply(reply: EventPayload): { mime: string; data: string } {
+  if (reply.type !== 'request.completed') {
+    const body = reply.payload ?? {}
+    throw new Error(String(body.error ?? body.reason ?? 'readImg failed'))
+  }
+  const body = reply.payload ?? {}
+  const blocks: unknown[] = []
+  if (Array.isArray(body.content)) blocks.push(...body.content)
+  const result = body.result
+  if (result && typeof result === 'object' && !Array.isArray(result)) {
+    const rc = (result as { content?: unknown }).content
+    if (Array.isArray(rc)) blocks.push(...rc)
+  }
+  for (const block of blocks) {
+    if (!block || typeof block !== 'object') continue
+    const b = block as { type?: unknown; mime?: unknown; data?: unknown }
+    if (b.type === 'image' && typeof b.data === 'string' && b.data !== '') {
+      return { mime: typeof b.mime === 'string' && b.mime ? b.mime : 'image/png', data: b.data }
+    }
+  }
+  throw new Error('worker did not return an image')
+}
+
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result ?? ''))
+    reader.onerror = () => reject(reader.error || new Error('failed to read image bytes'))
+    reader.readAsDataURL(blob)
+  })
+}
+
+/**
+ * Read one preview source as an image. workspace:// uses the worker's readImg
+ * tool (bounded / normalized PNG/JPEG/GIF, or text-backed SVG); file:// uses the
+ * local gateway endpoint, which serves image extensions with their image MIME
+ * type.
+ */
+export async function readFilePreviewImage(url: string): Promise<FilePreviewImage> {
+  const source = parseFilePreviewSource(url)
+  if (source.protocol === 'file') {
+    const res = await fetch(`${getApiBase()}/api/local-file?path=${encodeURIComponent(source.path)}`)
+    if (!res.ok) {
+      const msg = (await res.text()).trim()
+      throw new Error(msg || `HTTP ${res.status}`)
+    }
+    const blob = await res.blob()
+    if (!blob.type.startsWith('image/')) {
+      throw new Error('not an image file: ' + source.path)
+    }
+    return { src: await blobToDataUrl(blob), mime: blob.type }
+  }
+  if (!source.workerId) throw new Error('workspace worker is required')
+  if (previewExt(source.path) === 'svg') {
+    const text = await readFilePreview(source.url)
+    return { src: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(text), mime: 'image/svg+xml' }
+  }
+  const reqId = await sendWorkerEvent(source.workerId, 'readImg', { path: source.path })
+  if (!reqId) throw new Error('no request id for readImg')
+  const reply = await awaitReply(reqId, { tries: 80, intervalMs: 150 })
+  if (!reply) throw new Error('no reply from ' + source.workerId)
+  const { mime, data } = parseWorkspaceImageReply(reply)
+  return { src: `data:${mime};base64,${data}`, mime }
 }

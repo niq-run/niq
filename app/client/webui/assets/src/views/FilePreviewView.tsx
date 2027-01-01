@@ -8,6 +8,7 @@ import remarkGfm from 'remark-gfm'
 import ViewHeader from '../components/shell/ViewHeader'
 import PaneViewTitle, { type PaneViewSwitch } from '../components/shell/PaneViewTitle'
 import LoadingDots from '../components/ui/LoadingDots'
+import ImageLightbox from '../components/media/ImageLightbox'
 import FullscreenReader from '../components/ui/FullscreenReader'
 import TextButton from '../components/ui/TextButton'
 import { CONTROL_H, TextInput, controlButtonStyles } from '../components/ui/Form'
@@ -26,7 +27,7 @@ import {
   setActiveFilePreviewTab, setFilePreviewRenderType, useFilePreviewState, type FilePreviewTab,
 } from '../filePreviewStore'
 import {
-  normalizeFilePreviewUrl, readFilePreview, type FilePreviewRenderType,
+  normalizeFilePreviewUrl, readFilePreview, readFilePreviewImage, type FilePreviewRenderType,
 } from '../services/filePreview'
 
 interface FilePreviewViewProps {
@@ -44,11 +45,13 @@ interface LoadedFile {
   status: 'loading' | 'ready' | 'error'
   url: string
   nonce: number
+  renderType?: FilePreviewRenderType
   content?: string
+  image?: { src: string; mime: string }
   error?: string
 }
 
-const RENDER_TYPES: FilePreviewRenderType[] = ['text', 'markdown', 'html']
+const RENDER_TYPES: FilePreviewRenderType[] = ['text', 'markdown', 'html', 'image']
 const MONO = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
 const MD_FONT_SCALE_KEY = 'niq-file-preview-md-font-scale'
 const MD_FULLSCREEN_WIDTH_KEY = 'niq-file-preview-md-fullscreen-width'
@@ -87,6 +90,7 @@ export default function FilePreviewView({ paneIndex, onClose, nav, focused = fal
   const [loaded, setLoaded] = useState<Record<string, LoadedFile>>({})
   const [mdFontScale, setMdFontScale] = useState<number>(loadMdFontScale)
   const [fullscreen, setFullscreen] = useState<FullscreenMode | null>(null)
+  const [imageFullscreen, setImageFullscreen] = useState(false)
   const fullscreenPlacement = useFullscreenPlacement(fullscreen ?? 'app')
   // The active tab id is stable across the single -> split remount, so an
   // other-pane fullscreen opened from a single pane finds the same tab again.
@@ -118,6 +122,11 @@ export default function FilePreviewView({ paneIndex, onClose, nav, focused = fal
       globalThis.localStorage?.setItem(MD_FULLSCREEN_WIDTH_KEY, String(mdFullWidth))
     } catch { /* storage unavailable: in-memory width still works */ }
   }, [mdFullWidth])
+
+  // Switching tabs/types closes an open image lightbox.
+  useEffect(() => {
+    setImageFullscreen(false)
+  }, [active?.id, active?.renderType])
 
   // Leaving the Markdown view (or its file becoming unavailable) exits the
   // full-screen reader instead of stranding it over another tab.
@@ -163,26 +172,40 @@ export default function FilePreviewView({ paneIndex, onClose, nav, focused = fal
   useEffect(() => {
     if (!active || !active.url) return
     const current = loadedRef.current[active.id]
-    if (current && current.url === active.url && current.nonce === activeNonce && current.status !== 'loading') return
+    if (
+      current && current.url === active.url && current.nonce === activeNonce
+      && current.renderType === active.renderType && current.status !== 'loading'
+    ) return
     let cancelled = false
-    setLoaded((prev) => ({ ...prev, [active.id]: { status: 'loading', url: active.url, nonce: activeNonce } }))
-    readFilePreview(active.url)
-      .then((content) => {
-        if (cancelled) return
-        setLoaded((prev) => ({ ...prev, [active.id]: { status: 'ready', url: active.url, nonce: activeNonce, content } }))
-      })
-      .catch((error) => {
-        if (cancelled) return
-        setLoaded((prev) => ({
-          ...prev,
-          [active.id]: {
-            status: 'error', url: active.url, nonce: activeNonce,
-            error: (error as Error)?.message || String(error),
-          },
-        }))
-      })
+    const base = { url: active.url, nonce: activeNonce, renderType: active.renderType }
+    setLoaded((prev) => ({ ...prev, [active.id]: { status: 'loading', ...base } }))
+    const fail = (error: unknown) => {
+      if (cancelled) return
+      setLoaded((prev) => ({
+        ...prev,
+        [active.id]: {
+          status: 'error', ...base,
+          error: (error as Error)?.message || String(error),
+        },
+      }))
+    }
+    if (active.renderType === 'image') {
+      readFilePreviewImage(active.url)
+        .then((image) => {
+          if (cancelled) return
+          setLoaded((prev) => ({ ...prev, [active.id]: { status: 'ready', ...base, image } }))
+        })
+        .catch(fail)
+    } else {
+      readFilePreview(active.url)
+        .then((content) => {
+          if (cancelled) return
+          setLoaded((prev) => ({ ...prev, [active.id]: { status: 'ready', ...base, content } }))
+        })
+        .catch(fail)
+    }
     return () => { cancelled = true }
-  }, [active?.id, active?.url, activeNonce])
+  }, [active?.id, active?.url, activeNonce, active?.renderType])
 
   // Markdown links inside a preview open in the same global tab strip instead
   // of navigating away from the WebUI.
@@ -310,6 +333,32 @@ export default function FilePreviewView({ paneIndex, onClose, nav, focused = fal
           >
             {t('filePreview.refresh')}
           </span>
+        </div>
+      )
+    }
+    if (tab.renderType === 'image') {
+      if (!state.image) {
+        return (
+          <div style={{ padding: '18px 20px', color: colors.toolFailed, fontSize: fontSizes.sm }}>
+            {t('filePreview.error', { error: 'image data unavailable' })}
+          </div>
+        )
+      }
+      return (
+        <div style={{
+          position: 'absolute', inset: 0, display: 'flex', alignItems: 'center',
+          justifyContent: 'center', padding: 16, overflow: 'auto',
+        }}>
+          <img
+            src={state.image.src}
+            alt={filePreviewTabTitle(tab) || t('filePreview.title')}
+            title={t('filePreview.fullscreen')}
+            onClick={() => setImageFullscreen(true)}
+            style={{
+              maxWidth: '100%', maxHeight: '100%', width: 'auto', height: 'auto',
+              objectFit: 'contain', display: 'block', borderRadius: 4, cursor: 'zoom-in',
+            }}
+          />
         </div>
       )
     }
@@ -561,6 +610,18 @@ export default function FilePreviewView({ paneIndex, onClose, nav, focused = fal
               )}
             </span>
           )}
+          {active.renderType === 'image' && activeLoaded?.status === 'ready' && activeLoaded.image && (
+            <span style={{ flexShrink: 0, display: 'inline-flex', alignItems: 'center' }}>
+              <TextButton
+                size="xs"
+                tone="dim"
+                title={t('filePreview.fullscreen')}
+                onClick={(e) => { e.stopPropagation(); setImageFullscreen(true) }}
+              >
+                {t('filePreview.fullscreen')}
+              </TextButton>
+            </span>
+          )}
           {active.renderType === 'markdown' && (
             <FontSizePopover value={mdFontScale} onChange={setMdFontScale} />
           )}
@@ -595,6 +656,15 @@ export default function FilePreviewView({ paneIndex, onClose, nav, focused = fal
       <div style={{ flex: 1, minHeight: 0, overflow: 'auto', position: 'relative', background: colors.bg }}>
         {active && active.url ? renderContent(active, activeLoaded) : renderAddressPrompt()}
       </div>
+
+      {imageFullscreen && active && active.renderType === 'image'
+        && activeLoaded?.status === 'ready' && activeLoaded.image && (
+        <ImageLightbox
+          images={[{ src: activeLoaded.image.src, alt: filePreviewTabTitle(active) || t('filePreview.title') }]}
+          index={0}
+          onClose={() => setImageFullscreen(false)}
+        />
+      )}
 
       {fullscreenContent !== null && active && fullscreenPlacement && (
         <FullscreenReader

@@ -22,7 +22,7 @@ export interface FilePreviewState {
 }
 
 const STORAGE_KEY = 'niq-file-preview'
-const RENDER_TYPES: FilePreviewRenderType[] = ['text', 'markdown', 'html']
+const RENDER_TYPES: FilePreviewRenderType[] = ['text', 'markdown', 'html', 'image']
 let nextId = 0
 const listeners = new Set<() => void>()
 

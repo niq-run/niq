@@ -966,9 +966,34 @@ func (s *Server) handleLocalFile(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Content-Type", localPreviewContentType(path))
 	w.Header().Set("Cache-Control", "no-store")
 	_, _ = w.Write(data)
+}
+
+// localPreviewContentType returns the image MIME type for a previewable image
+// extension and text/plain for everything else, so the split-pane file preview
+// can render images and text through the same local-file endpoint.
+func localPreviewContentType(path string) string {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".png":
+		return "image/png"
+	case ".jpg", ".jpeg":
+		return "image/jpeg"
+	case ".gif":
+		return "image/gif"
+	case ".webp":
+		return "image/webp"
+	case ".bmp":
+		return "image/bmp"
+	case ".ico":
+		return "image/x-icon"
+	case ".avif":
+		return "image/avif"
+	case ".svg":
+		return "image/svg+xml"
+	}
+	return "text/plain; charset=utf-8"
 }
 
 // handleUpload serves POST /api/upload: one multipart file ("file" field) is
@@ -1586,7 +1611,11 @@ func (s *Server) handleWorkerSkills(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	req := event.New(workspaceBase.TypeSkillList, projbuiltin.DefaultUserWorkerID, map[string]any{})
+	payload := map[string]any{}
+	if mount := strings.TrimSpace(r.URL.Query().Get("mount")); mount != "" {
+		payload["mount"] = mount
+	}
+	req := event.New(workspaceBase.TypeSkillList, projbuiltin.DefaultUserWorkerID, payload)
 	req.Transient = true // read-only query
 	reply, err := s.ask(r.Context(), id, req,
 		event.TypeRequestCompleted, event.TypeRequestFailed)

@@ -11,11 +11,13 @@ import TextButton from '../components/ui/TextButton'
 import SendEventForm from '../components/worker/SendEventForm'
 import ProgramsSection from '../components/worker/ProgramsSection'
 import WorkspacesSection from '../components/worker/WorkspacesSection'
+import WorkspaceMcpSection from '../components/worker/WorkspaceMcpSection'
 import WorkerIOSection, { isAgentBridgeType } from './WorkerIO'
 import DetailRow from '../components/ui/DetailRow'
 import Modal from '../components/ui/Modal'
 import CollapsibleCode from '../components/ui/CollapsibleCode'
 import TagInput from '../components/ui/TagInput'
+import EditableList from '../components/ui/EditableList'
 import { copyText } from '../services/clipboard'
 import PaneViewTitle, { type PaneViewSwitch } from '../components/shell/PaneViewTitle'
 import { makeMdComponents } from '../components/talk/MarkdownComponents'
@@ -107,6 +109,7 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
   const tabs: { key: WorkerDetailTab; label: string }[] = [
     { key: 'info', label: t('wd.tab.info') },
     ...(isWorkspace ? [{ key: 'mounts' as WorkerDetailTab, label: t('wd.tab.mounts') }] : []),
+    ...(isWorkspace ? [{ key: 'mcp' as WorkerDetailTab, label: t('wd.tab.mcp') }] : []),
     { key: 'readme', label: t('wd.tab.readme') },
     ...(isAgentBridge ? [{ key: 'io' as WorkerDetailTab, label: t('wd.tab.io') }] : []),
     ...(reasonFamily ? [{ key: 'context' as WorkerDetailTab, label: t('wd.tab.context') }] : []),
@@ -870,9 +873,6 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
 					{/* Send the worker an event from its announced watch contract —
 						 drive its behaviour/state from the UI. */}
 					<div style={{ padding: '12px 14px', background: 'transparent', borderRadius: 4, display: tab === 'events' ? undefined : 'none' }}>
-						<div style={{ color: colors.detailLabel, fontSize: fontSizes.base, marginBottom: 8, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-							{t('wd.sendEvent')}
-						</div>
 						<SendEventForm key={worker.id} workerId={worker.id} watch={watch} resolved={watchResolved} />
 					</div>
 
@@ -921,6 +921,19 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
 					{isWorkspace && visitedRef.current.has('mounts') && (
 						<div style={{ display: tab === 'mounts' ? undefined : 'none' }}>
 							<MountsSection key={worker.id} workerId={worker.id} />
+						</div>
+					)}
+
+					{/* Local stdio MCP servers: configured in params.mcp_servers and
+					     managed live through mcp.server.list/add/update/remove. */}
+					{isWorkspace && visitedRef.current.has('mcp') && (
+						<div style={{ display: tab === 'mcp' ? undefined : 'none' }}>
+							<WorkspaceMcpSection
+								key={worker.id + '-mcp'}
+								worker={worker}
+								onRefresh={onRefresh}
+								readOnly={readOnly}
+							/>
 						</div>
 					)}
 
@@ -1360,7 +1373,6 @@ function MountsSection({ workerId }: { workerId: string }) {
   const [path, setPath] = useState('')
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState<'' | 'add' | 'remove'>('')
-  const [busyPath, setBusyPath] = useState('')
   const [error, setError] = useState('')
   useReportDetailBusy('mounts', loading)
 
@@ -1391,8 +1403,8 @@ function MountsSection({ workerId }: { workerId: string }) {
   // applyMount runs an add or remove; a successful reply carries the fresh
   // mount snapshot, so the list updates without a second round trip.
   const applyMount = async (action: 'add' | 'remove', p: string) => {
+    if (busy) return
     setBusy(action)
-    setBusyPath(p)
     setError('')
     try {
       const res = await mutateWorkerMount(workerId, action, p)
@@ -1411,7 +1423,6 @@ function MountsSection({ workerId }: { workerId: string }) {
       setError((e as Error)?.message || 'mount update failed')
     } finally {
       setBusy('')
-      setBusyPath('')
     }
   }
 
@@ -1421,79 +1432,70 @@ function MountsSection({ workerId }: { workerId: string }) {
 
   return (
     <div style={{ padding: '12px 14px', background: 'transparent', borderRadius: 4 }}>
-          {loading && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: colors.textDimmed, fontSize: fontSizes.sm }}>
-              <span className="niq-spinner" style={{ width: 13, height: 13, borderWidth: 2, borderColor: colors.accent, borderTopColor: 'transparent' }} />
-              {t('wd.askingMounts')}
-            </div>
-          )}
+      {loading && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: colors.textDimmed, fontSize: fontSizes.sm }}>
+          <span className="niq-spinner" style={{ width: 13, height: 13, borderWidth: 2, borderColor: colors.accent, borderTopColor: 'transparent' }} />
+          {t('wd.askingMounts')}
+        </div>
+      )}
 
-          {!loading && error && (
-            <div style={{ color: colors.toolFailed, fontSize: fontSizes.sm }}>{error}</div>
-          )}
+      {!loading && error && (
+        <div style={{ color: colors.toolFailed, fontSize: fontSizes.sm, marginBottom: 8, lineHeight: 1.5 }}>{error}</div>
+      )}
 
-          {!loading && !error && mounts.length === 0 && (
-            <div style={{ color: colors.textDimmed, fontSize: fontSizes.sm }}>{t('wd.noMounts')}</div>
-          )}
+      {!loading && (
+        <EditableList
+          rows={mounts.map((m) => ({
+            key: m,
+            content: (
+              <div style={{ position: 'relative', flex: 1, minWidth: 0 }}>
+                <TextInput
+                  value={m}
+                  disabled
+                  readOnly
+                  style={{ width: '100%', opacity: 0.75, paddingRight: m === primary ? 70 : undefined }}
+                />
+                {/* The primary marker lives inside the field, at its end:
+                    the first mount is what relative paths resolve against. */}
+                {m === primary && (
+                  <span style={{ position: 'absolute', top: '50%', right: 8, transform: 'translateY(-50%)', color: colors.textDimmed, fontSize: fontSizes.xs, userSelect: 'none', pointerEvents: 'none' }}>
+                    {t('wd.mounts.primary')}
+                  </span>
+                )}
+              </div>
+            ),
+            onRemove: busy === '' ? () => { void applyMount('remove', m) } : undefined,
+            removeTitle: t('wd.remove'),
+          }))}
+          emptyText={!error ? <span style={{ color: colors.textDimmed, fontSize: fontSizes.sm }}>{t('wd.noMounts')}</span> : undefined}
+        />
+      )}
 
-          {!loading && mounts.length > 0 && (
-            <div style={{ marginTop: 6 }}>
-              {mounts.map((m) => (
-                <div key={m} style={{ display: 'flex', gap: 6, marginBottom: 6, alignItems: 'center' }}>
-                  <div style={{ position: 'relative', flex: 1, minWidth: 0 }}>
-                    <TextInput
-                      value={m}
-                      disabled
-                      readOnly
-                      style={{ width: '100%', opacity: 0.75, paddingRight: m === primary ? 70 : undefined }}
-                    />
-                    {/* The primary marker lives inside the field, at its end:
-                        the first mount is what relative paths resolve against. */}
-                    {m === primary && (
-                      <span style={{ position: 'absolute', top: '50%', right: 8, transform: 'translateY(-50%)', color: colors.textDimmed, fontSize: fontSizes.xs, userSelect: 'none', pointerEvents: 'none' }}>
-                        {t('wd.mounts.primary')}
-                      </span>
-                    )}
-                  </div>
-                  <TextButton
-                    onClick={() => { if (busy === '') applyMount('remove', m) }}
-                    title={t('wd.remove')}
-                    tone="dim"
-                    disabled={busy !== ''}
-                    style={{ opacity: busy === 'remove' && busyPath === m ? 0.5 : 1 }}
-                  >
-                    {'\u2715'}
-                  </TextButton>
-                </div>
-              ))}
-            </div>
-          )}
+      <div style={{ fontSize: fontSizes.sm, color: colors.textDimmed, margin: '10px 0 8px', lineHeight: 1.5 }}>
+        {t('wd.mounts.hint')}
+      </div>
 
-          <div style={{ fontSize: fontSizes.sm, color: colors.textDimmed, marginBottom: 8, lineHeight: 1.5 }}>
-            {t('wd.mounts.hint')}
-          </div>
-
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-            <TextInput
-              value={path}
-              onChange={(e) => setPath(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter') submit() }}
-              placeholder={t('wd.mounts.pathPlaceholder')}
-              style={{ flex: 1, minWidth: 0, width: 'auto' }}
-            />
-            <span
-              onClick={submit}
-              className={path.trim() === '' || busy !== '' ? undefined : 'btn-hover'}
-              style={{
-                ...buttonStyles(colors).accent,
-                cursor: path.trim() === '' || busy !== '' ? 'default' : 'pointer',
-                opacity: path.trim() === '' || busy !== '' ? 0.5 : 1,
-                background: 'transparent',
-              }}
-            >
-              {busy === 'add' ? t('wd.mounts.adding') : t('wd.mounts.add')}
-            </span>
-          </div>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+        <TextInput
+          value={path}
+          onChange={(e) => setPath(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter') submit() }}
+          placeholder={t('wd.mounts.pathPlaceholder')}
+          style={{ flex: 1, minWidth: 0, width: 'auto' }}
+        />
+        <span
+          onClick={submit}
+          className={path.trim() === '' || busy !== '' ? undefined : 'btn-hover'}
+          style={{
+            ...buttonStyles(colors).accent,
+            cursor: path.trim() === '' || busy !== '' ? 'default' : 'pointer',
+            opacity: path.trim() === '' || busy !== '' ? 0.5 : 1,
+            background: 'transparent',
+          }}
+        >
+          {busy === 'add' ? t('wd.mounts.adding') : t('wd.mounts.add')}
+        </span>
+      </div>
     </div>
   )
 }
