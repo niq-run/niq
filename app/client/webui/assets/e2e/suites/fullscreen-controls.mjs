@@ -3,7 +3,7 @@
 // button beside it and stays legible/clickable wherever content passes under
 // it. Also covers the size popover (presets, percentage, Escape).
 import {
-  BASE, WORKER, openBrowserPage, prepareApp, clickAt, pressEscape,
+  BASE, WORKER, openBrowserPage, prepareApp, clickAt, pressEscape, storageKey,
 } from '../lib/harness.mjs'
 
 export const meta = { name: 'fullscreen-controls', description: 'fullscreen reader font-size button has opaque chrome, stays clickable over content, size popover works' }
@@ -11,7 +11,8 @@ export const meta = { name: 'fullscreen-controls', description: 'fullscreen read
 export default async function run({ check, log }) {
   const page = await openBrowserPage({ width: 1440, height: 600 })
   try {
-    await prepareApp(page, { clear: true, settings: { fullscreenWidth: 100 } })
+    await prepareApp(page, { clear: true })
+    await page.js(`localStorage.setItem(${JSON.stringify(storageKey('niq.fullscreen-profile.wide'))}, JSON.stringify({ fontScale: 1, width: 100 }))`)
     await page.navigate(BASE + '/?talk=' + encodeURIComponent(WORKER))
     await page.waitFor(`!!document.querySelector('[data-response-card]')`, 20000)
     await page.wait(800)

@@ -4,7 +4,7 @@ import PaneViewTitle, { type PaneViewKind, type PaneViewSwitch } from '../compon
 import ViewSettingsControl from '../components/theme/ViewSettingsControl'
 import TalkTitle from '../components/talk/TalkTitle'
 import ApprovalPopover from '../components/worker/ApprovalPopover'
-import { useTheme, fontSizes, FontScaleProvider, FullscreenFontScaleProvider, FullscreenWidthProvider } from '../theme'
+import { useTheme, fontSizes, FontScaleProvider } from '../theme'
 import { useI18n } from '../i18n'
 import { isToolResult, mentionSpellings as buildMentionSpellings } from '../components/talk/talk-utils'
 import { isReasonFamilyType, isTalkPartnerType, isTalkVisibleType, USER_WORKER_ID, type ApprovalEntry, type EventPayload, type WorkerDetailTab, type WorkerInfo, type ViewSettings, type ViewSettingKey } from '../types'
@@ -74,13 +74,6 @@ interface TalkViewProps {
   onFontScale: (n: number) => void
   // The conversation column width (a percentage; see ViewSettings.talkWidth).
   onTalkWidth: (n: number) => void
-  // The full-screen reader's own multiplier (ViewSettings.fullscreenFontScale).
-  // Handed to the reader so its corner control can resize while reading; the
-  // conversation behind it keeps its own size.
-  onFullscreenFontScale: (n: number) => void
-  // The reader's column-width setter, offered beside its text size in the
-  // full-screen corner control.
-  onFullscreenWidth?: (n: number) => void
   // Split view: two independent conversations side by side. The header offers
   // the toggle; App lays the panes out and routes the controls to the active one.
   split?: boolean
@@ -154,7 +147,7 @@ interface TalkViewProps {
   scopeSeq?: number
 }
 
-export default function TalkView({ events, talkWorkers, onTraceClick, onShowEvent, onLoadMore, hasOlder = true, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = USER_WORKER_ID, workerTypes = {}, workerLabels, workers = [], thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onTalkWidth, onFullscreenFontScale, onFullscreenWidth, isMobile, onDecide, onCancelRequest, scrollToBottomSignal, pinToLatestSignal, restoreScroll, onOpenInSplit, onFollowChange, workingWorkers, pendingApprovals = [], onOpenApproval, onOpenApprovals, fetchOlder, fetchTrigger, split, onToggleSplit, onSplitWithView, onQuickSend, hideSidebarReveal = false, active = true, visible = true, paneIndex = 0, paneNav, viewSwitch, awaitingWorker = false, loading = false, scopeSeq = 0 }: TalkViewProps) {
+export default function TalkView({ events, talkWorkers, onTraceClick, onShowEvent, onLoadMore, hasOlder = true, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = USER_WORKER_ID, workerTypes = {}, workerLabels, workers = [], thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onTalkWidth, isMobile, onDecide, onCancelRequest, scrollToBottomSignal, pinToLatestSignal, restoreScroll, onOpenInSplit, onFollowChange, workingWorkers, pendingApprovals = [], onOpenApproval, onOpenApprovals, fetchOlder, fetchTrigger, split, onToggleSplit, onSplitWithView, onQuickSend, hideSidebarReveal = false, active = true, visible = true, paneIndex = 0, paneNav, viewSwitch, awaitingWorker = false, loading = false, scopeSeq = 0 }: TalkViewProps) {
   const [splitMenu, setSplitMenu] = useState<{ x: number; y: number } | null>(null)
   const [splitPickingWorkspace, setSplitPickingWorkspace] = useState(false)
   const { dark, colors, contentBg, contentInputBg } = useTheme()
@@ -450,10 +443,6 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
   // Message bodies (a response, and a human's own input on either side) follow
   // the view's text size. Handed to the rows as a multiplier.
   const fontScale = viewSettings.fontScale || 1
-  // The full-screen reader's own size; independent of the list's.
-  const fullscreenFontScale = viewSettings.fullscreenFontScale ?? fontScale
-  // The reader's column width (a percentage), remembered beside its size.
-  const fullscreenWidth = Math.min(100, Math.max(30, viewSettings.fullscreenWidth ?? 65))
   // Separator between title segments: a left border on each segment (instead
   // of a standalone "|"), so a wrapped line never ends with a dangling bar.
   // Memoized: this object is a ctx dependency, so a fresh literal every render
@@ -1017,8 +1006,6 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
           )}
           <FullscreenLiveContext.Provider value={fullscreenLive}>
           <FontScaleProvider scale={fontScale}>
-            <FullscreenFontScaleProvider scale={fullscreenFontScale} onChange={onFullscreenFontScale}>
-            <FullscreenWidthProvider width={fullscreenWidth} onChange={onFullscreenWidth}>
             <TalkRows
               relevantEvents={relevantEvents}
               resolvedQuotes={resolvedQuotes}
@@ -1039,8 +1026,6 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
               toggleTool={toggleTool}
               ctx={ctx}
             />
-            </FullscreenWidthProvider>
-            </FullscreenFontScaleProvider>
           </FontScaleProvider>
           </FullscreenLiveContext.Provider>
         </div>

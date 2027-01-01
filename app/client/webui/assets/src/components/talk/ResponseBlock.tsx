@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
-import {useTheme, fontSizes, READING_FONT_SIZE, useFontScale, useFullscreenFontScale, useSetFullscreenFontScale, useFullscreenWidth, useSetFullscreenWidth, POPUP_RADIUS } from '../../theme'
+import {useTheme, fontSizes, READING_FONT_SIZE, useFontScale, POPUP_RADIUS } from '../../theme'
 import { useI18n } from '../../i18n'
 import { formatCompact, formatDateTime, formatDuration, formatElapsed, formatPercent, formatTime, getContentText, getRoundMeta, oneLine, splitSystemReminder, type TurnUsage, type TurnInput } from './talk-utils'
 import TurnUsagePopover, { TurnStartPicker } from './TurnUsagePopover'
@@ -13,7 +13,8 @@ import { useIsMobile } from '../../hooks/useIsMobile'
 import Modal from '../ui/Modal'
 import type { UsageAnchor } from './ContextUsagePanel'
 import StreamingText from './StreamingText'
-import { fullscreenClickMode, fullscreenShortcutMode, useFullscreenPlacement, useOtherPaneFullscreenControl, type FullscreenMode } from './fullscreen'
+import { fullscreenClickMode, fullscreenShortcutMode, useFullscreenPlacement, useOtherPaneFullscreenControl, useSplitShown, type FullscreenMode } from './fullscreen'
+import { useFullscreenProfiles, type FullscreenProfileKind } from '../../fullscreenProfiles'
 import FullscreenReader from '../ui/FullscreenReader'
 import { copyText } from '../../services/clipboard'
 import type { EventPayload } from '../../types'
@@ -147,22 +148,24 @@ function FullscreenResponse({ text, dark, colors, t, mode, onClose, onQuickSend,
   streaming?: boolean
   streamKey?: string
 }) {
-  // The reader's own size and measure, not the conversation's: the two are
-  // independent, so Cmd+wheel or the corner control in one leaves the other
-  // where it was.
-  const fontScale = useFullscreenFontScale()
-  const width = useFullscreenWidth()
-  const setScale = useSetFullscreenFontScale()
-  const setWidth = useSetFullscreenWidth()
+  // Narrow inside a split pane, wide everywhere else: the two persisted
+  // full-screen reader suites are picked from the actual placement.
   const placement = useFullscreenPlacement(mode)
+  const splitShown = useSplitShown()
+  const { profiles, updateProfile } = useFullscreenProfiles()
+  const profileKind: FullscreenProfileKind = splitShown && !!placement && placement.contained && !placement.windowLevel
+    ? 'narrow'
+    : 'wide'
+  const profile = profiles[profileKind]
   if (!placement) return null
   return (
     <FullscreenReader
       placement={placement}
-      width={width}
-      scale={fontScale}
-      onScaleChange={setScale ?? undefined}
-      onWidthChange={setWidth ?? undefined}
+      width={profile.width}
+      scale={profile.fontScale}
+      onScaleChange={(n) => updateProfile(profileKind, { fontScale: n })}
+      onWidthChange={(n) => updateProfile(profileKind, { width: n })}
+      profileKind={profileKind}
       exitTitle={t('response.fullscreen.exit')}
       onClose={onClose}
       dataFontZoom

@@ -588,15 +588,6 @@ export interface ViewSettings {
   // the pane so folding the sidebar does not re-flow the text. Separate from
   // the reader's width: the two surfaces are read at different lengths.
   talkWidth: number
-  // The same multiplier for the full-screen reading view, kept separate: the
-  // reader is a different task (long-form, one column), so resizing it must not
-  // also resize the conversation behind it, or the other way round.
-  fullscreenFontScale: number
-  // The full-screen reader's column width as a percentage of the available
-  // reading area (its measure cap). Kept beside the reader's font size so the
-  // corner control can tune both, and separate from the conversation for the
-  // same reason the size is.
-  fullscreenWidth: number
   // centered puts both sides in ONE centered column of the same width, so a
   // message's side is told only by where its avatar sits — not by which edge the
   // bubble hugs.

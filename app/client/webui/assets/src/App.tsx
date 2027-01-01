@@ -37,6 +37,7 @@ import { QuickSendDraftContext } from './components/talk/QuickSend'
 import ResizablePanel from './components/ui/ResizablePanel'
 import { useTheme, fontSizes, viewHeaderHeight, withAlphaColor, POPUP_RADIUS, SIDEBAR_SLIDE_MS, SIDEBAR_SLIDE_EASE } from './theme'
 import { useI18n } from './i18n'
+import { FullscreenProfilesProvider, normalizeFullscreenProfile, DEFAULT_FULLSCREEN_PROFILE, type FullscreenProfileKind, type FullscreenReaderProfile } from './fullscreenProfiles'
 import { usePolling } from './hooks/usePolling'
 import { useWorkspaceBranches } from './hooks/useWorkspaceBranches'
 import { useApprovalNotifications } from './hooks/useApprovalNotifications'
@@ -145,6 +146,19 @@ const KEEP_TALK_VIEWS = false
 const MAX_OPEN_TALK_VIEWS = 10
 
 const VIEW_SETTINGS_KEY = 'niq.view-settings'
+// Split and single-pane layouts are tuned for different reading situations:
+// the single view has one full-width column while split panes are narrow. Keep
+// their settings in separate slots so toggling split never lets one overwrite
+// the other. The single slot keeps the original key.
+const SPLIT_LEFT_VIEW_SETTINGS_KEY = 'niq.view-settings.split.left'
+const SPLIT_RIGHT_VIEW_SETTINGS_KEY = 'niq.view-settings.split.right'
+// The full-screen reader has exactly two persisted suites, chosen from how the
+// reader is displayed: narrowed inside a split pane, or wide (app-level or a
+// single-pane reader). No compatibility with older full-screen keys.
+const FULLSCREEN_PROFILE_KEYS: Record<FullscreenProfileKind, string> = {
+  narrow: 'niq.fullscreen-profile.narrow',
+  wide: 'niq.fullscreen-profile.wide',
+}
 const DEFAULT_VIEW_SETTINGS: ViewSettings = {
   thinkingExpanded: true,
   streamingMode: false,
@@ -152,20 +166,12 @@ const DEFAULT_VIEW_SETTINGS: ViewSettings = {
   collapseEvents: false,
   fontScale: 1,
   talkWidth: TALK_WIDTH_STANDARD,
-  fullscreenFontScale: 1,
-  fullscreenWidth: 65,
   // New users start in the centered reading layout with the Command+wheel
   // text-size shortcut off (it is opt-in, since an accidental scroll can
   // otherwise resize the conversation).
   centered: true,
   wheelZoom: false,
 }
-// Split view runs two conversations side by side, each read on its own terms
-// (text size, column width, thinking expanded, streaming, …), so the right
-// pane keeps its own copy of the view settings under its own key. The left
-// pane — and the single view — keep the original key, so existing choices and
-// links between single and split stay as they were.
-const RIGHT_VIEW_SETTINGS_KEY = 'niq.view-settings.right'
 function readViewSettings(key: string): ViewSettings | null {
   // A phone starts at the full width, which is what it always had; the width
   // control can still narrow it, and a stored choice always wins.
@@ -179,26 +185,56 @@ function readViewSettings(key: string): ViewSettings | null {
       const talkWidth = saved.talkWidth === undefined
         ? (phone ? TALK_WIDTH_FULL : undefined)
         : normalizeTalkWidth(saved.talkWidth)
-      return {
+      const next: ViewSettings = {
         ...DEFAULT_VIEW_SETTINGS,
         ...saved,
         ...(talkWidth !== undefined ? { talkWidth } : null),
       }
+      // Full-screen reader settings moved to their own narrow/wide suites;
+      // drop any leftovers from the old per-view record.
+      delete (next as unknown as Record<string, unknown>).fullscreenFontScale
+      delete (next as unknown as Record<string, unknown>).fullscreenWidth
+      return next
     }
   } catch { /* fall through to defaults */ }
   return null
 }
-function loadViewSettings(): ViewSettings {
+function saveSingleViewSettings(value: ViewSettings) {
+  setProjectStorage(VIEW_SETTINGS_KEY, JSON.stringify(value))
+}
+function saveSplitViewSettings(left: ViewSettings, right: ViewSettings) {
+  setProjectStorage(SPLIT_LEFT_VIEW_SETTINGS_KEY, JSON.stringify(left))
+  setProjectStorage(SPLIT_RIGHT_VIEW_SETTINGS_KEY, JSON.stringify(right))
+}
+function loadSingleViewSettings(): ViewSettings {
   const phone = typeof window !== 'undefined' && !!window.matchMedia?.('(max-width: 768px)').matches
   return readViewSettings(VIEW_SETTINGS_KEY)
     ?? (phone ? { ...DEFAULT_VIEW_SETTINGS, talkWidth: TALK_WIDTH_FULL } : DEFAULT_VIEW_SETTINGS)
 }
-// The right pane starts from the left pane's choices until it has its own.
-function loadRightViewSettings(left: ViewSettings): ViewSettings {
-  return readViewSettings(RIGHT_VIEW_SETTINGS_KEY) ?? { ...left }
+// Split view runs two conversations side by side, each read on its own terms
+// (text size, column width, thinking expanded, streaming, …). Its left/right
+// choices are independent from the single-pane slot. A fresh split seeds both
+// panes from the single settings, with the left pane starting at the full
+// column width that two panes need.
+function loadSplitViewSettings(singleFallback: ViewSettings): [ViewSettings, ViewSettings] {
+  const storedLeft = readViewSettings(SPLIT_LEFT_VIEW_SETTINGS_KEY)
+  const storedRight = readViewSettings(SPLIT_RIGHT_VIEW_SETTINGS_KEY)
+  const left = storedLeft ?? { ...singleFallback, talkWidth: TALK_WIDTH_FULL }
+  const right = storedRight ?? { ...left }
+  if (!storedLeft || !storedRight) saveSplitViewSettings(left, right)
+  return [left, right]
 }
-function saveViewSettings(pi: 0 | 1, value: ViewSettings) {
-  setProjectStorage(pi === 0 ? VIEW_SETTINGS_KEY : RIGHT_VIEW_SETTINGS_KEY, JSON.stringify(value))
+function loadFullscreenProfile(kind: FullscreenProfileKind): FullscreenReaderProfile {
+  const raw = getProjectStorage(FULLSCREEN_PROFILE_KEYS[kind])
+  if (!raw) return { ...DEFAULT_FULLSCREEN_PROFILE }
+  try {
+    return normalizeFullscreenProfile(JSON.parse(raw) as Partial<FullscreenReaderProfile>)
+  } catch {
+    return { ...DEFAULT_FULLSCREEN_PROFILE }
+  }
+}
+function loadFullscreenProfiles(): Record<FullscreenProfileKind, FullscreenReaderProfile> {
+  return { narrow: loadFullscreenProfile('narrow'), wide: loadFullscreenProfile('wide') }
 }
 
 // Right-hand event detail panel: default 40% of the viewport, resizable by
@@ -283,7 +319,6 @@ function loadUnreadWorkers(): Set<string> {
 // reloads.
 const SPLIT_KEY = 'niq-talk-split'
 // The width the single talk view had before the split took the full row.
-const SINGLE_WIDTH_KEY = 'niq-talk-single-width'
 // A pane is one of peer views: a talk conversation, a worker detail, the file
 // preview view, or an empty placeholder that lets the reader choose one of the
 // others. Switching a pane replaces its view; talk selection/composer/draft
@@ -1172,20 +1207,35 @@ export default function App() {
   // the two conversations of a split do not share a font size or a column
   // width, and changing one pane's settings leaves the other alone.
   const [paneViewSettings, setPaneViewSettings] = useState<[ViewSettings, ViewSettings]>(() => {
-    const left = loadViewSettings()
-    return [left, loadRightViewSettings(left)]
+    const single = loadSingleViewSettings()
+    return splitShown ? loadSplitViewSettings(single) : [single, single]
   })
+  // The settings setter is used from long-lived closures (the wheel handler),
+  // so it reads the active layout through a ref rather than a stale dependency.
+  const splitModeRef = useRef(splitShown)
+  splitModeRef.current = splitShown
   const updatePaneViewSettings = useCallback((pi: 0 | 1, patch: Partial<ViewSettings> | ((vs: ViewSettings) => ViewSettings)) => {
     setPaneViewSettings((prev) => {
       const next: [ViewSettings, ViewSettings] = [prev[0], prev[1]]
       next[pi] = typeof patch === 'function' ? patch(prev[pi]) : { ...prev[pi], ...patch }
-      saveViewSettings(pi, next[pi])
+      if (splitModeRef.current) saveSplitViewSettings(next[0], next[1])
+      else saveSingleViewSettings(next[0])
       return next
     })
   }, [])
   // The active pane's settings: what the sidebar and the shared controls read
   // and write. Rendered panes use their own copy directly (see talkPane).
   const viewSettings = paneViewSettings[pane]
+  const [fullscreenProfiles, setFullscreenProfiles] = useState(loadFullscreenProfiles)
+  const updateFullscreenProfile = useCallback((kind: FullscreenProfileKind, patch: Partial<FullscreenReaderProfile>) => {
+    setFullscreenProfiles((prev) => {
+      const next = { ...prev, [kind]: normalizeFullscreenProfile({ ...prev[kind], ...patch }) }
+      setProjectStorage(FULLSCREEN_PROFILE_KEYS[kind], JSON.stringify(next[kind]))
+      return next
+    })
+  }, [])
+  const fullscreenProfilesRef = useRef(fullscreenProfiles)
+  fullscreenProfilesRef.current = fullscreenProfiles
   // Shared with the sidebar (the rows) and the composer (whether a lone target
   // may be configured). Persisted like the other selector preferences.
   const [workerSelectMode, setWorkerSelectMode] = useState<WorkerSelectMode>(loadWorkerSelectMode)
@@ -1287,17 +1337,10 @@ export default function App() {
   const setFontScaleFor = (pi: 0 | 1, fontScale: number) => updatePaneViewSettings(pi, { fontScale })
   // The conversation column's width, a choice like the text size.
   const setTalkWidthFor = (pi: 0 | 1, talkWidth: number) => updatePaneViewSettings(pi, { talkWidth })
-  // The full-screen reader has its own multiplier, stored beside the
-  // conversation's so the two never move each other.
-  const setFullscreenFontScaleFor = (pi: 0 | 1, fullscreenFontScale: number) => updatePaneViewSettings(pi, { fullscreenFontScale })
-  // The reader's measure cap, stored with its font size.
-  const setFullscreenWidthFor = (pi: 0 | 1, fullscreenWidth: number) => updatePaneViewSettings(pi, { fullscreenWidth })
   // The sidebar (which acts on the active pane) uses the aliases.
   const toggleViewSetting = (k: ViewSettingKey) => toggleViewSettingFor(pane, k)
   const setFontScale = (n: number) => setFontScaleFor(pane, n)
   const setTalkWidth = (n: number) => setTalkWidthFor(pane, n)
-  const setFullscreenFontScale = (n: number) => setFullscreenFontScaleFor(pane, n)
-  const setFullscreenWidth = (n: number) => setFullscreenWidthFor(pane, n)
   // Cmd/Ctrl + wheel over the conversation (or the full-screen reader, which
   // portals out of the view but keeps this state) scales the reading text the
   // same way the view-settings popover does, only continuously — and each
@@ -1315,8 +1358,9 @@ export default function App() {
     let acc = 0
     let raf = 0
     // Which size this gesture is changing: the reader that received the wheel
-    // and, in a split, which pane that reader belongs to.
-    let fullscreen = false
+    // and, for a full-screen reader, whether it is the narrow split-pane suite
+    // or the wide app/single-pane suite.
+    let profileKind: FullscreenProfileKind | null = null
     let targetPane: 0 | 1 = 0
     const flush = () => {
       raf = 0
@@ -1325,10 +1369,13 @@ export default function App() {
       if (!delta) return
       const vs = paneViewSettingsRef.current[targetPane]
       if (vs.wheelZoom === false) return
-      const current = (fullscreen ? vs.fullscreenFontScale : vs.fontScale) || 1
+      const current = (profileKind
+        ? fullscreenProfilesRef.current[profileKind].fontScale
+        : vs.fontScale) ?? 1
       const next = Math.min(FONT_SCALE_MAX, Math.max(FONT_SCALE_MIN, Math.round(current * Math.exp(-delta * 0.0018) * 100) / 100))
       if (Math.abs(next - current) < 0.005) return
-      updatePaneViewSettings(targetPane, fullscreen ? { fullscreenFontScale: next } : { fontScale: next })
+      if (profileKind) updateFullscreenProfile(profileKind, { fontScale: next })
+      else updatePaneViewSettings(targetPane, { fontScale: next })
     }
     const onWheel = (e: WheelEvent) => {
       if (!(e.metaKey || e.ctrlKey)) return
@@ -1336,7 +1383,10 @@ export default function App() {
       if (target?.closest?.('.niq-mermaid-zone')) return
       const zone = target?.closest?.('[data-font-zoom]')
       if (!zone) return
-      fullscreen = zone.getAttribute('data-font-zoom') === 'fullscreen'
+      const full = zone.getAttribute('data-font-zoom') === 'fullscreen'
+      profileKind = full
+        ? (zone.getAttribute('data-fullscreen-profile') === 'narrow' ? 'narrow' : 'wide')
+        : null
       // The pane the wheel is over (a pane carries its index); the full-screen
       // reader portals out of the pane tree, and the press that opened it made
       // its pane active, so that one is the fallback.
@@ -2018,8 +2068,9 @@ export default function App() {
     setInputModes(loadInputModes())
     setUnreadWorkers(loadUnreadWorkers())
     setSidebarHiddenState(loadSidebarHidden())
-    const leftVS = loadViewSettings()
-    setPaneViewSettings([leftVS, loadRightViewSettings(leftVS)])
+    const singleVS = loadSingleViewSettings()
+    setPaneViewSettings(saved.split && !isMobile ? loadSplitViewSettings(singleVS) : [singleVS, singleVS])
+    setFullscreenProfiles(loadFullscreenProfiles())
     setWorkerSelectMode(loadWorkerSelectMode())
     setTargetPromptPane(null)
     quickCreatedWorkersRef.current.clear()
@@ -2796,13 +2847,11 @@ export default function App() {
   // setting back instead of keeping the split's. Kept in storage, not a ref, so
   // it survives a reload that lands back in the split.
   // Entering and leaving the split, kept separate so the sidebar's "open in
-  // split" can enter it too. Both panes have their own settings; the single
-  // view is the left copy, so its width is the one saved before the split and
-  // restored after it.
+  // split" can enter it too. Each layout owns its settings slot: entering loads
+  // the split pair (the single settings only seed a brand-new split), leaving
+  // restores the single-pane settings untouched.
   const enterSplit = useCallback(() => {
-    const single = normalizeTalkWidth(paneViewSettings[0].talkWidth)
-    setProjectStorage(SINGLE_WIDTH_KEY, String(single))
-    setTalkWidthFor(0, TALK_WIDTH_FULL)
+    setPaneViewSettings(loadSplitViewSettings(paneViewSettings[0]))
     setSplit(true)
     // The new right pane starts as the empty chooser; callers that open a
     // specific view (a worker, a file preview, the other conversation) replace
@@ -2812,10 +2861,8 @@ export default function App() {
   }, [paneViewSettings, setPaneContent])
   const leaveSplit = useCallback(() => {
     setPendingOtherFullscreenKey(null)
-    let single: number | null = null
-    const raw = getProjectStorage(SINGLE_WIDTH_KEY)
-    if (raw) single = normalizeTalkWidth(Number(raw))
-    if (single !== null) setTalkWidthFor(0, single)
+    const single = loadSingleViewSettings()
+    setPaneViewSettings([single, single])
     setSplit(false)
     // The left pane survives as the single view (talk or detail); the right
     // pane's content and its talk state are dropped.
@@ -3087,12 +3134,6 @@ export default function App() {
       setLeftWorkers(kept.kind === 'talk' ? new Set(rightWorkers) : new Set())
       setRightWorkers(new Set())
       setComposers(([, b]) => [b, emptyComposer()])
-      setPaneViewSettings(([a, b]) => {
-        const next: [ViewSettings, ViewSettings] = [b, a]
-        saveViewSettings(0, b)
-        saveViewSettings(1, a)
-        return next
-      })
     }
     setTargetPromptPane(null)
     // leaveSplit drops the right pane and keeps the left content, so run it
@@ -3141,8 +3182,7 @@ export default function App() {
     // Settings belong to the pane's content, so they travel with it.
     setPaneViewSettings((prev) => {
       const next = permutePair(prev, perm)
-      saveViewSettings(0, next[0])
-      saveViewSettings(1, next[1])
+      saveSplitViewSettings(next[0], next[1])
       return next
     })
     setTargetPromptPane((prev) => (prev == null ? prev : (perm[prev] as 0 | 1)))
@@ -3454,8 +3494,6 @@ export default function App() {
         onToggleViewSetting={(k) => toggleViewSettingFor(pi, k)}
         onFontScale={(n) => setFontScaleFor(pi, n)}
         onTalkWidth={(n) => setTalkWidthFor(pi, n)}
-        onFullscreenFontScale={(n) => setFullscreenFontScaleFor(pi, n)}
-        onFullscreenWidth={(n) => setFullscreenWidthFor(pi, n)}
         isMobile={isMobile}
         onDecide={handleDecide}
         onCancelRequest={handleCancelRequest}
@@ -3610,6 +3648,7 @@ export default function App() {
     show: () => setSidebarHidden(false),
   }), [isMobile, sidebarHidden, setSidebarHidden])
   return (
+    <FullscreenProfilesProvider value={{ profiles: fullscreenProfiles, updateProfile: updateFullscreenProfile }}>
     <FilePreviewOpenContext.Provider value={openFilePreview}>
     <ViewBackContext.Provider value={viewBack}>
     <FocusProvider value={focusContext}>
@@ -4143,5 +4182,6 @@ export default function App() {
     </FocusProvider>
     </ViewBackContext.Provider>
     </FilePreviewOpenContext.Provider>
+    </FullscreenProfilesProvider>
   )
 }

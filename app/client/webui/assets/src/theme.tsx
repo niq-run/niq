@@ -1697,61 +1697,6 @@ export function useFontScale(): number {
   return useContext(FontScaleContext)
 }
 
-// The full-screen reader keeps its own multiplier: it is a separate reading
-// surface (long-form, one column), so its size is edited — Cmd+wheel included —
-// without touching the conversation behind it. Defaults to the conversation's
-// scale so an untouched reader still opens at the size the list was read at.
-const FullscreenFontScaleContext = createContext<number | null>(null)
-
-// The setter travels beside the scale: the reader draws its own size control,
-// but the value is owned by the view settings (persisted next to the
-// conversation's multiplier), so the control only asks the owner to change it.
-const FullscreenFontScaleSetContext = createContext<((n: number) => void) | null>(null)
-
-export function FullscreenFontScaleProvider({ scale, onChange, children }: { scale: number; onChange?: (n: number) => void; children: ReactNode }) {
-  return (
-    <FullscreenFontScaleSetContext.Provider value={onChange ?? null}>
-      <FullscreenFontScaleContext.Provider value={scale}>{children}</FullscreenFontScaleContext.Provider>
-    </FullscreenFontScaleSetContext.Provider>
-  )
-}
-
-export function useFullscreenFontScale(): number {
-  return useContext(FullscreenFontScaleContext) ?? useContext(FontScaleContext)
-}
-
-// useSetFullscreenFontScale returns the reader's size setter, or null when the
-// host offers none (a reader outside the talk view) — callers then simply do
-// not draw the control.
-export function useSetFullscreenFontScale(): ((n: number) => void) | null {
-  return useContext(FullscreenFontScaleSetContext)
-}
-
-// The reader's column width travels the same way as its text size: a context
-// for the value (so the markdown subtree reflows without threading a prop
-// through every row) and one for the owner's setter (the view settings persist
-// it beside the size). The value is a percentage of the reading area; the
-// default is the measure the reader shipped with.
-export const FULLSCREEN_WIDTH_DEFAULT = 65
-const FullscreenWidthContext = createContext<number>(FULLSCREEN_WIDTH_DEFAULT)
-const FullscreenWidthSetContext = createContext<((n: number) => void) | null>(null)
-
-export function FullscreenWidthProvider({ width, onChange, children }: { width: number; onChange?: (n: number) => void; children: ReactNode }) {
-  return (
-    <FullscreenWidthSetContext.Provider value={onChange ?? null}>
-      <FullscreenWidthContext.Provider value={width}>{children}</FullscreenWidthContext.Provider>
-    </FullscreenWidthSetContext.Provider>
-  )
-}
-
-export function useFullscreenWidth(): number {
-  return useContext(FullscreenWidthContext)
-}
-
-export function useSetFullscreenWidth(): ((n: number) => void) | null {
-  return useContext(FullscreenWidthSetContext)
-}
-
 // What the user asked for: follow the OS ('auto'), or pin one of the two
 // palettes. 'auto' is the absence of a choice, not a third palette.
 export type ThemeMode = 'auto' | 'dark' | 'light'

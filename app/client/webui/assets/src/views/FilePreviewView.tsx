@@ -14,13 +14,14 @@ import TextButton from '../components/ui/TextButton'
 import { CONTROL_H, TextInput, controlButtonStyles } from '../components/ui/Form'
 import FontSizePopover from '../components/theme/FontSizePopover'
 import { FONT_SCALE_MAX, FONT_SCALE_MIN } from '../components/theme/FontSizeChoices'
-import { FULLSCREEN_WIDTH_DEFAULT, useTheme, fontSizes, READING_FONT_SIZE } from '../theme'
+import { useTheme, fontSizes, READING_FONT_SIZE } from '../theme'
 import { useI18n } from '../i18n'
 import { makeMdComponents, filePreviewUrlTransform } from '../components/talk/MarkdownComponents'
 import { FilePreviewOpenContext } from '../components/talk/filePreviewContext'
 import remarkFilePaths from '../components/talk/remarkFilePaths'
 import MenuButton from '../components/talk/MenuButton'
-import { fullscreenClickMode, useFullscreenPlacement, useOtherPaneFullscreenControl, type FullscreenMode } from '../components/talk/fullscreen'
+import { fullscreenClickMode, useFullscreenPlacement, useOtherPaneFullscreenControl, useSplitShown, type FullscreenMode } from '../components/talk/fullscreen'
+import { useFullscreenProfiles, type FullscreenProfileKind } from '../fullscreenProfiles'
 import { useIsMobile } from '../hooks/useIsMobile'
 import {
   closeFilePreviewTab, filePreviewTabTitle, newFilePreviewTab, openFilePreviewTab, reorderFilePreviewTab,
@@ -53,8 +54,9 @@ interface LoadedFile {
 
 const RENDER_TYPES: FilePreviewRenderType[] = ['text', 'markdown', 'html', 'image']
 const MONO = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
-const MD_FONT_SCALE_KEY = 'niq-file-preview-md-font-scale'
-const MD_FULLSCREEN_WIDTH_KEY = 'niq-file-preview-md-fullscreen-width'
+// Inline Markdown preview size (not fullscreen). Fullscreen width/size come
+// from the shared narrow/wide fullscreen reader suites.
+const MD_FONT_SCALE_KEY = 'niq-file-preview-md-preview-font-scale'
 
 function loadMdFontScale(): number {
   try {
@@ -64,17 +66,6 @@ function loadMdFontScale(): number {
     return Math.min(FONT_SCALE_MAX, Math.max(FONT_SCALE_MIN, n))
   } catch {
     return 1
-  }
-}
-
-function loadMdFullscreenWidth(): number {
-  try {
-    const raw = globalThis.localStorage?.getItem(MD_FULLSCREEN_WIDTH_KEY)
-    const n = raw ? Number(raw) : FULLSCREEN_WIDTH_DEFAULT
-    if (!Number.isFinite(n)) return FULLSCREEN_WIDTH_DEFAULT
-    return Math.min(100, Math.max(30, n))
-  } catch {
-    return FULLSCREEN_WIDTH_DEFAULT
   }
 }
 
@@ -88,10 +79,17 @@ export default function FilePreviewView({ paneIndex, onClose, nav, focused = fal
   const [addError, setAddError] = useState('')
   const [nonces, setNonces] = useState<Record<string, number>>({})
   const [loaded, setLoaded] = useState<Record<string, LoadedFile>>({})
+  const splitShown = useSplitShown()
+  const { profiles: fullscreenProfiles, updateProfile: updateFullscreenProfile } = useFullscreenProfiles()
   const [mdFontScale, setMdFontScale] = useState<number>(loadMdFontScale)
   const [fullscreen, setFullscreen] = useState<FullscreenMode | null>(null)
   const [imageFullscreen, setImageFullscreen] = useState(false)
   const fullscreenPlacement = useFullscreenPlacement(fullscreen ?? 'app')
+  const fullscreenProfileKind: FullscreenProfileKind = splitShown && !!fullscreenPlacement
+    && fullscreenPlacement.contained && !fullscreenPlacement.windowLevel
+    ? 'narrow'
+    : 'wide'
+  const fullscreenProfile = fullscreenProfiles[fullscreenProfileKind]
   // The active tab id is stable across the single -> split remount, so an
   // other-pane fullscreen opened from a single pane finds the same tab again.
   const previewFullscreenKey = active && active.url && active.renderType === 'markdown' ? 'file:' + active.id : null
@@ -100,7 +98,6 @@ export default function FilePreviewView({ paneIndex, onClose, nav, focused = fal
     full: fullscreen,
     setFull: setFullscreen,
   })
-  const [mdFullWidth, setMdFullWidth] = useState<number>(loadMdFullscreenWidth)
   const [dragTabId, setDragTabId] = useState<string | null>(null)
   const [dropTarget, setDropTarget] = useState<{ id: string; side: 'before' | 'after' } | null>(null)
   const [hoveredCloseTab, setHoveredCloseTab] = useState<string | null>(null)
@@ -116,12 +113,6 @@ export default function FilePreviewView({ paneIndex, onClose, nav, focused = fal
       globalThis.localStorage?.setItem(MD_FONT_SCALE_KEY, String(mdFontScale))
     } catch { /* storage unavailable: in-memory scale still works */ }
   }, [mdFontScale])
-
-  useEffect(() => {
-    try {
-      globalThis.localStorage?.setItem(MD_FULLSCREEN_WIDTH_KEY, String(mdFullWidth))
-    } catch { /* storage unavailable: in-memory width still works */ }
-  }, [mdFullWidth])
 
   // Switching tabs/types closes an open image lightbox.
   useEffect(() => {
@@ -669,15 +660,16 @@ export default function FilePreviewView({ paneIndex, onClose, nav, focused = fal
       {fullscreenContent !== null && active && fullscreenPlacement && (
         <FullscreenReader
           placement={fullscreenPlacement}
-          width={mdFullWidth}
-          scale={mdFontScale}
-          onScaleChange={setMdFontScale}
-          onWidthChange={setMdFullWidth}
+          width={fullscreenProfile.width}
+          scale={fullscreenProfile.fontScale}
+          onScaleChange={(n) => updateFullscreenProfile(fullscreenProfileKind, { fontScale: n })}
+          onWidthChange={(n) => updateFullscreenProfile(fullscreenProfileKind, { width: n })}
           fontSizeHint={t('filePreview.fontSize.hint')}
           exitTitle={t('filePreview.fullscreen.exit')}
           onClose={() => setFullscreen(null)}
           fullscreenMode={fullscreen ?? 'app'}
           pane={paneIndex}
+          profileKind={fullscreenProfileKind}
         >
           {({ className, style }) => (
             <div data-file-preview-fullscreen-content="" className={className} style={style}>

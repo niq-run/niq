@@ -111,7 +111,7 @@ export function FullscreenSizeControl({
 
 export default function FullscreenReader({
   placement, width, scale, onScaleChange, onWidthChange, fontSizeHint,
-  exitTitle, onClose, corner, rootRef, dataFontZoom = false, fullscreenMode, pane, children,
+  exitTitle, onClose, corner, rootRef, dataFontZoom = false, fullscreenMode, pane, profileKind, children,
 }: {
   placement: FullscreenReaderPlacement | null
   width: number
@@ -127,6 +127,7 @@ export default function FullscreenReader({
   dataFontZoom?: boolean
   fullscreenMode?: string
   pane?: number
+  profileKind?: 'narrow' | 'wide'
   children: (content: { className: string; style: CSSProperties }) => ReactNode
 }) {
   const { colors, background } = useTheme()
@@ -181,6 +182,7 @@ export default function FullscreenReader({
       data-fullscreen-reader=""
       {...(dataFontZoom ? { 'data-font-zoom': 'fullscreen' } : {})}
       {...(fullscreenMode !== undefined ? { 'data-fullscreen-mode': fullscreenMode } : {})}
+      {...(profileKind !== undefined ? { 'data-fullscreen-profile': profileKind } : {})}
       {...(pane !== undefined ? { 'data-pane': pane } : {})}
       data-niq-sharp=""
       style={{
