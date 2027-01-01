@@ -580,6 +580,23 @@ func (w *BaseReasonWorker) roundInsertAt() *int {
 	return &at
 }
 
+// Idle reports the generic worker half of the idle facts: no reasoning round,
+// queued/urgent work, tracked tool call, compaction, rate-limit wait or
+// unfinished preload remains. The mailbox reports its delivery half separately.
+func (w *BaseReasonWorker) Idle() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	facts := w.activityFactsLocked()
+	if facts.Reasoning || facts.Unhandled > 0 || facts.Urgent > 0 ||
+		facts.Compacting || facts.RateLimitPending || len(facts.TrackedTools) > 0 {
+		return false
+	}
+	if w.preloadStarted && !w.preloaded {
+		return false
+	}
+	return true
+}
+
 // Stop cancels the worker's event watch.
 func (w *BaseReasonWorker) Stop() error {
 	w.mu.Lock()

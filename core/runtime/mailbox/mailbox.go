@@ -171,6 +171,15 @@ func (m *Mailbox) Receive(ctx context.Context) (<-chan worker.Delivery, error) {
 	return m.out, nil
 }
 
+// Idle reports whether the mailbox has no queued event and no in-flight
+// delivery awaiting Ack. A closed mailbox with undelivered buffered events is
+// not idle; once empty it is idle regardless of closure.
+func (m *Mailbox) Idle() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return !m.inFlight && len(m.queue) == 0
+}
+
 // Ack releases the next queued delivery when seq is the in-flight delivery.
 // Unknown or already-acknowledged sequence numbers are ignored.
 func (m *Mailbox) Ack(seq uint64) {

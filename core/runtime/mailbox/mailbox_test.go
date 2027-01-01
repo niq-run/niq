@@ -289,3 +289,74 @@ func TestReceiveOnlyOnce(t *testing.T) {
 		t.Fatal("second Receive succeeded")
 	}
 }
+
+// TestIdleTracksQueueAndInFlight verifies the mailbox's generic idle fact:
+// empty is idle, a delivery awaiting Ack is not, a queued event is not, and
+// returning to empty after the last Ack makes it idle again.
+func TestIdleTracksQueueAndInFlight(t *testing.T) {
+	ch := newFakeChannel(8)
+	m, err := New(Config{WorkerID: "w", Channel: ch, Capacity: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	deliveries, err := m.Receive(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !m.Idle() {
+		t.Fatal("new empty mailbox is not idle")
+	}
+
+	ch.in <- event.New("one", "a", nil)
+	first := recvWithin(t, deliveries)
+	if m.Idle() {
+		t.Fatal("mailbox with in-flight delivery reported idle")
+	}
+
+	ch.in <- event.New("two", "a", nil)
+	deadline := time.Now().Add(time.Second)
+	for {
+		m.mu.Lock()
+		queued := len(m.queue)
+		m.mu.Unlock()
+		if queued == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for the second event to queue")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if m.Idle() {
+		t.Fatal("mailbox with in-flight + queued events reported idle")
+	}
+
+	m.Ack(first.Seq)
+	second := recvWithin(t, deliveries)
+	if m.Idle() {
+		t.Fatal("mailbox with the second in-flight delivery reported idle")
+	}
+	m.Ack(second.Seq)
+	if !m.Idle() {
+		t.Fatal("mailbox did not become idle after the last Ack")
+	}
+
+	expired := event.New("old", "a", nil)
+	expired.ExpiresAt = time.Now().Add(-time.Second).UnixMilli()
+	ch.in <- expired
+	deadline = time.Now().Add(time.Second)
+	for {
+		exp, _ := m.Dropped()
+		if exp == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for the expired event to be dropped")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !m.Idle() {
+		t.Fatal("dropping an expired event made the mailbox non-idle")
+	}
+}

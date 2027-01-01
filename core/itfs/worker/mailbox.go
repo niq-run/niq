@@ -26,6 +26,11 @@ type Delivery struct {
 // mailbox owns the bounded buffer, expiry filtering, the single-in-flight window
 // and delivery accounting; the worker owns the event loop and state transitions.
 type Mailbox interface {
+	// Idle reports the delivery half of the idle facts: no queued event and
+	// no delivered-but-unacknowledged delivery. It is not a suspend request;
+	// the control plane combines it with the worker's Idle and lifecycle state.
+	IdleReporter
+
 	// Receive returns the channel of deliveries for this activation. Only one
 	// consumer may call it; the channel stays open until the context is
 	// cancelled or the mailbox is detached/closed.

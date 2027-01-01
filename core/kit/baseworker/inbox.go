@@ -40,6 +40,29 @@ func (in *Inbox) Ack(seq uint64) {
 	}
 }
 
+// Idle reports whether the activation's mailbox has no queued events and no
+// unacknowledged delivery. An Inbox without a mailbox is idle.
+func (in *Inbox) Idle() bool {
+	if in == nil || in.mb == nil {
+		return true
+	}
+	return in.mb.Idle()
+}
+
+// MailboxIdle reports the delivery half of this worker's idle facts: whether
+// the current activation's mailbox is idle. A worker without an open inbox is
+// reported idle. The worker's own semantic Idle is reported separately.
+func (w *BaseWorker) MailboxIdle() bool {
+	b := w.bus()
+	b.mu.Lock()
+	in := b.inbox
+	b.mu.Unlock()
+	if in == nil {
+		return true
+	}
+	return in.Idle()
+}
+
 // Close closes the mailbox and its injected bus channel. Idempotent.
 func (in *Inbox) Close() error {
 	if in == nil || in.mb == nil {
@@ -168,15 +191,18 @@ func (w *BaseWorker) serveSteps(ctx context.Context, in *Inbox) {
 }
 
 // passThroughInbox is the embedded / unit-test fallback: it reads the raw
-// channel directly, wraps events in Deliveries for ServeInbox compatibility,
-// and treats Ack as a no-op. Production deployments inject the real mailbox.
+// channel directly and wraps events in Deliveries for ServeInbox compatibility.
+// It tracks the single in-flight delivery so Idle has the same meaning as the
+// production mailbox. Production deployments inject the real mailbox.
 type passThroughInbox struct {
 	ch        corebus.WorkerSideChannel
+	raw       <-chan event.Event
 	patcher   coreworker.ConfigPatcher
 	out       chan coreworker.Delivery
 	ctx       context.Context
 	mu        sync.Mutex
 	seq       uint64
+	inFlight  uint64
 	sub       []event.EventPattern
 	closeOnce sync.Once
 }
@@ -189,7 +215,7 @@ func newPassThroughInbox(ctx context.Context, ch corebus.WorkerSideChannel, patc
 	if err != nil {
 		return nil, err
 	}
-	p := &passThroughInbox{ch: ch, patcher: patcher, out: make(chan coreworker.Delivery), ctx: ctx}
+	p := &passThroughInbox{ch: ch, raw: raw, patcher: patcher, out: make(chan coreworker.Delivery), ctx: ctx}
 	go p.pump(raw)
 	return p, nil
 }
@@ -206,11 +232,18 @@ func (p *passThroughInbox) pump(raw <-chan event.Event) {
 			}
 			p.mu.Lock()
 			p.seq++
-			d := coreworker.Delivery{Event: evt, Seq: p.seq}
+			seq := p.seq
+			p.inFlight = seq
+			d := coreworker.Delivery{Event: evt, Seq: seq}
 			p.mu.Unlock()
 			select {
 			case p.out <- d:
 			case <-p.ctx.Done():
+				p.mu.Lock()
+				if p.inFlight == seq {
+					p.inFlight = 0
+				}
+				p.mu.Unlock()
 				return
 			}
 		}
@@ -221,7 +254,19 @@ func (p *passThroughInbox) Receive(context.Context) (<-chan coreworker.Delivery,
 	return p.out, nil
 }
 
-func (p *passThroughInbox) Ack(uint64) {}
+func (p *passThroughInbox) Ack(seq uint64) {
+	p.mu.Lock()
+	if p.inFlight == seq {
+		p.inFlight = 0
+	}
+	p.mu.Unlock()
+}
+
+func (p *passThroughInbox) Idle() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.inFlight == 0 && len(p.raw) == 0
+}
 
 func (p *passThroughInbox) Subscribe(ctx context.Context, patterns []event.EventPattern) error {
 	if p.patcher == nil {
