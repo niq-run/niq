@@ -581,6 +581,26 @@ fn play_notification_sound(data: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn notify_show(app: AppHandle, id: String, title: String, body: String) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        app.run_on_main_thread(move || {
+            notifications::deliver(&id, &title, &body);
+        })
+        .map_err(|error| error.to_string())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        use tauri_plugin_notification::NotificationExt;
+        let mut builder = app.notification().builder().title(title);
+        if !body.is_empty() {
+            builder = builder.body(body);
+        }
+        builder.show().map_err(|error| error.to_string())
+    }
+}
+
+#[tauri::command]
 fn ui_ready(app: AppHandle, window: WebviewWindow) {
     with_window(&app, window.label(), |st| st.ui_ready = true);
     flush(&app, window.label());
@@ -2088,6 +2108,9 @@ mod dock_menu {
     }
 }
 
+#[cfg(target_os = "macos")]
+mod notifications;
+
 fn main() {
     let app = tauri::Builder::default()
         // Replaces `window.Notification` with a system-backed shim at document
@@ -2107,10 +2130,23 @@ fn main() {
             close_gateway_manager,
             read_clipboard_paste,
             read_local_file,
-            play_notification_sound
+            play_notification_sound,
+            notify_show
         ])
         .setup(|app| {
             *app.state::<Shell>().language.lock().unwrap() = Lang::system();
+            #[cfg(target_os = "macos")]
+            {
+                let handle = app.handle().clone();
+                notifications::install(move |id| {
+                    let script = format!(
+                        "window.__niqDesktopNotificationClick && window.__niqDesktopNotificationClick({id:?})"
+                    );
+                    for window in handle.webview_windows().values() {
+                        let _ = window.eval(&script);
+                    }
+                });
+            }
             install_menu(app)?;
             #[cfg(target_os = "macos")]
             dock_menu::install(app.handle());

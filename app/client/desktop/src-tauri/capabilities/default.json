@@ -40,6 +40,7 @@
     "allow-close-gateway-manager",
     "allow-read-clipboard-paste",
     "allow-read-local-file",
-    "allow-play-notification-sound"
+    "allow-play-notification-sound",
+    "allow-notify-show"
   ]
 }

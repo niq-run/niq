@@ -16,6 +16,7 @@ fn main() {
             "read_clipboard_paste",
             "read_local_file",
             "play_notification_sound",
+            "notify_show",
         ]),
     );
     tauri_build::try_build(attributes).expect("failed to run tauri-build");
