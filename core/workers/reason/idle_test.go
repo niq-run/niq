@@ -1,6 +1,7 @@
 package reason
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -96,5 +97,49 @@ func TestIdleFalseForOwnedWork(t *testing.T) {
 	preloading.mu.Unlock()
 	if !preloading.Idle() {
 		t.Fatal("worker did not become idle after preload finished")
+	}
+}
+
+// TestIdleIncludesMailboxDelivery verifies worker.Idle combines its own
+// semantic idle with the activation mailbox: an unacknowledged delivery keeps
+// the worker non-idle even when no reason work is in flight.
+func TestIdleIncludesMailboxDelivery(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ch := newTestChannel()
+	w := newTestWorker(nil, ch)
+	withTestMailbox(w)
+
+	in, err := w.OpenInbox(ctx)
+	if err != nil {
+		t.Fatalf("OpenInbox: %v", err)
+	}
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		w.ServeInbox(ctx, in, func(context.Context, event.Event) {
+			close(entered)
+			<-release
+		})
+	}()
+
+	ch.in <- event.New("hold", "a", nil)
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for the held delivery")
+	}
+	if w.Idle() {
+		t.Fatal("worker with an unacknowledged mailbox delivery reported idle")
+	}
+	close(release)
+	waitCond(t, 2*time.Second, func() bool { return w.Idle() }, "worker to become idle after Ack")
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for ServeInbox to stop")
 	}
 }

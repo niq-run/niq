@@ -580,12 +580,20 @@ func (w *BaseReasonWorker) roundInsertAt() *int {
 	return &at
 }
 
-// Idle reports the generic worker half of the idle facts: no reasoning round,
-// queued/urgent work, tracked tool call, compaction, rate-limit wait or
-// unfinished preload remains. The mailbox reports its delivery half separately.
+// Idle reports whether this activation is idle: the reason worker owns no
+// reasoning round, queued/urgent work, tracked tool call, compaction,
+// rate-limit wait or unfinished preload, AND its current mailbox has no queued
+// or unacknowledged delivery. The mailbox implements the delivery half
+// internally; the control plane sees this single generic fact.
 func (w *BaseReasonWorker) Idle() bool {
 	w.mu.Lock()
-	defer w.mu.Unlock()
+	idle := w.semanticIdleLocked()
+	w.mu.Unlock()
+	return idle && w.MailboxIdle()
+}
+
+// semanticIdleLocked reports the reason-owned half of Idle. Caller holds w.mu.
+func (w *BaseReasonWorker) semanticIdleLocked() bool {
 	facts := w.activityFactsLocked()
 	if facts.Reasoning || facts.Unhandled > 0 || facts.Urgent > 0 ||
 		facts.Compacting || facts.RateLimitPending || len(facts.TrackedTools) > 0 {
