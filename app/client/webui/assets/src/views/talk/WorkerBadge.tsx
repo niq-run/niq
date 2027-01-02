@@ -6,7 +6,7 @@ import { useI18n } from '../../i18n'
 import WorkerBadgeMenu from '../../components/worker/WorkerBadgeMenu'
 import { useContextMenu, contextMenuElementStyle } from '../../hooks/useContextMenu'
 import { useMetaKey } from '../../hooks/useMetaKey'
-import { isMacPlatform } from '../../shortcuts'
+import { isMacPlatform, isModifierKeyDown } from '../../shortcuts'
 import type { WorkerDetailTab } from '../../types'
 
 // The mention gesture uses cmd on macOS and Ctrl on Windows/Linux; the hint
@@ -80,7 +80,7 @@ export default function WorkerBadge({ id, show, humanId, isReason, isPartner, on
   // wires mention keeps the old affordance.
   const onClick = (e: React.MouseEvent) => {
     e.stopPropagation()
-    if ((e.metaKey || e.ctrlKey) && mentionable) { onMention?.(id); return }
+    if (isModifierKeyDown(e) && mentionable) { onMention?.(id); return }
     if (onOpenDetail) { onOpenDetail(id); return }
     if (mentionable) onMention?.(id)
   }

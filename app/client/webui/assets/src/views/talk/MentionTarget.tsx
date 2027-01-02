@@ -13,7 +13,7 @@ import WorkerBadgeMenu from '../../components/worker/WorkerBadgeMenu'
 import { chipNameStyle } from '../../components/talk/placeholderChipStyle'
 import { useContextMenu, contextMenuElementStyle } from '../../hooks/useContextMenu'
 import { useMetaKey } from '../../hooks/useMetaKey'
-import { isMacPlatform } from '../../shortcuts'
+import { isMacPlatform, isModifierKeyDown } from '../../shortcuts'
 import type { RowCtx } from './RowCtx'
 
 // The mention gesture uses cmd on macOS and Ctrl on Windows/Linux; the hint
@@ -88,7 +88,7 @@ export default function MentionTarget({ id, ctx, arrow = true, bold = false }: {
   // mentions, right-click opens the menu (which also offers mention).
   const onClick = (e: React.MouseEvent) => {
     e.stopPropagation()
-    if ((e.metaKey || e.ctrlKey) && mentionable) { onMention?.(id); return }
+    if (isModifierKeyDown(e) && mentionable) { onMention?.(id); return }
     if (onOpenDetail) { onOpenDetail(id); return }
     if (mentionable) onMention?.(id)
   }

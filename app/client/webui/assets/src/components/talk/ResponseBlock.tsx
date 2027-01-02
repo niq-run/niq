@@ -13,7 +13,7 @@ import { useIsMobile } from '../../hooks/useIsMobile'
 import Modal from '../ui/Modal'
 import type { UsageAnchor } from './ContextUsagePanel'
 import StreamingText from './StreamingText'
-import { fullscreenClickMode, fullscreenShortcutMode, useFullscreenPlacement, useOtherPaneFullscreenControl, useSplitShown, type FullscreenMode } from './fullscreen'
+import { fullscreenClickMode, fullscreenShortcutMode, hasTextSelectionIn, useFullscreenPlacement, useOtherPaneFullscreenControl, useSplitShown, type FullscreenMode } from './fullscreen'
 import { useFullscreenProfiles, type FullscreenProfileKind } from '../../fullscreenProfiles'
 import FullscreenReader from '../ui/FullscreenReader'
 import { copyText } from '../../services/clipboard'
@@ -314,7 +314,7 @@ function ResponseCard({ evtId, text, timestamp, dark, colors, t, durationMs, ttf
         // Cmd/Ctrl+click opens the reading view; adding Shift scopes it to
         // this split pane. The back-to-top gesture lives on the whole row, not
         // here: it also covers the quoted trigger and the badge (see rows).
-        const mode = e.button === 0 ? fullscreenShortcutMode(e) : null
+        const mode = e.button === 0 && !hasTextSelectionIn(e.currentTarget) ? fullscreenShortcutMode(e) : null
         if (mode) { e.preventDefault(); setFull(mode) }
       }}
       style={{

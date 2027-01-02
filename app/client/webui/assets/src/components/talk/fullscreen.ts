@@ -8,7 +8,7 @@
 // a reply/markdown reader is already full screen mounts inside that layer so it
 // never gets hidden behind it.
 import { createContext, useCallback, useContext, useEffect, useMemo } from 'react'
-import { isMacPlatform } from '../../shortcuts'
+import { isModifierKeyDown } from '../../shortcuts'
 import { useIsMobile } from '../../hooks/useIsMobile'
 
 export type FullscreenMode = 'app' | 'pane' | 'other'
@@ -104,15 +104,45 @@ export function useFullscreenPlacement(mode: FullscreenMode): FullscreenPlacemen
 }
 
 // The modifier+Shift/click mode for a click event. Plain clicks and the bare
-// platform modifier are app-level; adding Shift asks for pane-level.
-export function fullscreenShortcutMode(e: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey?: boolean }): FullscreenMode | null {
-  const mod = isMacPlatform() ? e.metaKey : e.ctrlKey
-  if (!mod || e.altKey) return null
+// platform modifier are app-level; adding Shift asks for pane-level. The
+// modifier comes from the event's authoritative modifier state (WebViews can
+// leave a stale metaKey/ctrlKey on mouse events after the key is released).
+export function fullscreenShortcutMode(e: {
+  metaKey?: boolean
+  ctrlKey?: boolean
+  shiftKey: boolean
+  altKey?: boolean
+  getModifierState?: (key: 'Meta' | 'Control') => boolean
+}): FullscreenMode | null {
+  if (!isModifierKeyDown(e) || e.altKey) return null
   return e.shiftKey ? 'pane' : 'app'
 }
 
-export function fullscreenClickMode(e: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey?: boolean }): FullscreenMode {
+export function fullscreenClickMode(e: {
+  metaKey?: boolean
+  ctrlKey?: boolean
+  shiftKey: boolean
+  altKey?: boolean
+  getModifierState?: (key: 'Meta' | 'Control') => boolean
+}): FullscreenMode {
   return fullscreenShortcutMode(e) ?? 'app'
+}
+
+// True when the click lands on an active text selection belonging to this
+// element (for example the mouseup that ends a drag-select, or a click after
+// double-click selection). Such a click must not also trigger the card-wide
+// fullscreen shortcut.
+export function hasTextSelectionIn(el: EventTarget | null): boolean {
+  if (!(el instanceof Element)) return false
+  const sel = typeof window !== 'undefined' ? window.getSelection() : null
+  if (!sel || sel.isCollapsed || !sel.toString().trim()) return false
+  const nodeEl = (node: Node | null): Element | null => {
+    if (!node) return null
+    return node.nodeType === 1 ? node as Element : node.parentElement
+  }
+  const anchor = nodeEl(sel.anchorNode)
+  const focus = nodeEl(sel.focusNode)
+  return (!!anchor && el.contains(anchor)) || (!!focus && el.contains(focus))
 }
 
 // Stable content-addressed key for surfaces identified by their rendered

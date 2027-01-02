@@ -27,7 +27,7 @@ import { copyText } from '../../services/clipboard'
 import { copySvgAsPng, downloadDiagramHtml, downloadDiagramPng, downloadDiagramSvg } from './diagramExport'
 import { useMetaKey } from '../../hooks/useMetaKey'
 import { getProjectStorage, setProjectStorage, useProjectScope } from '../../services/projectStorage'
-import { FullscreenMode, fullscreenClickMode, fullscreenKey, fullscreenShortcutMode, useFullscreenPlacement, useOtherPaneFullscreenControl } from './fullscreen'
+import { FullscreenMode, fullscreenClickMode, fullscreenKey, fullscreenShortcutMode, hasTextSelectionIn, useFullscreenPlacement, useOtherPaneFullscreenControl } from './fullscreen'
 import { isMacDesktopApp } from '../../services/desktop'
 import MenuButton from './MenuButton'
 import FullscreenCorner from './FullscreenCorner'
@@ -670,7 +670,7 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
   // screen; adding Shift opens it in the split pane. Ignore clicks on links
   // inside the SVG so external links keep working.
   const openFullscreenFromClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    const mode = fullscreenShortcutMode(e)
+    const mode = hasTextSelectionIn(e.currentTarget) ? null : fullscreenShortcutMode(e)
     if (!mode || (e.target as Element | null)?.closest?.('a')) return
     e.preventDefault()
     e.stopPropagation()

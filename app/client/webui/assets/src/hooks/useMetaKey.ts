@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import { isMacPlatform } from '../shortcuts'
+import { isMacPlatform, isModifierKeyDown } from '../shortcuts'
 
 // useMetaKey tracks the platform's full-screen modifier (⌘ on macOS, Ctrl
 // elsewhere) while it is held, so a reply card or mermaid block shows its
@@ -26,16 +26,7 @@ function publish(next: boolean): void {
 }
 
 function modifierDown(e: Event): boolean {
-  const key = KEY()
-  const getState = (e as MouseEvent).getModifierState
-  if (typeof getState === 'function') {
-    try {
-      return getState.call(e, key)
-    } catch {
-      /* fall through to the event flag */
-    }
-  }
-  return isMacPlatform() ? !!(e as MouseEvent).metaKey : !!(e as MouseEvent).ctrlKey
+  return isModifierKeyDown(e as MouseEvent)
 }
 
 function syncFromEvent(e: Event): void {

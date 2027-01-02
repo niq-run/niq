@@ -11,7 +11,7 @@ import { useI18n } from '../../i18n'
 import { pushEscape } from '../ui/escapeStack'
 import MenuButton from './MenuButton'
 import FullscreenCorner from './FullscreenCorner'
-import { fullscreenClickMode, fullscreenKey, fullscreenShortcutMode, useFullscreenPlacement, useOtherPaneFullscreenControl, type FullscreenMode } from './fullscreen'
+import { fullscreenClickMode, fullscreenKey, fullscreenShortcutMode, hasTextSelectionIn, useFullscreenPlacement, useOtherPaneFullscreenControl, type FullscreenMode } from './fullscreen'
 import { copyText } from '../../services/clipboard'
 import { copyTableAsPng } from './tableExport'
 import { isMacDesktopApp } from '../../services/desktop'
@@ -291,7 +291,7 @@ export default function MarkdownTable({ children }: { children?: ReactNode }) {
         : t('table.copy')
 
   const openFromBlockClick = (e: ReactMouseEvent<HTMLDivElement>) => {
-    const mode = fullscreenShortcutMode(e)
+    const mode = hasTextSelectionIn(e.currentTarget) ? null : fullscreenShortcutMode(e)
     if (!mode || (e.target as Element | null)?.closest?.('a, button, [role="button"]')) return
     e.preventDefault()
     e.stopPropagation()

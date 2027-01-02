@@ -9,7 +9,7 @@ import { useI18n } from '../i18n'
 import { isToolResult, mentionSpellings as buildMentionSpellings } from '../components/talk/talk-utils'
 import { isReasonFamilyType, isTalkPartnerType, isTalkVisibleType, USER_WORKER_ID, type ApprovalEntry, type EventPayload, type WorkerDetailTab, type WorkerInfo, type ViewSettings, type ViewSettingKey } from '../types'
 import { useChatScroll, TALK_SCROLL_CLASS } from './talk/useChatScroll'
-import { isEditableTarget } from '../shortcuts'
+import { isEditableTarget, isModifierKeyDown } from '../shortcuts'
 import { useFocusOwner } from '../keyboard/focus'
 import TalkRows from './talk/TalkRows'
 import ScrollToBottomButton from './talk/ScrollToBottomButton'
@@ -795,7 +795,7 @@ function TalkView({ events, talkWorkers, onTraceClick, onShowEvent, onLoadMore, 
                     replies (the tooltips say so). */}
                 <span
                   className="btn-hover"
-                  onClick={(e) => { if (e.metaKey || e.ctrlKey) jumpToResponse(-1); else jumpToInput(-1) }}
+                  onClick={(e) => { if (isModifierKeyDown(e)) jumpToResponse(-1); else jumpToInput(-1) }}
                   title={t('talk.nav.prev') + ' · ' + t('talk.nav.cmdHint')}
                   style={arrowBtn}
                 >
@@ -803,7 +803,7 @@ function TalkView({ events, talkWorkers, onTraceClick, onShowEvent, onLoadMore, 
                 </span>
                 <span
                   className="btn-hover"
-                  onClick={(e) => { if (e.metaKey || e.ctrlKey) jumpToResponse(1); else jumpToInput(1) }}
+                  onClick={(e) => { if (isModifierKeyDown(e)) jumpToResponse(1); else jumpToInput(1) }}
                   title={t('talk.nav.next') + ' · ' + t('talk.nav.cmdHint')}
                   style={arrowBtn}
                 >

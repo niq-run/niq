@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { isModifierKeyDown } from '../shortcuts'
 import { useTheme, fontSizes } from '../theme'
 import { useI18n } from '../i18n'
 import { usePolling } from '../hooks/usePolling'
@@ -308,7 +309,7 @@ export default function ProjectsView({ onOpenProject, onGoToProviders }: Project
                     onClick={(e) => {
                       // Plain click stays in the SPA; let the browser handle a
                       // modified click (new tab, copy link) the usual way.
-                      if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+                      if (e.button !== 0 || isModifierKeyDown(e) || e.shiftKey || e.altKey) return
                       if (!onOpenProject) return
                       e.preventDefault()
                       onOpenProject(p.id)

@@ -9,6 +9,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { fontSizes, type Palette } from '../../theme'
 import { pushEscape } from '../../components/ui/escapeStack'
+import { isModifierKeyDown } from '../../shortcuts'
 
 export default function ScrollToBottomButton({ onClick, onSplitOpen, splitOpenLabel, title, colors, bottom = 12, active = false, unread = false }: {
   onClick: () => void
@@ -87,7 +88,7 @@ export default function ScrollToBottomButton({ onClick, onSplitOpen, splitOpenLa
       <button
         type="button"
         onClick={(e) => {
-          if (hasSplit && (e.metaKey || e.ctrlKey)) {
+          if (hasSplit && isModifierKeyDown(e)) {
             e.preventDefault()
             e.stopPropagation()
             openSplit()
