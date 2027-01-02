@@ -1,131 +1,102 @@
 # niq event bus — core protocol
 
-The bus is the sole communication medium for all workers in a niq swarm. It defines the protocol by which workers discover each other, exchange events, and collaborate — without hard references, without RPC, without shared memory.
+The bus is the sole communication medium for all workers in a niq swarm. This
+package declares the transport-neutral protocol contracts; concrete routing,
+queues, wake activation and transports live in runtime/deployment packages.
 
-## Protocol layers
+## Contract layers
 
-The bus protocol has three layers, each with a distinct lifecycle:
-
-```
-┌─────────────────────────────────────────────────────────┐
-│  Identity (control plane, offline, persistent)          │
-│  Who a worker is, what it may publish and subscribe to  │
-├─────────────────────────────────────────────────────────┤
-│  Channel (data plane, runtime, ephemeral)               │
-│  A paired connection: bus's view + worker's view        │
-├─────────────────────────────────────────────────────────┤
-│  Subscription (data plane, persistent)                  │
-│  Matching event types to interested subscribers         │
-│  (internal to bus engine, no separate interface)        │
-└─────────────────────────────────────────────────────────┘
+```text
+Identity / ACL / effective subscription     (control-plane semantics)
+        │
+Bus operations: Send / Broadcast / Ingress  (transport-neutral semantics)
+        │
+Worker-facing port + activation mailbox     (no connection lifecycle)
+        │
+Deployment transport adapter                (in-process / HTTP / SSE / MQ)
 ```
 
-## Identity
+## Identity and ACL
 
-`Identity` is an offline registration record. It is created by the control plane and persists independently of any runtime connection. A worker that crashes and reconnects keeps its identity — the channel is new, but who the worker is and what it subscribes to remains the same.
+`Identity` is an offline registration record. It persists independently of any
+runtime activation. It carries:
 
-An identity's public view carries:
-- `WorkerID` — unique address on the bus
+- `WorkerID` — unique bus address
 - `Type` — worker type label
-- `Remote` — whether the identity may connect over the remote transport
-- `PublishAllow` — event types the worker may publish
-- `SubscribeAllow` — event patterns the worker subscribes to
-- `AcceptFrom` — optional inbound directed-send allowlist
+- `Remote` — whether the identity may connect over remote transport
+- `PublishAllow` — what the worker may publish
+- `SubscribeAllow` — subscription grant/upper bound
+- `AcceptFrom` — optional directed-send allowlist
 
-Credentials are not part of the public `Identity` view. Credential authentication
-belongs to the ingress gateway; the current `IdentityController` still exposes
-`IssueCredential` / `RevokeCredential` as a migration stopgap and holds private
-credential state internally.
+`IdentityController` is the authoritative control-plane contract for identity
+and ACL state. Credential authentication belongs to the ingress gateway.
 
-`IdentitySeed` (`PublishAllow` / `SubscribeAllow` / `AcceptFrom`) is creation-only
-input for first-time ACL initialization, resolved against the worker type's
-declared default seed (`ResolveIdentitySeed`).
+## Subscription and attention
 
-`IdentityController` is the single authoritative control-plane interface:
-`Register` / `Unregister`, `SeedIdentity`, `UpdateACL`, `IssueCredential` /
-`RevokeCredential`, `Lookup` / `List`. `SeedIdentity` creates the identity with
-merged defaults + explicit seed, fills only nil grant fields on an existing
-identity, preserves durable ACL (including explicit deny-all), and re-projects
-the identity into the runtime table. It is a closed-loop service contract: durable state and the
-authoritative live state are owned and updated inside the implementation, not by
-an external Store + Registry double write. Runtime read tables/caches are
-implementation details outside this contract.
+- `Identity.SubscribeAllow` is the authorization cap (what the bus is allowed to
+  deliver).
+- `WorkerManifest.Subscribe` is the worker's runtime attention, a narrowing
+  subset of `SubscribeAllow`; empty means no extra narrowing.
+- Effective broadcast subscription is
+  `manifest.Subscribe ∩ identity.SubscribeAllow`.
+- Subscription matching belongs to bus routing/ingress, not to a mailbox. It is
+  an identity/manifest fact that survives suspend/resume.
 
-## Channel
+## Outbound port and bus ingress
 
-A channel is a paired connection between the bus and a worker. It has two sides:
-
-### BusSideChannel (bus's view)
-
-The bus pushes already-routed events to the worker via `Send`, and reads delivery requests from the worker via `Receive`.
+Workers use only the transport-neutral outbound capability:
 
 ```go
-type BusSideChannel interface {
-    Send(ctx, evt)                       // deliver a routed event
-    Receive(ctx) → <-chan Request        // read delivery requests
-    Close()
+type WorkerBusPort interface {
+    Send(ctx context.Context, evt event.Event, targets ...string) error
+    Broadcast(ctx context.Context, evt event.Event) error
 }
 ```
 
-When the `Receive` channel is closed, the bus considers the worker disconnected and cleans up the link. The Identity is preserved.
-
-### WorkerSideChannel (worker's view)
-
-The worker sends events to specific targets or broadcasts them, and receives events routed to it by the bus.
+There is no connection ID, no `Receive`, no `Close`, and no assumption that a
+live channel exists. Server-side ingress expresses bus routing semantics and
+takes the authenticated sender explicitly:
 
 ```go
-type WorkerSideChannel interface {
-    Send(ctx, evt, targets...)           // directed delivery
-    Broadcast(ctx, evt)                  // publish to all subscribers
-    Receive(ctx) → <-chan Event          // receive routed events
-    Close()
+type Ingress interface {
+    Send(ctx context.Context, from string, evt event.Event, targets ...string) error
+    Broadcast(ctx context.Context, from string, evt event.Event) error
 }
 ```
 
-Behind the scenes, `Send` and `Broadcast` each construct a `Request` and send it through the transport. The worker does not touch `Request` directly — it is a protocol-level detail.
+`Ingress` owns authentication/ACL, directed target resolution and effective
+subscription matching. Deployment-specific inbound dispatchers receive the
+resulting routed targets and own per-worker queuing, wake activation and lease
+coordination.
 
-### Request (protocol message)
+## Inbound delivery
 
-`Request` is what flows from the worker to the bus. It carries the event payload and routing intent.
+Inbound contracts live in `core/itfs/worker`:
 
-```go
-type Request struct {
-    Type    RequestType    // send or broadcast
-    Events  []event.Event
-    Targets []string       // for send requests
-    TraceID string
-}
-```
+- `Mailbox.Take(ctx)` claims the next activation-local delivery;
+- `Mailbox.Ack(seq)` releases the local window and acknowledges an external
+  delivery to its source;
+- `CloseInbound` / `Drain` provide graceful shutdown;
+- `ExternalSource.Take/Ack` is the deployment-supplied external feed
+  (per-worker queue/lease); `InternalSource.Take` + `InternalSink.Submit` are
+  activation-local self-inbound events.
 
-Connection liveness (heartbeat, disconnect) is handled by the transport layer, not by the request protocol. The bus detects disconnection when the `Receive` channel of a `BusSideChannel` is closed.
+A worker identity's logical inbox/queue is deployment-owned and intentionally
+not a core bus service contract: standalone uses a local dispatcher, while a
+distributed deployment can use an intake topic → per-worker queue/LiteTopic →
+RPC delivery pump. The bus does not call `EnsureActive` and does not own worker
+lifecycle.
 
-## Subscription matching
+## Direct-connection transport compatibility
 
-Subscription matching is an internal concern of the bus engine, not a separate interface. When a worker broadcasts an event, the bus engine looks up which registered identities have matching `SubscribeAllow` patterns and delivers to those that are currently online.
+`BusSideChannel` and `WorkerSideChannel` in this package are direct-connection
+(standalone/HTTP/SSE) transport adapters kept transitionally. They are not the
+core distributed bus model: MQ/queue transports have no bus-side per-worker
+connection. New worker code must depend on `WorkerBusPort`, not
+`WorkerSideChannel`.
 
-Subscriptions are populated from `Identity.SubscribeAllow` when an identity is registered. They persist across connect/disconnect cycles — a worker does not need to resubscribe after reconnecting.
+## Presence
 
-## Putting it together
-
-```
-Worker A                  Bus                    Worker B
-    │                      │                        │
-    │── Send(evt, B) ─────→│                        │
-    │   (RequestSend)      │── Send(evt) ──────────→│
-    │                      │                        │
-    │── Broadcast(evt) ───→│                        │
-    │   (RequestBroadcast) │── (if B subscribes) ───→│
-    │                      │                        │
-    │←── Receive(evt) ─────│── Send(evt) ──────────│
-    │                      │   (from Worker B)      │
-```
-
-## Transport independence
-
-These interfaces are transport-agnostic. The same protocol works for in-process channels, HTTP/SSE, Unix sockets, or remote relays. A transport implementation provides both sides of the channel pair:
-
-```
-transport = BusSideChannel implementation + WorkerSideChannel implementation
-```
-
-The bus core never needs to know whether a worker is local or remote. It only sees the channel interface.
+`worker.ready` / `worker.gone` are activation-lifecycle events. They must not be
+derived implicitly from a transport channel connecting/disconnecting or from a
+logical inbox being registered.

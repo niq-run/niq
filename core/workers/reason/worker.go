@@ -85,7 +85,7 @@ const (
 // transcript, then calls NewBaseReasonWorker.
 type Config struct {
 	ID  string
-	Bus corebus.WorkerSideChannel
+	Bus corebus.WorkerBusPort
 	// SessionID is the stable, header-safe session identity providers attach
 	// to model requests (x-session-id / x-niq-session-id). Optional: when
 	// empty the mechanism derives one from ID via helper.SessionID so embedded

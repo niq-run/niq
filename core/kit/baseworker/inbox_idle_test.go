@@ -37,16 +37,13 @@ func TestInboxIdleTracksDelivery(t *testing.T) {
 	}
 
 	ch.in <- event.New("ping", "a", nil)
-	var seq uint64
-	select {
-	case d, ok := <-in.deliveries:
-		if !ok {
-			t.Fatal("delivery channel closed")
-		}
-		seq = d.Seq
-	case <-time.After(time.Second):
-		t.Fatal("timed out waiting for delivery")
+	deliveryCtx, cancelDelivery := context.WithTimeout(context.Background(), time.Second)
+	defer cancelDelivery()
+	d, err := in.Take(deliveryCtx)
+	if err != nil {
+		t.Fatalf("timed out waiting for delivery: %v", err)
 	}
+	seq := d.Seq
 	if in.Idle() || w.MailboxIdle() {
 		t.Fatal("inbox with an unacknowledged delivery reported idle")
 	}

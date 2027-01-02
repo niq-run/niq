@@ -26,11 +26,10 @@ const (
 // into one delivery stream with a single in-flight delivery, mirroring the real
 // mailbox's window and Idle meaning for tests that want a lightweight mock.
 type Mailbox struct {
-	ch      corebus.WorkerSideChannel
-	raw     <-chan event.Event
-	patcher coreworker.ConfigPatcher
-	out     chan coreworker.Delivery
-	ctx     context.Context
+	ch  corebus.WorkerSideChannel
+	raw <-chan event.Event
+	out chan coreworker.Delivery
+	ctx context.Context
 
 	mu            sync.Mutex
 	queue         []queued
@@ -40,7 +39,6 @@ type Mailbox struct {
 	inFlightSeq   uint64
 	seq           uint64
 	stateCh       chan struct{}
-	sub           []event.EventPattern
 
 	stopCh      chan struct{}
 	inboundCh   chan struct{}
@@ -52,7 +50,7 @@ type Mailbox struct {
 }
 
 // New creates a Mailbox reading from ch until ctx is cancelled.
-func New(ctx context.Context, ch corebus.WorkerSideChannel, patcher coreworker.ConfigPatcher) (*Mailbox, error) {
+func New(ctx context.Context, ch corebus.WorkerSideChannel) (*Mailbox, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -63,7 +61,6 @@ func New(ctx context.Context, ch corebus.WorkerSideChannel, patcher coreworker.C
 	m := &Mailbox{
 		ch:        ch,
 		raw:       raw,
-		patcher:   patcher,
 		out:       make(chan coreworker.Delivery),
 		ctx:       ctx,
 		stateCh:   make(chan struct{}),
@@ -179,8 +176,19 @@ func (m *Mailbox) clearFlight(seq uint64) {
 	m.mu.Unlock()
 }
 
-func (m *Mailbox) Receive(context.Context) (<-chan coreworker.Delivery, error) {
-	return m.out, nil
+func (m *Mailbox) Take(ctx context.Context) (coreworker.Delivery, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	select {
+	case d, ok := <-m.out:
+		if !ok {
+			return coreworker.Delivery{}, coreworker.ErrMailboxClosed
+		}
+		return d, nil
+	case <-ctx.Done():
+		return coreworker.Delivery{}, ctx.Err()
+	}
 }
 
 func (m *Mailbox) Ack(seq uint64) {
@@ -193,7 +201,7 @@ func (m *Mailbox) Ack(seq uint64) {
 	m.mu.Unlock()
 }
 
-func (m *Mailbox) SubmitInternal(ctx context.Context, evt coreworker.InternalEvent) error {
+func (m *Mailbox) Submit(ctx context.Context, evt coreworker.InternalEvent) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -288,21 +296,6 @@ func (m *Mailbox) Idle() bool {
 	return !m.inFlight && len(m.queue) == 0
 }
 
-func (m *Mailbox) Subscribe(ctx context.Context, patterns []event.EventPattern) error {
-	if m.patcher == nil {
-		return coreworker.ErrConfigUnavailable
-	}
-	next := make([]event.EventPattern, len(patterns))
-	copy(next, patterns)
-	if err := m.patcher.PatchConfig(ctx, map[string]any{"subscribe": next}); err != nil {
-		return err
-	}
-	m.mu.Lock()
-	m.sub = next
-	m.mu.Unlock()
-	return nil
-}
-
 func (m *Mailbox) Close() error {
 	m.closeOnce.Do(func() {
 		m.mu.Lock()
@@ -319,3 +312,4 @@ func (m *Mailbox) Close() error {
 }
 
 var _ coreworker.Mailbox = (*Mailbox)(nil)
+var _ coreworker.InternalSink = (*Mailbox)(nil)

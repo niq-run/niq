@@ -212,12 +212,12 @@ func (w *BaseReasonWorker) refreshActivityLocked() {
 	}
 	w.activityKnown = true
 	w.lastActivity = cur
-	if w.Channel == nil {
+	if w.Bus == nil {
 		return
 	}
 	evt := event.New(TypeWorkerActivityChanged, w.ID(), activityPayload(cur, w.ID()))
 	evt.Transient = true // presence-like: live only, not durable history
-	_ = w.Channel.Broadcast(context.Background(), evt)
+	_ = w.Bus.Broadcast(context.Background(), evt)
 }
 
 // handleActivityStatus answers a worker.activity.status request. It runs under

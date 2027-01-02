@@ -26,7 +26,7 @@ import (
 // Config holds the configuration for a Program Worker.
 type Config struct {
 	ID  string
-	Bus corebus.WorkerSideChannel
+	Bus corebus.WorkerBusPort
 	// Backend is the whole program environment: Store (content) + Executor
 	// (how a script program runs). Optional Executor halves are created with
 	// program.Compose.

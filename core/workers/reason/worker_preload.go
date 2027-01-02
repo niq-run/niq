@@ -63,7 +63,7 @@ func (w *BaseReasonWorker) beginPreloadLocked(ctx context.Context) {
 		evt := event.New(event.TypeWorkerDiscover, w.ID(), map[string]any{})
 		evt.RequestId = rid
 		evt.TraceID = w.currentTraceID
-		if err := w.Channel.Send(ctx, evt, t); err != nil {
+		if err := w.Bus.Send(ctx, evt, t); err != nil {
 			delete(w.preloadPending, rid)
 		}
 	}

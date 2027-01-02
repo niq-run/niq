@@ -30,7 +30,7 @@ const (
 // WorkerConfig is the worker's construction config.
 type WorkerConfig struct {
 	ID      string
-	Bus     corebus.WorkerSideChannel
+	Bus     corebus.WorkerBusPort
 	Servers []ServerConfig // static baseline (params.servers)
 	// AllowedTools, when non-empty, restricts the exposed tools to these names
 	// (see Config.AllowedTools).

@@ -102,8 +102,10 @@ func (w *BaseReasonWorker) submitInternal(ctx context.Context, evt coreworker.In
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if err := w.SubmitInternal(ctx, evt); err == nil {
-		return
+	if sink := w.SelfSink(); sink != nil {
+		if err := sink.Submit(ctx, evt); err == nil {
+			return
+		}
 	}
 	// Direct/embedded tests call process/tryReason without Start, so there is
 	// no mailbox. Deliver synchronously in that case. A worker that was started

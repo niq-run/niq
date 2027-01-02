@@ -97,7 +97,7 @@ func (w *BaseReasonWorker) failToolCall(tc llm.ContentBlock, text string) {
 	// request.failed reply exists for observers. Emit a dedicated transient-free
 	// observation event so the event stream/frontend can still show that an
 	// invalid tool call was attempted here.
-	if w.Channel != nil {
+	if w.Bus != nil {
 		evt := event.New(TypeReasonInvalidToolCall, w.ID(), map[string]any{
 			"call_id":       tc.ToolCallID,
 			"name":          tc.ToolName,
@@ -107,7 +107,7 @@ func (w *BaseReasonWorker) failToolCall(tc llm.ContentBlock, text string) {
 		})
 		evt.RequestId = tc.ToolCallID
 		evt.TraceID = w.currentTraceID
-		_ = w.Channel.Broadcast(context.Background(), evt)
+		_ = w.Bus.Broadcast(context.Background(), evt)
 	}
 	w.enqueue()
 }

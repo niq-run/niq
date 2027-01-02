@@ -34,7 +34,8 @@ state**:
    - reasoning → `llmcaller.Execute`
    - compaction → `compactor.Execute`
    Executors never mutate worker state. They emit progress (ephemeral) and a
-   self-contained completion back through the mailbox's `SubmitInternal`.
+   self-contained completion back through the activation's `InternalSink.Submit`
+   (self-inbound).
 4. **Completion is applied in process.** `processInternal` validates
    `ActivationID` / `AttemptID`, rejects stale or canceled results, and applies
    transcript writes, notes, budget/ledger updates, tool dispatch and wake

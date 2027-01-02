@@ -95,7 +95,7 @@ func (ctx BuildContext) inject(spec coreworker.SpawnSpec) coreworker.SpawnSpec {
 		if x, ok := w.(interface{ SetOnDurableChange(func()) }); ok {
 			x.SetOnDurableChange(durable)
 		}
-		injectMailbox(w)
+		injectMailbox(w, ch)
 		return w
 	}
 	return spec
@@ -104,21 +104,20 @@ func (ctx BuildContext) inject(spec coreworker.SpawnSpec) coreworker.SpawnSpec {
 // MailboxOpener returns the standalone runtime's mailbox factory. The kit
 // layer only knows the baseworker.Mailbox interface; the app layer supplies
 // the concrete core/runtime/mailbox implementation.
-func MailboxOpener() baseworker.MailboxOpener {
-	return func(_ context.Context, workerID string, ch corebus.WorkerSideChannel, patcher coreworker.ConfigPatcher) (baseworker.Mailbox, error) {
+func MailboxOpener(ch corebus.WorkerSideChannel) baseworker.MailboxOpener {
+	return func(_ context.Context, workerID string) (baseworker.Mailbox, error) {
 		return mailbox.New(mailbox.Config{
 			WorkerID: workerID,
 			Channel:  ch,
-			Patcher:  patcher,
 		})
 	}
 }
 
-func injectMailbox(w coreworker.ManagedWorker) {
+func injectMailbox(w coreworker.ManagedWorker, ch corebus.WorkerSideChannel) {
 	if x, ok := w.(interface {
 		SetMailboxOpener(baseworker.MailboxOpener)
 	}); ok {
-		x.SetMailboxOpener(MailboxOpener())
+		x.SetMailboxOpener(MailboxOpener(ch))
 	}
 }
 
@@ -132,7 +131,7 @@ func (ctx BuildContext) WithMailbox(spec coreworker.SpawnSpec) coreworker.SpawnS
 	spec.Build = func(ch corebus.WorkerSideChannel) coreworker.ManagedWorker {
 		w := build(ch)
 		if w != nil {
-			injectMailbox(w)
+			injectMailbox(w, ch)
 		}
 		return w
 	}

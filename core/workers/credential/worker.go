@@ -55,7 +55,7 @@ const (
 // Config describes the credential worker.
 type Config struct {
 	ID           string
-	Bus          corebus.WorkerSideChannel
+	Bus          corebus.WorkerBusPort
 	Secrets      secret.Store
 	Resolve      func(string) string
 	UserWorkerID string

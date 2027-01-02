@@ -31,7 +31,7 @@ import (
 // Config holds the construction inputs for a directory worker.
 type Config struct {
 	ID  string
-	Bus corebus.WorkerSideChannel
+	Bus corebus.WorkerBusPort
 	// Params is the declaration's raw construction params, read only for the
 	// readme customization (params.readme / readme_append and {{key}} placeholders).
 	Params map[string]any
@@ -118,7 +118,7 @@ func (w *DirectoryWorker) Start(ctx context.Context) error {
 	go w.watch(runCtx, inbox)
 	w.AnnounceReady()
 	w.rememberSelf()
-	if err := w.Channel.Broadcast(context.Background(), probe); err != nil {
+	if err := w.Bus.Broadcast(context.Background(), probe); err != nil {
 		log.Printf("[directory %s] health probe failed: %v", w.ID(), err)
 	}
 

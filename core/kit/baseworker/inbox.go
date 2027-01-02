@@ -2,10 +2,9 @@ package baseworker
 
 import (
 	"context"
-	"errors"
 	"fmt"
+	"sync"
 
-	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
 	coreworker "github.com/niq-run/niq/core/itfs/worker"
 )
@@ -16,29 +15,40 @@ import (
 // layer so core/kit stays below core/runtime in the layering.
 type Mailbox interface {
 	coreworker.Mailbox
+	coreworker.InternalSink
 	Close() error
 }
 
-// MailboxOpener builds one activation's mailbox. The runtime layer supplies
-// it; it receives the already-built ConfigPatcher for the worker's declaration
-// writer.
-type MailboxOpener func(ctx context.Context, workerID string, ch corebus.WorkerSideChannel, patcher coreworker.ConfigPatcher) (Mailbox, error)
+// MailboxOpener builds one activation's mailbox. The deployment runtime supplies
+// it; the activation input source (ExternalSource/lease) is bound by the opener
+// rather than passed through a transport channel.
+type MailboxOpener func(ctx context.Context, workerID string) (Mailbox, error)
 
 // Inbox is one activation's mailbox-backed delivery stream. Custom worker
 // loops consume it with ServeInbox, which acknowledges each delivery only
 // after its handler returns (window 1).
 type Inbox struct {
-	mb         Mailbox
-	deliveries <-chan coreworker.Delivery
+	mb        Mailbox
+	done      chan struct{}
+	closeOnce sync.Once
+	closeErr  error
 }
 
-// SubmitInternal enqueues a local-only internal event into this activation's
-// mailbox self-inbound stream.
-func (in *Inbox) SubmitInternal(ctx context.Context, evt coreworker.InternalEvent) error {
+// Take claims the next delivery from this activation's mailbox.
+func (in *Inbox) Take(ctx context.Context) (coreworker.Delivery, error) {
+	if in == nil || in.mb == nil {
+		return coreworker.Delivery{}, coreworker.ErrMailboxClosed
+	}
+	return in.mb.Take(ctx)
+}
+
+// Submit enqueues a local-only internal event into this activation's
+// self-inbound sink.
+func (in *Inbox) Submit(ctx context.Context, evt coreworker.InternalEvent) error {
 	if in == nil || in.mb == nil {
 		return fmt.Errorf("baseworker: no mailbox")
 	}
-	return in.mb.SubmitInternal(ctx, evt)
+	return in.mb.Submit(ctx, evt)
 }
 
 // Ack marks the delivery processed and releases the next queued event.
@@ -88,33 +98,18 @@ func (w *BaseWorker) MailboxIdle() bool {
 	return in.Idle()
 }
 
-// Close closes the mailbox and its injected bus channel. Idempotent.
+// Close closes the mailbox and signals lifecycle watchers. Idempotent.
 func (in *Inbox) Close() error {
 	if in == nil || in.mb == nil {
 		return nil
 	}
-	return in.mb.Close()
-}
-
-// Subscribe persists the worker's runtime subscription list through the
-// mailbox's ConfigPatcher and hot-applies it after a successful write.
-func (in *Inbox) Subscribe(ctx context.Context, patterns []event.EventPattern) error {
-	if in == nil || in.mb == nil {
-		return ErrConfigUnavailable
-	}
-	err := in.mb.Subscribe(ctx, patterns)
-	if errors.Is(err, coreworker.ErrConfigUnavailable) {
-		return fmt.Errorf("%w: no declaration writer", ErrConfigUnavailable)
-	}
-	return err
-}
-
-// configPatcherFunc adapts the legacy func-shaped BaseWorker patch hook to a
-// context-aware ConfigPatcher for the mailbox.
-type configPatcherFunc func(map[string]any) error
-
-func (f configPatcherFunc) PatchConfig(_ context.Context, patch map[string]any) error {
-	return f(patch)
+	in.closeOnce.Do(func() {
+		in.closeErr = in.mb.Close()
+		if in.done != nil {
+			close(in.done)
+		}
+	})
+	return in.closeErr
 }
 
 // SetMailboxOpener injects the activation mailbox factory. The runtime layer
@@ -129,36 +124,33 @@ func (w *BaseWorker) SetMailboxOpener(op MailboxOpener) {
 // mailbox opener with SetMailboxOpener; there is no fallback. Cancelling ctx
 // closes the mailbox.
 func (w *BaseWorker) OpenInbox(ctx context.Context) (*Inbox, error) {
-	if w.Channel == nil {
-		return nil, fmt.Errorf("baseworker: %s has no bus channel", w.ID())
-	}
 	if w.mailboxOpener == nil {
 		return nil, fmt.Errorf("baseworker: %s has no mailbox opener injected", w.ID())
 	}
-	var patcher coreworker.ConfigPatcher
-	if w.patchConfig != nil {
-		patcher = configPatcherFunc(w.patchConfig)
-	}
-	mb, err := w.mailboxOpener(ctx, w.ID(), w.Channel, patcher)
+	mb, err := w.mailboxOpener(ctx, w.ID())
 	if err != nil {
 		return nil, fmt.Errorf("baseworker: %s open mailbox: %w", w.ID(), err)
 	}
-	deliveries, err := mb.Receive(ctx)
-	if err != nil {
-		_ = mb.Close()
-		return nil, fmt.Errorf("baseworker: %s receive mailbox: %w", w.ID(), err)
-	}
-	in := &Inbox{mb: mb, deliveries: deliveries}
+	in := &Inbox{mb: mb, done: make(chan struct{})}
 	b := w.bus()
 	b.mu.Lock()
 	b.inbox = in
 	b.mu.Unlock()
+	if ctxDone := ctx.Done(); ctxDone != nil {
+		go func() {
+			select {
+			case <-ctxDone:
+				_ = in.Close()
+			case <-in.done:
+			}
+		}()
+	}
 	return in, nil
 }
 
 // DetachInbox forgets the activation inbox if it is still the current one. It
 // is called after a successful graceful shutdown has closed the mailbox, so
-// diagnostics and later SubmitInternal calls see no open activation.
+// diagnostics and later SelfSink calls see no open activation.
 func (w *BaseWorker) DetachInbox(in *Inbox) {
 	b := w.bus()
 	b.mu.Lock()
@@ -168,31 +160,17 @@ func (w *BaseWorker) DetachInbox(in *Inbox) {
 	b.mu.Unlock()
 }
 
-// Subscribe changes the current activation's runtime subscription through the
-// injected declaration patcher. It returns ErrConfigUnavailable when no inbox
-// or declaration writer is wired.
-func (w *BaseWorker) Subscribe(ctx context.Context, patterns []event.EventPattern) error {
+// SelfSink returns the current activation's self-inbound sink, or nil when no
+// inbox is open.
+func (w *BaseWorker) SelfSink() coreworker.InternalSink {
 	b := w.bus()
 	b.mu.Lock()
 	in := b.inbox
 	b.mu.Unlock()
 	if in == nil {
-		return ErrConfigUnavailable
+		return nil
 	}
-	return in.Subscribe(ctx, patterns)
-}
-
-// SubmitInternal enqueues a local-only internal event into the current
-// activation's mailbox. It fails when no activation inbox is open.
-func (w *BaseWorker) SubmitInternal(ctx context.Context, evt coreworker.InternalEvent) error {
-	b := w.bus()
-	b.mu.Lock()
-	in := b.inbox
-	b.mu.Unlock()
-	if in == nil {
-		return fmt.Errorf("baseworker: %s has no open inbox", w.ID())
-	}
-	return in.SubmitInternal(ctx, evt)
+	return in
 }
 
 // ServeDeliveries consumes raw deliveries until the stream closes or ctx is
@@ -204,16 +182,12 @@ func (w *BaseWorker) ServeDeliveries(ctx context.Context, in *Inbox, handle func
 		return
 	}
 	for {
-		select {
-		case d, ok := <-in.deliveries:
-			if !ok {
-				return
-			}
-			handle(ctx, d)
-			in.Ack(d.Seq)
-		case <-ctx.Done():
+		d, err := in.Take(ctx)
+		if err != nil {
 			return
 		}
+		handle(ctx, d)
+		in.Ack(d.Seq)
 	}
 }
 
@@ -224,18 +198,14 @@ func (w *BaseWorker) ServeInbox(ctx context.Context, in *Inbox, handle func(cont
 		return
 	}
 	for {
-		select {
-		case d, ok := <-in.deliveries:
-			if !ok {
-				return
-			}
-			if d.Internal == nil && w.PrepareEvent(d.Event) {
-				handle(ctx, d.Event)
-			}
-			in.Ack(d.Seq)
-		case <-ctx.Done():
+		d, err := in.Take(ctx)
+		if err != nil {
 			return
 		}
+		if d.Internal == nil && w.PrepareEvent(d.Event) {
+			handle(ctx, d.Event)
+		}
+		in.Ack(d.Seq)
 	}
 }
 
@@ -246,15 +216,11 @@ func (w *BaseWorker) serveSteps(ctx context.Context, in *Inbox) {
 		return
 	}
 	for {
-		select {
-		case d, ok := <-in.deliveries:
-			if !ok {
-				return
-			}
-			w.Step(d.Event)
-			in.Ack(d.Seq)
-		case <-ctx.Done():
+		d, err := in.Take(ctx)
+		if err != nil {
 			return
 		}
+		w.Step(d.Event)
+		in.Ack(d.Seq)
 	}
 }

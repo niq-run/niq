@@ -36,7 +36,7 @@ const (
 // Config holds the construction inputs for a history worker.
 type Config struct {
 	ID  string
-	Bus corebus.WorkerSideChannel
+	Bus corebus.WorkerBusPort
 	// Store is the read-only event store to query. In-process workers get the
 	// project's store injected by the assembly layer (see build.go); the
 	// worker never writes to it.

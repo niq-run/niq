@@ -115,7 +115,7 @@ func (w *Worker) sendMessageFor(del delegation) program.MessageSender {
 			"input_mode": "append",
 		})
 		stampDelegation(&evt, del)
-		if err := w.Channel.Send(ctx, evt, target); err != nil {
+		if err := w.Bus.Send(ctx, evt, target); err != nil {
 			return fmt.Errorf("message %s: %w", target, err)
 		}
 		return nil
@@ -149,7 +149,7 @@ func (w *Worker) relayFor(ctx context.Context, target string, eventType event.Ev
 	evt := event.New(eventType, w.ID(), arguments)
 	evt.RequestId = callID
 	stampDelegation(&evt, del)
-	if err := w.Channel.Send(ctx, evt, target); err != nil {
+	if err := w.Bus.Send(ctx, evt, target); err != nil {
 		return "", fmt.Errorf("call %s/%s: %w", target, eventType, err)
 	}
 

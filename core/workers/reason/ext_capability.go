@@ -164,10 +164,10 @@ func (w *BaseReasonWorker) sendCapability(ctx context.Context, eventType event.E
 	evt.TraceID = traceID
 	evt.Transient = transient
 	evt.Async = async
-	if w.Channel == nil {
+	if w.Bus == nil {
 		return fmt.Errorf("no bus channel")
 	}
-	return w.Channel.Send(ctx, evt, target)
+	return w.Bus.Send(ctx, evt, target)
 }
 
 // invokeContextCompress is the self convention: ask THIS worker (through the bus,

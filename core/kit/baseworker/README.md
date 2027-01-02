@@ -81,13 +81,22 @@ in `BaseWorker`, so all copies share it.
 ## Inbox and graceful shutdown
 
 `OpenInbox` returns an `Inbox` over the injected mailbox: `ServeDeliveries` /
-`ServeInbox` consume deliveries and call `Ack` only after the handler returns.
-`Inbox` exposes `SubmitInternal`, `CloseInbound`, `Drain(ctx)` and `Close` so an
-embedding worker can stop accepting inbound, keep processing and acknowledging
-already accepted deliveries, and wait for the drain before closing. `DetachInbox`
-forgets the activation inbox after a successful shutdown. Reason keeps separate
-work and inbox contexts so cancelling outbound executors does not cancel the
-serve/drain loop prematurely.
+`ServeInbox` loop on `Inbox.Take(ctx)` and call `Ack` only after the handler
+returns. `Inbox` implements `coreworker.InternalSink` (`Submit`) for activation
+local self-inbound events and exposes `CloseInbound`, `Drain(ctx)` and `Close`
+so an embedding worker can stop accepting inbound, keep processing and
+acknowledging already accepted deliveries, and wait for the drain before
+closing. `BaseWorker.SelfSink()` returns the current activation's internal
+sink. `DetachInbox` forgets the activation inbox after a successful shutdown.
+Reason keeps separate work and inbox contexts so cancelling outbound executors
+does not cancel the serve/drain loop prematurely.
+
+The worker's outbound surface is `BaseWorker.Bus` (`corebus.WorkerBusPort`):
+`Send` / `Broadcast` only, with no connection identity or close semantics.
+`MailboxOpener` takes `(ctx, workerID)`; the deployment binds the activation
+`ExternalSource` / lease in the opener. `LegacyChannel()` is a temporary bridge
+for the existing standalone direct-channel adapter and is removed when the
+standalone dispatcher is wired.
 
 ## Activity
 
@@ -137,5 +146,5 @@ w.StartDurableLoop(ctx)
 | `readme.go` | `RegisterReadme` and the `{{key}}` param renderer |
 | `schema.go` | `ObjectSchema` / `ArraySchema` / `StringSchema` constructors |
 | `durable.go` | `SetOnDurableChange` / `NotifyDurableChange` / `StartDurableLoop` / `StartDurableLoopTracked` |
-| `inbox.go` | `Inbox` (`SubmitInternal` / `Ack` / `CloseInbound` / `Drain` / `Close`) and `OpenInbox` / `DetachInbox` |
+| `inbox.go` | `Inbox` (`Take` / `Submit` / `Ack` / `CloseInbound` / `Drain` / `Close`) and `OpenInbox` / `DetachInbox` / `SelfSink` |
 | `serve.go` | `Serve` / `StartServing` / `Step` for standard workers, `ServeEvents` — the shared custom-worker loop over `busCh` with restore gating and a handler callback — and the lazy-restore gate (`SetRestoreTrigger`, `EnsureRestored` / `EnsureRestoredFor`, `PrepareEvent`, `MarkRestored`, `Restored`, `NeedsRestore`) |

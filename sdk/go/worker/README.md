@@ -94,8 +94,8 @@ environment variable names are exported as `EnvBusURL`, `EnvWorkerID`, and
   bounded FIFO (default 64, including the in-flight delivery), one delivery at
   a time, `Ack` after each handler returns, expiry filtering for `expires_at`,
   and best-effort `request.rejected` when a dropped event is a request.
-  `Options.MailboxCapacity` overrides the capacity; `BaseWorker.Subscribe`
-  uses the mailbox config-patcher path when one is installed.
+  `Options.MailboxCapacity` overrides the capacity. Runtime subscription
+  attention is managed by the bus/control plane, not by a mailbox method.
 
 ## Identity and ACL
 

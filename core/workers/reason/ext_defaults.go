@@ -219,7 +219,7 @@ func handleSendMessage(w *BaseReasonWorker, callID, toolName, callerID, traceID 
 		"input_mode": "append",
 	})
 	msgEvt.TraceID = w.CurrentTraceID()
-	_ = w.Channel.Send(context.Background(), msgEvt, target)
+	_ = w.Bus.Send(context.Background(), msgEvt, target)
 
 	w.ReplyCompleted(callerID, callID, fmt.Sprintf("message sent to %s", target), traceID)
 }

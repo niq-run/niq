@@ -26,7 +26,7 @@ type Config struct {
 	// Description is the one-line presence text.
 	Description string
 	// Bus is the worker-side channel, provided by the assembly.
-	Bus corebus.WorkerSideChannel
+	Bus corebus.WorkerBusPort
 	// OnDurableChange is invoked when durable elicitations changed and must
 	// survive a restart. Nil leaves signalling off.
 	OnDurableChange func()
@@ -69,9 +69,6 @@ func (w *Worker) Start(ctx context.Context) error {
 // Stop leaves the bus.
 func (w *Worker) Stop() error {
 	_ = w.StopServing()
-	if w.Channel != nil {
-		return w.Channel.Close()
-	}
 	return nil
 }
 

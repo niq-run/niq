@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/niq-run/niq/core/itfs/event"
@@ -26,6 +27,10 @@ type InternalEvent struct {
 	// Payload is the self-contained result/progress value.
 	Payload any `json:"payload,omitempty"`
 }
+
+// ErrMailboxClosed is returned by Mailbox.Take after the mailbox has closed and
+// no delivery remains.
+var ErrMailboxClosed = errors.New("worker: mailbox closed")
 
 // Delivery is one routed event handed to a worker through its Mailbox. Exactly
 // one of Event or Internal is set.
@@ -55,28 +60,19 @@ type Mailbox interface {
 	// the control plane combines it with the worker's Idle and lifecycle state.
 	IdleReporter
 
-	// Receive returns the channel of deliveries for this activation. Only one
-	// consumer may call it; the channel stays open until the context is
-	// cancelled or the mailbox is detached/closed.
+	// Take claims the next delivery from this activation's mailbox. It blocks
+	// until one is available, ctx ends, or the mailbox closes (ErrMailboxClosed).
 	//
 	// The default window is one unacknowledged delivery at a time: after a
 	// Delivery is handed out, the mailbox releases the next one only after
-	// Ack(seq). Events arriving while the buffer is full are dropped (best
-	// effort) and counted; if a dropped event was a request (has RequestId),
-	// the runtime answers request.rejected on the worker's behalf.
-	Receive(ctx context.Context) (<-chan Delivery, error)
+	// Ack(seq).
+	Take(ctx context.Context) (Delivery, error)
 
 	// Ack marks the delivery with seq as processed and lets the mailbox release
-	// the next one. It is local flow control and a completion boundary only:
-	// it is not sent on the bus, does not imply redelivery or an offset, and
-	// acknowledging an unknown or already-acknowledged seq is ignored.
+	// the next one. It is local flow control; for an external delivery the
+	// mailbox also acknowledges it to the injected ExternalSource. Ack is local
+	// to this mailbox and does not itself route an event on the bus.
 	Ack(seq uint64)
-
-	// SubmitInternal enqueues a local-only internal event into the same delivery
-	// stream. BestEffort events may be dropped under backpressure; reliable
-	// completions use reserved capacity and return an error when the mailbox is
-	// closed or the context is done.
-	SubmitInternal(ctx context.Context, evt InternalEvent) error
 
 	// CloseInbound stops accepting new external and internal events while
 	// preserving already queued deliveries for draining. It is idempotent.
@@ -86,11 +82,4 @@ type Mailbox interface {
 	// have been acknowledged and no delivery is in flight. It returns ctx.Err()
 	// if the context ends first.
 	Drain(ctx context.Context) error
-
-	// Subscribe replaces the worker's runtime subscription list (its attention).
-	// The runtime validates that every pattern is covered by the identity's
-	// SubscribeAllow (helper.EventPatternCovers), persists the list to the worker config
-	// first, then hot-applies it to the active mailbox. It does not restart the
-	// worker or change the bus ACL. An empty list means "no extra narrowing".
-	Subscribe(ctx context.Context, patterns []event.EventPattern) error
 }

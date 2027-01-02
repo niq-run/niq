@@ -83,18 +83,18 @@ func (w *BaseWorker) Send(ctx context.Context, evt event.Event, targets ...strin
 	if len(targets) == 0 {
 		return fmt.Errorf("baseworker: %s: send needs at least one target (use Broadcast for everyone)", w.ID())
 	}
-	if w.Channel == nil {
+	if w.Bus == nil {
 		return fmt.Errorf("baseworker: %s has no bus channel", w.ID())
 	}
-	return w.Channel.Send(ctx, evt, targets...)
+	return w.Bus.Send(ctx, evt, targets...)
 }
 
 // Broadcast publishes evt to every identity subscribing to its type.
 func (w *BaseWorker) Broadcast(ctx context.Context, evt event.Event) error {
-	if w.Channel == nil {
+	if w.Bus == nil {
 		return fmt.Errorf("baseworker: %s has no bus channel", w.ID())
 	}
-	return w.Channel.Broadcast(ctx, evt)
+	return w.Bus.Broadcast(ctx, evt)
 }
 
 // ── Serving ──
@@ -127,7 +127,7 @@ func (w *BaseWorker) StartServing(ctx context.Context) error {
 	}
 	b.mu.Unlock()
 
-	if w.Channel == nil {
+	if w.Bus == nil {
 		return fmt.Errorf("baseworker: %s has no bus channel", w.ID())
 	}
 	runCtx, cancel := context.WithCancel(ctx)
@@ -157,7 +157,7 @@ func (w *BaseWorker) StartServing(ctx context.Context) error {
 	probe.RequestId = probe.ID
 	probe.ExcludeWorkerID = w.ID()
 	probe.Transient = true // presence: live-only, not durable history
-	_ = w.Channel.Broadcast(runCtx, probe)
+	_ = w.Bus.Broadcast(runCtx, probe)
 
 	// The durable-change loop rides the same run context, so a stopped (or
 	// suspended) worker stops signalling with its loop.

@@ -62,7 +62,7 @@ type Config struct {
 	ID string
 	// Bus is the local worker-side channel, provided by the assembly exactly
 	// like any other managed worker.
-	Bus corebus.WorkerSideChannel
+	Bus corebus.WorkerBusPort
 	// Recipient seeds the LOCAL recipient (which local worker receives far-side
 	// messages). The live binding is a runtime property; empty means unbound.
 	Recipient string
@@ -209,9 +209,6 @@ func (b *Worker) Stop() error {
 		b.setRemote(nil)
 	}
 	_ = b.StopServing()
-	if b.Channel != nil {
-		_ = b.Channel.Close()
-	}
 	return nil
 }
 

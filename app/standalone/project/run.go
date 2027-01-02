@@ -570,7 +570,7 @@ func joinCredentialWorker(ctx context.Context, creds *credspkg.Store, listener *
 		Resolve:      creds.Resolve,
 		UserWorkerID: projbuiltin.DefaultUserWorkerID,
 	})
-	w.SetMailboxOpener(projbuiltin.MailboxOpener())
+	w.SetMailboxOpener(projbuiltin.MailboxOpener(ch))
 	if err := w.Start(ctx); err != nil {
 		return nil, err
 	}
@@ -658,7 +658,7 @@ func joinWebUIWorker(
 		// in its watch contract and parks requests for the app to render.
 		OnDurableChange: save,
 	})
-	w.SetMailboxOpener(projbuiltin.MailboxOpener())
+	w.SetMailboxOpener(projbuiltin.MailboxOpener(ch))
 	// The app is the surface of this worker: every bus write it makes goes
 	// through the worker's handle.
 	app.SetWorker(w)

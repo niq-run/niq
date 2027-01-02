@@ -202,7 +202,7 @@ func TestLocalInputDroppedWithoutRecipientOrLink(t *testing.T) {
 
 // lastSentForTest is a helper kept on the worker for the drop test.
 func (b *Worker) lastSentForTest() (event.Event, []string, bool) {
-	if l, ok := b.Channel.(*local); ok {
+	if l, ok := b.Bus.(*local); ok {
 		return l.last()
 	}
 	return event.Event{}, nil, false

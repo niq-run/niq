@@ -1134,7 +1134,7 @@ func (w *WorkspaceWorker) requestMCPApproval(evt event.Event, tc baseworker.Tool
 		},
 	}
 	apEvt.Payload = req.Payload()
-	if err := w.Channel.Send(context.Background(), apEvt, approver); err != nil {
+	if err := w.Bus.Send(context.Background(), apEvt, approver); err != nil {
 		log.Printf("[workspace %s] MCP approval request to %s: %v", w.ID(), approver, err)
 		w.ReplyFailed(tc.CallerID, tc.CallID, "approval request failed: "+err.Error(), tc.TraceID)
 		return

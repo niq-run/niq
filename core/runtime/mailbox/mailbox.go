@@ -31,24 +31,20 @@ const DefaultRejectTimeout = 2 * time.Second
 // completions so external backpressure cannot drop them.
 const DefaultInternalReserve = 8
 
-// ErrClosed is returned by SubmitInternal after the mailbox has closed.
+// ErrClosed is returned by Submit after the mailbox has closed.
 var ErrClosed = errors.New("mailbox: closed")
 
-// ErrInboundClosed is returned by SubmitInternal after inbound has been closed
+// ErrInboundClosed is returned by Submit after inbound has been closed
 // for draining.
 var ErrInboundClosed = errors.New("mailbox: inbound closed")
-
-// ErrConfigUnavailable reports that no declaration patcher was wired, so
-// Subscribe cannot persist the runtime subscription list. It is the shared
-// contract error from core/itfs/worker, re-exported for mailbox callers.
-var ErrConfigUnavailable = worker.ErrConfigUnavailable
 
 // Config parameterizes a Mailbox.
 type Config struct {
 	// WorkerID is the identity used as the sender of request.rejected replies.
 	WorkerID string
-	// Channel is the activation's bus channel. Required. The mailbox receives
-	// events from it and sends rejection replies through it; Close closes it.
+	// Channel is the legacy direct-transport input used while standalone is
+	// being migrated to deployment-supplied ExternalSource feeds. Required by
+	// the legacy adapter; Close closes it.
 	Channel corebus.WorkerSideChannel
 	// Capacity is the maximum number of external events held by the mailbox,
 	// including the in-flight delivery. Zero means DefaultCapacity.
@@ -58,9 +54,6 @@ type Config struct {
 	InternalReserve int
 	// Now supplies the clock used for ExpiresAt filtering. Nil means time.Now.
 	Now func() time.Time
-	// Patcher persists runtime subscription changes. Nil makes Subscribe return
-	// ErrConfigUnavailable.
-	Patcher worker.ConfigPatcher
 	// RejectTimeout bounds request.rejected sends. Zero means
 	// DefaultRejectTimeout.
 	RejectTimeout time.Duration
@@ -75,7 +68,6 @@ type Mailbox struct {
 	capacity        int
 	internalReserve int
 	now             func() time.Time
-	patcher         worker.ConfigPatcher
 	rejectTimeout   time.Duration
 	logf            func(string, ...any)
 
@@ -97,13 +89,10 @@ type Mailbox struct {
 	mu            sync.Mutex
 	closed        bool
 	inboundClosed bool
-	consumed      bool
-	consumerDone  <-chan struct{}
 	queue         []queuedEvent
 	inFlight      bool
 	inFlightSeq   uint64
 	nextSeq       uint64
-	subscribe     []event.EventPattern
 
 	droppedExpired atomic.Uint64
 	droppedFull    atomic.Uint64
@@ -116,6 +105,7 @@ type queuedEvent struct {
 }
 
 var _ worker.Mailbox = (*Mailbox)(nil)
+var _ worker.InternalSink = (*Mailbox)(nil)
 
 // New creates a mailbox over cfg.Channel and starts its receive pump. The
 // mailbox runs until Close is called or the injected channel closes.
@@ -156,7 +146,6 @@ func New(cfg Config) (*Mailbox, error) {
 		capacity:        cfg.Capacity,
 		internalReserve: cfg.InternalReserve,
 		now:             cfg.Now,
-		patcher:         cfg.Patcher,
 		rejectTimeout:   cfg.RejectTimeout,
 		logf:            cfg.Logf,
 		rawCh:           rawCh,
@@ -174,28 +163,20 @@ func New(cfg Config) (*Mailbox, error) {
 	return m, nil
 }
 
-// Receive returns the single delivery stream for this activation.
-func (m *Mailbox) Receive(ctx context.Context) (<-chan worker.Delivery, error) {
+// Take claims the next delivery from this activation's mailbox.
+func (m *Mailbox) Take(ctx context.Context) (worker.Delivery, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	m.mu.Lock()
-	if m.consumed {
-		m.mu.Unlock()
-		return nil, fmt.Errorf("mailbox: %s already has a consumer", m.workerID)
-	}
-	m.consumed = true
-	m.consumerDone = ctx.Done()
-	m.mu.Unlock()
-
-	go func() {
-		select {
-		case <-ctx.Done():
-			_ = m.Close()
-		case <-m.stopCh:
+	select {
+	case d, ok := <-m.out:
+		if !ok {
+			return worker.Delivery{}, worker.ErrMailboxClosed
 		}
-	}()
-	return m.out, nil
+		return d, nil
+	case <-ctx.Done():
+		return worker.Delivery{}, ctx.Err()
+	}
 }
 
 // Idle reports whether the mailbox has no queued event and no in-flight
@@ -227,41 +208,16 @@ func (m *Mailbox) Ack(seq uint64) {
 	}
 }
 
-// Subscribe persists patterns through the injected ConfigPatcher and only then
-// updates the local snapshot. A failed patch leaves the snapshot untouched.
-func (m *Mailbox) Subscribe(ctx context.Context, patterns []event.EventPattern) error {
-	if m.patcher == nil {
-		return ErrConfigUnavailable
-	}
-	next := make([]event.EventPattern, len(patterns))
-	copy(next, patterns)
-	if err := m.patcher.PatchConfig(ctx, map[string]any{"subscribe": next}); err != nil {
-		return err
-	}
-	m.mu.Lock()
-	m.subscribe = next
-	m.mu.Unlock()
-	return nil
-}
-
-// SubscribePatterns returns a copy of the last successfully persisted runtime
-// subscription list.
-func (m *Mailbox) SubscribePatterns() []event.EventPattern {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return append([]event.EventPattern(nil), m.subscribe...)
-}
-
 // Dropped counts events dropped by reason. Intended for tests and diagnostics.
 func (m *Mailbox) Dropped() (expired, full uint64) {
 	return m.droppedExpired.Load(), m.droppedFull.Load()
 }
 
-// SubmitInternal enqueues a local-only internal event. Reliable completions
+// Submit enqueues a local-only internal event. Reliable completions
 // (BestEffort=false) may use the reserved capacity and wait for space with ctx;
 // progress events (BestEffort=true) use the external budget and are dropped
 // when full without failing the caller.
-func (m *Mailbox) SubmitInternal(ctx context.Context, evt worker.InternalEvent) error {
+func (m *Mailbox) Submit(ctx context.Context, evt worker.InternalEvent) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -460,7 +416,6 @@ func (m *Mailbox) deliver() {
 		seq := m.nextSeq
 		m.inFlight = true
 		m.inFlightSeq = seq
-		done := m.consumerDone
 		m.notifyLocked()
 		m.mu.Unlock()
 
@@ -468,8 +423,6 @@ func (m *Mailbox) deliver() {
 		select {
 		case m.out <- d:
 		case <-m.stopCh:
-			return
-		case <-done:
 			return
 		}
 
@@ -483,8 +436,6 @@ func (m *Mailbox) deliver() {
 			select {
 			case <-m.ackWake:
 			case <-m.stopCh:
-				return
-			case <-done:
 				return
 			}
 		}

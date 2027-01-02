@@ -60,8 +60,9 @@ type ConfigPatcher interface {
 }
 ```
 
-Validation, ACL checks and persistence belong to the injected implementation;
-mailbox subscription changes write through this handle.
+Validation, ACL checks and persistence belong to the injected implementation.
+Subscription changes go through the declaration/control plane and update bus
+routing; mailbox has no `Subscribe` method.
 
 `WorkerRosterController` is the read-only management-plane roster contract:
 
@@ -91,20 +92,33 @@ state.
   `RegisterRuntime`, `HeartbeatRuntime` and `Runtimes`. `EnsureOwner` means
   "ensure exactly one valid owner exists" (selecting a runtime if needed), not
   "the caller acquires ownership".
-- `Mailbox` / `Delivery`: the runtime-owned receive endpoint of one activation
-  — bounded FIFO, window=1 (`Ack` releases the next), expiry filtering and local
-  flow control. `Subscribe` writes the worker's runtime subscription through the
-  assembly's patch path; it does not edit bus ACLs.
+- `Mailbox` / `Delivery`: the activation-local receive endpoint — bounded FIFO,
+  window=1 (`Ack` releases the next), expiry filtering and local flow control.
+  Worker/runtime calls `Take(ctx)` to claim a delivery and `Ack(seq)` after the
+  handler returns; `CloseInbound` / `Drain` support graceful shutdown.
+- Inbound producers/sources:
+  - `ExternalSource { Take(ctx); Ack(ctx, messageID) }` is the deployment-fed
+    external input (per-worker queue/lease); `Ack` confirms consumption to that
+    source (LiteTopic/MQ/queue), distinct from local `Mailbox.Ack`.
+  - `InternalSource { Take(ctx) }` and `InternalSink { Submit(ctx, evt) }` are
+    activation-local self-inbound completion/progress events.
+- Subscription (`manifest.Subscribe`, attention) is part of bus routing, not a
+  mailbox method: effective subscription is
+  `manifest.Subscribe ∩ identity.SubscribeAllow` and is matched before an event
+  enters a worker's logical inbox.
 
 ## Value types
 
-`Worker` (`ID`, `Start`) and `ManagedWorker` (`Stop`, `Snapshot`, `Restore`)
-name the executable contract; `WorkerState` is `running` / `suspended`.
+`Worker` (`ID`, `Start`) and `ManagedWorker` (`Stop`, `Shutdown`, `Snapshot`,
+`Restore`) name the executable contract; `WorkerState` is `running` /
+`suspended`. `Shutdown(ctx)` is the graceful-stop primitive; `Stop()` is kept
+for compatibility callers that do not need a timeout-bounded shutdown.
 `Placement` names where a worker runs (`in-process`, `managed-process`,
 `unmanaged-process`). `WorkerManifest` is the single serializable declaration
 (identity, params, placement/launch fields, display metadata, runtime
 `Subscribe`); `SpawnSpec` wraps it with non-persisted `Connect` / `Build`
-closures. `CreateOptions` carries the creation-only `corebus.IdentitySeed` and
+closures (transitional direct-connection assembly seam; standalone adaptation
+replaces this with the deployment's worker port + activation inbox opener). `CreateOptions` carries the creation-only `corebus.IdentitySeed` and
 `Ephemeral` flag outside the manifest; ACL initialization itself belongs to the
 bus identity module (`IdentityController.SeedIdentity`). `WorkerPatch` is the partial edit
 surface — `Params` merges, `Subscribe` replaces runtime interest when non-nil,
@@ -117,7 +131,7 @@ This package declares contracts, not mechanisms. Implementations live above:
 `app/standalone` implements the local controllers and `core/runtime/lifecycle`
 manages in-process instances; `app/distributed` provides manifest, identity,
 directory and runtime services; `core/workers/host` consumes only
-`ManifestController + LifecycleController`. `Subscribe` is runtime interest
-persisted in the worker config (effective = `Subscribe ∩ SubscribeAllow`), not a
-bus ACL grant; `SubscribeAllow` belongs to `core/itfs/bus.IdentityController`. Credential
+`ManifestController + LifecycleController`. `Subscribe` is runtime attention persisted in the worker config (effective =
+`Subscribe ∩ SubscribeAllow`), not a bus ACL grant; `SubscribeAllow` belongs to
+`core/itfs/bus.IdentityController`, and matching happens in bus routing. Credential
 authentication is an ingress-gateway concern, not part of this contract layer.

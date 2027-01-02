@@ -137,7 +137,7 @@ func (w *WorkspaceWorker) requestMountApproval(evt event.Event, path, approver s
 		},
 	}
 	appr.Payload = req.Payload()
-	if err := w.Channel.Send(context.Background(), appr, approver); err != nil {
+	if err := w.Bus.Send(context.Background(), appr, approver); err != nil {
 		log.Printf("[workspace %s] approval request to %s: %v", w.ID(), approver, err)
 		w.ReplyFailed(evt.WorkerId, evt.RequestId, "approval request failed: "+err.Error(), evt.TraceID)
 		return

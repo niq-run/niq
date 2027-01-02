@@ -231,7 +231,7 @@ func (w *BaseReasonWorker) broadcastCompactionOutcome(req compactionRequest, out
 	}
 	evt := event.New(typ, w.ID(), payload)
 	evt.TraceID = req.traceID
-	_ = w.Channel.Broadcast(context.Background(), evt)
+	_ = w.Bus.Broadcast(context.Background(), evt)
 }
 
 // broadcastFatal reports a terminal failure ("the context cannot be made to
@@ -245,7 +245,7 @@ func (w *BaseReasonWorker) broadcastFatal(traceID, text string) {
 		"stop_reason": "error",
 	})
 	evt.TraceID = traceID
-	_ = w.Channel.Broadcast(context.Background(), evt)
+	_ = w.Bus.Broadcast(context.Background(), evt)
 	w.broadcastReasonEnd(traceID, StopReasonError, nil)
 }
 

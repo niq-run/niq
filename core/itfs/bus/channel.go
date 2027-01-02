@@ -6,7 +6,11 @@ import (
 	"github.com/niq-run/niq/core/itfs/event"
 )
 
-// BusSideChannel is the bus's view of a connection to a worker.
+// BusSideChannel is a direct-connection transport adapter's view of a worker.
+//
+// It is a standalone/direct-transport implementation detail, not part of the
+// transport-neutral core bus protocol. Distributed transports (for example MQ
+// queues and consumer leases) do not have a bus-side channel concept.
 //
 // The bus uses Send to deliver already-routed events to the worker,
 // and Receive to read delivery requests from the worker.
@@ -40,7 +44,10 @@ type BusSideChannel interface {
 	Close() error
 }
 
-// WorkerSideChannel is the worker's view of a connection to the bus.
+// WorkerSideChannel is the direct-connection transport adapter's view of a
+// connection to the bus. Workers use the narrower WorkerBusPort for outbound
+// operation; this type is transitional for standalone/direct transports and
+// should not be depended on by transport-neutral worker contracts.
 //
 // A worker uses Send to deliver events to specific target workers,
 // Broadcast to publish events to all matching subscribers, and
@@ -53,21 +60,10 @@ type BusSideChannel interface {
 // The worker does not need to know whether the bus is in-process,
 // over HTTP, or behind a relay — the interface is the same.
 type WorkerSideChannel interface {
+	WorkerBusPort
+
 	// ID returns the transport-level connection identifier.
 	ID() string
-
-	// Send delivers a directed event to specific target workers.
-	// The event is routed directly to the specified workers without
-	// subscription matching. targets must be non-empty — use
-	// Broadcast for undirected delivery.
-	Send(ctx context.Context, evt event.Event, targets ...string) error
-
-	// Broadcast delivers an event to all workers whose SubscribeAllow
-	// matches the event's type. The bus performs subscription matching
-	// and delivers to all online subscribers. If no worker is
-	// subscribed, the event is silently dropped — this is a valid
-	// outcome, not an error.
-	Broadcast(ctx context.Context, evt event.Event) error
 
 	// Receive returns a channel of events routed to this worker.
 	// Events may come from Send (directed) or Broadcast (matched

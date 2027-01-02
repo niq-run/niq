@@ -44,7 +44,6 @@ type Config struct {
 	Endpoint   string
 	Directory  coreworker.Directory
 	TTL        time.Duration
-	PatcherFor func(workerID string) coreworker.ConfigPatcher
 	HandlerFor func(workerID string, spec coreworker.WorkerManifest) Handler
 	Logf       func(string, ...any)
 }
@@ -111,26 +110,15 @@ func (c *Controller) Activate(_ context.Context, workerID string, spec coreworke
 	c.mu.Unlock()
 
 	ch := newMemoryChannel(workerID)
-	var patcher coreworker.ConfigPatcher
-	if c.cfg.PatcherFor != nil {
-		patcher = c.cfg.PatcherFor(workerID)
-	}
 	mb, err := mailbox.New(mailbox.Config{
 		WorkerID: workerID,
 		Channel:  ch,
-		Patcher:  patcher,
 		Logf:     c.cfg.Logf,
 	})
 	if err != nil {
 		return coreworker.Activation{}, fmt.Errorf("runtimehost: mailbox %s: %w", workerID, err)
 	}
 	runCtx, cancel := context.WithCancel(context.Background())
-	deliveries, err := mb.Receive(runCtx)
-	if err != nil {
-		cancel()
-		_ = mb.Close()
-		return coreworker.Activation{}, fmt.Errorf("runtimehost: receive %s: %w", workerID, err)
-	}
 	handler := Handler(HandlerFunc(func(_ context.Context, evt event.Event) {
 		c.cfg.Logf("[runtime %s] worker %s delivered %s", c.cfg.RuntimeID, workerID, evt.Type)
 	}))
@@ -160,16 +148,12 @@ func (c *Controller) Activate(_ context.Context, workerID string, spec coreworke
 	go func() {
 		defer mb.Close()
 		for {
-			select {
-			case d, ok := <-deliveries:
-				if !ok {
-					return
-				}
-				handler.Handle(runCtx, d.Event)
-				mb.Ack(d.Seq)
-			case <-runCtx.Done():
+			d, err := mb.Take(runCtx)
+			if err != nil {
 				return
 			}
+			handler.Handle(runCtx, d.Event)
+			mb.Ack(d.Seq)
 		}
 	}()
 	c.cfg.Logf("[runtime %s] activated worker %s", c.cfg.RuntimeID, workerID)
@@ -207,18 +191,6 @@ func (c *Controller) Deliver(_ context.Context, workerID string, evt event.Event
 		return fmt.Errorf("runtimehost: deliver to %s: %w", workerID, err)
 	}
 	return nil
-}
-
-// Subscribe persists a hosted activation's runtime subscription through its
-// mailbox ConfigPatcher.
-func (c *Controller) Subscribe(ctx context.Context, workerID string, patterns []event.EventPattern) error {
-	c.mu.Lock()
-	a, ok := c.acts[workerID]
-	c.mu.Unlock()
-	if !ok {
-		return ErrNotActive
-	}
-	return a.mb.Subscribe(ctx, patterns)
 }
 
 // Get returns one activation's identity.

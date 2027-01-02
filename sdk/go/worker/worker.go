@@ -46,7 +46,6 @@ import (
 
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
-	coreworker "github.com/niq-run/niq/core/itfs/worker"
 	"github.com/niq-run/niq/core/kit/baseworker"
 	"github.com/niq-run/niq/core/runtime/mailbox"
 	"github.com/niq-run/niq/core/runtime/transport/httptrans"
@@ -120,12 +119,11 @@ func New(opts Options) (*Worker, error) {
 		ch = remote
 	}
 	base := baseworker.NewBaseWorker(opts.WorkerID, ch)
-	base.SetMailboxOpener(func(_ context.Context, workerID string, channel corebus.WorkerSideChannel, patcher coreworker.ConfigPatcher) (baseworker.Mailbox, error) {
+	base.SetMailboxOpener(func(_ context.Context, workerID string) (baseworker.Mailbox, error) {
 		mb, err := mailbox.New(mailbox.Config{
 			WorkerID: workerID,
-			Channel:  channel,
+			Channel:  ch,
 			Capacity: opts.MailboxCapacity,
-			Patcher:  patcher,
 		})
 		if err != nil {
 			return nil, err

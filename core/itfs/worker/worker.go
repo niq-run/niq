@@ -116,9 +116,10 @@ type SpawnSpec struct {
 	// must not overwrite the persisted state before the worker has restored it.
 	LazyRestore bool
 
-	// Connect creates and connects a fresh worker-side channel. Each call
-	// must return a new, independent connection so a suspended worker can be
-	// reconnected on resume.
+	// Connect creates and connects a fresh direct-transport worker-side
+	// channel. Transitional direct-connection seam: standalone adaptation
+	// replaces this with the deployment's WorkerBusPort + activation inbox
+	// opener; distributed assembly does not use connection-style wiring.
 	Connect func() (corebus.WorkerSideChannel, error)
 	// Build constructs a worker instance bound to the given channel.
 	Build func(ch corebus.WorkerSideChannel) ManagedWorker
