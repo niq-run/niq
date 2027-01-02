@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"sort"
 	"sync"
 	"time"
@@ -45,6 +46,14 @@ type Config struct {
 	// OnGone is called after an activation lease is released so presence can
 	// publish worker.gone. The gateway does not call Router directly.
 	OnGone func(workerID string)
+	// Admit checks whether an inactive worker may accept queued mail and be
+	// woken. nil admits every worker. It should reject unknown, archived or
+	// non-in-process workers.
+	Admit func(workerID string) error
+	// Wake asks the lifecycle controller to activate workerID after mail was
+	// queued for an inactive worker. It runs asynchronously, single-flight per
+	// worker; nil disables pending/wake behavior.
+	Wake func(ctx context.Context, workerID string) error
 }
 
 // WorkerGateway owns one MailQueue per worker identity in the project process.
@@ -53,6 +62,10 @@ type WorkerGateway struct {
 	capacity  int
 	leaseTTL  time.Duration
 	onGone    func(workerID string)
+
+	activationMu sync.RWMutex
+	admit        func(workerID string) error
+	wake         func(ctx context.Context, workerID string) error
 
 	mu      sync.Mutex
 	workers map[string]*MailQueue
@@ -72,12 +85,29 @@ func New(cfg Config) *WorkerGateway {
 		capacity:  capacity,
 		leaseTTL:  cfg.LeaseTTL,
 		onGone:    cfg.OnGone,
+		admit:     cfg.Admit,
+		wake:      cfg.Wake,
 		workers:   make(map[string]*MailQueue),
 	}
 }
 
 // Directory exposes the activation/lease authority backing this gateway.
 func (g *WorkerGateway) Directory() coreworker.Directory { return g.directory }
+
+// SetActivationCallbacks installs/replaces the admission and wake hooks after
+// construction (the standalone assembly wires them once its control plane exists).
+func (g *WorkerGateway) SetActivationCallbacks(admit func(workerID string) error, wake func(ctx context.Context, workerID string) error) {
+	g.activationMu.Lock()
+	g.admit = admit
+	g.wake = wake
+	g.activationMu.Unlock()
+}
+
+func (g *WorkerGateway) activationCallbacks() (func(string) error, func(context.Context, string) error) {
+	g.activationMu.RLock()
+	defer g.activationMu.RUnlock()
+	return g.admit, g.wake
+}
 
 func (g *WorkerGateway) get(workerID string) *MailQueue {
 	g.mu.Lock()
@@ -102,18 +132,58 @@ func (g *WorkerGateway) deliver(ctx context.Context, workerID string, evt event.
 	}
 	q := g.get(workerID)
 	q.mu.Lock()
+	if g.leaseActiveLocked(ctx, q) {
+		err := g.enqueueLocked(q, evt)
+		q.mu.Unlock()
+		return err
+	}
+	if !shouldWake(evt) {
+		q.mu.Unlock()
+		return ErrInactive
+	}
+	q.mu.Unlock()
+	admit, wake := g.activationCallbacks()
+	if admit != nil {
+		if err := admit(workerID); err != nil {
+			return fmt.Errorf("%w: %v", ErrInactive, err)
+		}
+	}
+	q.mu.Lock()
 	defer q.mu.Unlock()
+	if g.leaseActiveLocked(ctx, q) {
+		return g.enqueueLocked(q, evt)
+	}
+	if wake == nil {
+		return ErrInactive
+	}
+	if err := g.enqueueLocked(q, evt); err != nil {
+		return err
+	}
+	if !q.waking {
+		q.waking = true
+		go g.runWake(q, wake)
+	}
+	return nil
+}
+
+func (g *WorkerGateway) leaseActiveLocked(ctx context.Context, q *MailQueue) bool {
 	if q.lease == nil {
-		return ErrInactive
+		return false
 	}
-	if owner, ok, _ := g.directory.Lookup(ctx, workerID); !ok || owner.Epoch != q.lease.epoch {
-		return ErrInactive
+	owner, ok, _ := g.directory.Lookup(ctx, q.workerID)
+	return ok && owner.Epoch == q.lease.epoch
+}
+
+func (g *WorkerGateway) enqueueLocked(q *MailQueue, evt event.Event) error {
+	inFlight := 0
+	if q.lease != nil {
+		inFlight = len(q.lease.inFlight)
 	}
-	if len(q.pending)+len(q.lease.inFlight) >= q.capacity {
+	if len(q.pending)+inFlight >= q.capacity {
 		return ErrQueueFull
 	}
 	q.nextSeq++
-	msgID := fmt.Sprintf("%s#%d", workerID, q.nextSeq)
+	msgID := fmt.Sprintf("%s#%d", q.workerID, q.nextSeq)
 	q.pending = append(q.pending, envelope{
 		seq:        q.nextSeq,
 		messageID:  msgID,
@@ -122,6 +192,36 @@ func (g *WorkerGateway) deliver(ctx context.Context, workerID string, evt event.
 	})
 	notifyLocked(q)
 	return nil
+}
+
+func (g *WorkerGateway) runWake(q *MailQueue, wake func(context.Context, string) error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := wake(ctx, q.workerID); err != nil {
+		log.Printf("[workergateway] wake %s: %v", q.workerID, err)
+	}
+	q.mu.Lock()
+	q.waking = false
+	notifyLocked(q)
+	q.mu.Unlock()
+}
+
+// shouldWake reports whether an event is real work that may activate a sleeping
+// worker. Presence, discovery and read-only observation events never wake.
+func shouldWake(evt event.Event) bool {
+	switch evt.Type {
+	case event.TypeWorkerReady, event.TypeWorkerGone, event.TypeWorkerHealth,
+		event.TypeWorkerDiscover, event.TypeWorkerReadme,
+		event.EventType("worker.activity.status"), event.EventType("worker.activity.changed"),
+		event.EventType("provider.list"), event.EventType("provider.current"),
+		event.EventType("context.status"), event.EventType("program.query"),
+		event.EventType("mount.list"), event.EventType("skills"),
+		event.EventType("mcp.server.list"), event.EventType("mcp.tool.list"),
+		event.EventType("mcp.tool.desc"), event.EventType("history.list"),
+		event.EventType("history.get"), event.EventType("list"):
+		return false
+	}
+	return true
 }
 
 // Online reports whether workerID has an active activation lease in both the
@@ -134,13 +234,8 @@ func (g *WorkerGateway) Online(workerID string) bool {
 		return false
 	}
 	q.mu.Lock()
-	lease := q.lease
-	q.mu.Unlock()
-	if lease == nil {
-		return false
-	}
-	owner, ok, _ := g.directory.Lookup(context.Background(), workerID)
-	return ok && owner.Epoch == lease.epoch
+	defer q.mu.Unlock()
+	return g.leaseActiveLocked(context.Background(), q)
 }
 
 // OnlineWorkers returns worker ids with an active activation lease.
@@ -154,13 +249,9 @@ func (g *WorkerGateway) OnlineWorkers() []string {
 	out := make([]string, 0, len(queues))
 	for _, q := range queues {
 		q.mu.Lock()
-		lease := q.lease
+		active := g.leaseActiveLocked(context.Background(), q)
 		q.mu.Unlock()
-		if lease == nil {
-			continue
-		}
-		owner, ok, _ := g.directory.Lookup(context.Background(), q.workerID)
-		if ok && owner.Epoch == lease.epoch {
+		if active {
 			out = append(out, q.workerID)
 		}
 	}
@@ -253,6 +344,7 @@ type MailQueue struct {
 	capacity int
 	epoch    uint64
 	lease    *Lease
+	waking   bool
 	pending  []envelope
 	nextSeq  uint64
 	stateCh  chan struct{}

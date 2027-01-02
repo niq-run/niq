@@ -3,6 +3,7 @@ package workergateway
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -141,5 +142,91 @@ func TestQueueCapacity(t *testing.T) {
 	}
 	if err := g.Deliver(context.Background(), "w1", event.New("two", "a", nil)); !errors.Is(err, ErrQueueFull) {
 		t.Fatalf("second deliver = %v, want ErrQueueFull", err)
+	}
+}
+
+func TestDeliverQueuesPendingAndWakesSingleFlight(t *testing.T) {
+	dir := directoryregistry.New(directoryregistry.Config{})
+	var g *WorkerGateway
+	var wakeCount int32
+	woke := make(chan struct{})
+	var lease *Lease
+	g = New(Config{
+		Directory: dir,
+		Wake: func(ctx context.Context, id string) error {
+			if atomic.AddInt32(&wakeCount, 1) == 1 {
+				time.Sleep(20 * time.Millisecond)
+			}
+			l, err := g.OpenLease(ctx, id)
+			if err != nil {
+				return err
+			}
+			lease = l
+			close(woke)
+			return nil
+		},
+	})
+	for _, typ := range []string{"one", "two", "three"} {
+		if err := g.Deliver(context.Background(), "w1", event.New(event.EventType(typ), "user", nil)); err != nil {
+			t.Fatalf("deliver %s: %v", typ, err)
+		}
+	}
+	select {
+	case <-woke:
+	case <-time.After(time.Second):
+		t.Fatal("wake did not run")
+	}
+	if got := atomic.LoadInt32(&wakeCount); got != 1 {
+		t.Fatalf("wake calls = %d, want 1 single-flight", got)
+	}
+	for _, want := range []string{"one", "two", "three"} {
+		d := take(t, lease)
+		if string(d.Event.Type) != want {
+			t.Fatalf("next = %s, want %s (pending FIFO)", d.Event.Type, want)
+		}
+	}
+}
+
+func TestObservationEventDoesNotWake(t *testing.T) {
+	dir := directoryregistry.New(directoryregistry.Config{})
+	woke := make(chan struct{}, 1)
+	g := New(Config{Directory: dir, Wake: func(ctx context.Context, id string) error {
+		woke <- struct{}{}
+		return nil
+	}})
+	if err := g.Deliver(context.Background(), "w1", event.New(event.TypeWorkerHealth, "probe", nil)); !errors.Is(err, ErrInactive) {
+		t.Fatalf("health deliver = %v, want ErrInactive", err)
+	}
+	select {
+	case <-woke:
+		t.Fatal("observation event triggered wake")
+	case <-time.After(30 * time.Millisecond):
+	}
+	if g.Pending("w1") != 0 {
+		t.Fatalf("pending = %d, want 0", g.Pending("w1"))
+	}
+}
+
+func TestAdmissionRejectLeavesQueueEmpty(t *testing.T) {
+	dir := directoryregistry.New(directoryregistry.Config{})
+	woke := make(chan struct{}, 1)
+	g := New(Config{
+		Directory: dir,
+		Admit:     func(string) error { return errors.New("archived") },
+		Wake: func(ctx context.Context, id string) error {
+			woke <- struct{}{}
+			return nil
+		},
+	})
+	if err := g.Deliver(context.Background(), "w1", event.New("worker.input", "user", nil)); !errors.Is(err, ErrInactive) {
+		t.Fatalf("deliver = %v, want ErrInactive", err)
+	}
+	select {
+	case <-woke:
+		t.Fatal("rejected admission still woke worker")
+	case <-time.After(30 * time.Millisecond):
+	}
+	if g.Pending("w1") != 0 {
+		t.Fatalf("pending = %d, want 0", g.Pending("w1"))
 	}
 }

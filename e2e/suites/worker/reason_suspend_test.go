@@ -82,9 +82,12 @@ func TestE2EReasonSuspendIdleResumePreservesTranscript(t *testing.T) {
 		t.Fatalf("suspend niq: %d %s", code, body)
 	}
 	waitWorkerState(t, g, project, "niq", false, "suspended")
-	if code, _ := g.PostJSON(t, "/p/"+project+"/api/workers/niq/event", map[string]any{"type": "worker.health"}); code != http.StatusServiceUnavailable {
-		t.Fatalf("suspended niq answered an event with %d, want 503", code)
+	// Observation events are admitted but do not wake a sleeping worker; it must
+	// remain suspended until an explicit resume.
+	if code, body := g.PostJSON(t, "/p/"+project+"/api/workers/niq/event", map[string]any{"type": "worker.health"}); code != http.StatusOK {
+		t.Fatalf("suspended niq observation event status = %d %s, want 200 accepted", code, body)
 	}
+	waitWorkerState(t, g, project, "niq", false, "suspended")
 
 	if code, body := g.PostJSON(t, "/p/"+project+"/api/workers/niq/resume", nil); code != http.StatusAccepted {
 		t.Fatalf("resume niq: %d %s", code, body)

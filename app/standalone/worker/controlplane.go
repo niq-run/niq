@@ -427,6 +427,36 @@ func (c *ControlPlane) State(id string) ([]byte, bool, error) {
 	return nil, false, nil
 }
 
+// CheckDeliverable reports whether an inactive worker may accept queued mail and
+// be woken by the WorkerGateway. Internal in-process workers and builtins are
+// wakeable; archived, unknown and external legacy workers are not.
+func (c *ControlPlane) CheckDeliverable(id string) error {
+	if id == "" {
+		return fmt.Errorf("worker id is required")
+	}
+	b := c.local
+	b.ephemeralMu.Lock()
+	eph := b.ephemeral[id]
+	b.ephemeralMu.Unlock()
+	if eph {
+		return fmt.Errorf("worker %s is not an in-process worker", id)
+	}
+	if b.isArchived(id) {
+		return fmt.Errorf("worker %s is archived", id)
+	}
+	if _, ok := b.builtin(id); ok {
+		return nil
+	}
+	m, err := b.manifest(id)
+	if err != nil {
+		return err
+	}
+	if PlacementOf(*m) != coreworker.PlacementInProcess {
+		return fmt.Errorf("worker %s is not an in-process worker", id)
+	}
+	return nil
+}
+
 // CreateWorker implements worker.WorkerCreator. A single per-worker id lock
 // spans identity seeding, manifest write, activation and rollback so two
 // creates for the same id cannot partially interleave.

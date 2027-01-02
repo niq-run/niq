@@ -1353,6 +1353,25 @@ func (s *Server) ask(ctx context.Context, target string, evt event.Event, want .
 	return reply, nil
 }
 
+// workerAcceptingEvents reports whether an event endpoint should admit one
+// event for id. A live bus endpoint accepts immediately. A declared in-process
+// worker that is currently suspended is also admitted: the WorkerGateway queues
+// the mail and wakes the activation. Unknown, archived and non-in-process
+// workers still return 503.
+func (s *Server) workerAcceptingEvents(id string) bool {
+	if s.engine != nil && s.engine.Online(id) {
+		return true
+	}
+	if s.catalog == nil {
+		return false
+	}
+	info, ok, err := s.catalog.Get(id)
+	if err != nil || !ok {
+		return false
+	}
+	return info.Placement == "" || info.Placement == worker.PlacementInProcess
+}
+
 // workerOnline reports whether a worker currently has a live bus endpoint, and
 // its registered type — callers gate on the family they need (reason for
 // provider.*, workspace for mount.*).
@@ -2064,8 +2083,8 @@ func (s *Server) handleAbort(w http.ResponseWriter, r *http.Request) {
 // handleWorkerEvent serves POST /api/workers/{id}/event: the human UI drives a
 // worker's behaviour/state by publishing an event from the worker's "watch"
 // contract. The payload is the argument object (top-level). The event
-// is sent through the normal bus: HIW's publish_allow must grant the type, and
-// the target worker must be online.
+// is sent through the normal bus: HIW's publish_allow must grant the type; a
+// declared in-process worker may be asleep (the gateway queues and wakes it).
 func (s *Server) handleWorkerEvent(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var body struct {
@@ -2080,7 +2099,7 @@ func (s *Server) handleWorkerEvent(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "event type is required", http.StatusBadRequest)
 		return
 	}
-	if !s.engine.Online(id) {
+	if !s.workerAcceptingEvents(id) {
 		http.Error(w, "worker "+id+" is offline", http.StatusServiceUnavailable)
 		return
 	}

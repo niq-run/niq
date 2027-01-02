@@ -314,10 +314,16 @@ func (s *Controller) Suspend(id string) error {
 	return s.suspendLocked(id)
 }
 
-// suspendLocked snapshots and stops a worker. The caller holds its id lock.
-// Snapshot/Stop run outside s.mu: they can be slow and may call back into the
-// service (durable checkpoints), so holding the registry lock would stall every
-// worker operation.
+// suspendLocked stops a worker, snapshots its final state, persists the
+// suspended record, and only then clears the live entry. The caller holds the
+// worker's id lock. Shutdown/Snapshot/store I/O run outside s.mu.
+//
+// Ordering matters: Shutdown first drains the activation (mailbox/tasks), then
+// Snapshot captures the settled state, then the suspended record is persisted,
+// and only after a successful write is the live entry cleared. A shutdown or
+// persist failure leaves the entry intact so the caller can observe/retry it.
+// A lazy worker that never restored its snapshot is not asked to Snapshot; its
+// persisted snapshot is preserved and only the lifecycle state is updated.
 func (s *Controller) suspendLocked(id string) error {
 	s.mu.Lock()
 	if s.protected[id] {
@@ -336,44 +342,77 @@ func (s *Controller) suspendLocked(id string) error {
 	w := e.worker
 	ch := e.ch
 	seq := e.snapSeq
+	lazy := e.spec.LazyRestore
 	s.mu.Unlock()
 
-	// Snapshot must happen before stopping so we capture a consistent state.
-	snap, err := w.Snapshot()
-	if err != nil {
-		return fmt.Errorf("lifecycle: snapshot %s: %w", id, err)
-	}
-	if err := w.Shutdown(context.Background()); err != nil {
-		return fmt.Errorf("lifecycle: shutdown %s: %w", id, err)
+	if w != nil {
+		if err := w.Shutdown(context.Background()); err != nil {
+			return fmt.Errorf("lifecycle: shutdown %s: %w", id, err)
+		}
 	}
 	if ch != nil {
 		_ = ch.Close()
 	}
 
+	skipSnapshot := false
+	if w != nil && lazy {
+		if lr, ok := w.(interface{ Restored() bool }); ok && !lr.Restored() {
+			skipSnapshot = true
+		}
+	}
+	var snap []byte
+	if w != nil && !skipSnapshot {
+		var err error
+		snap, err = w.Snapshot()
+		if err != nil {
+			return fmt.Errorf("lifecycle: snapshot %s: %w", id, err)
+		}
+	}
+
+	// A checkpoint may have completed while Shutdown was draining. Keep its
+	// newer snapshot when we actually snapshotted; a skipped lazy snapshot
+	// leaves the persisted blob untouched either way.
 	s.mu.Lock()
-	if e := s.findLocked(id); e != nil {
-		// A checkpoint may have completed while we were stopping. If so, its
-		// snapshot is newer than the one we took before Stop; keep it. If not,
-		// install ours. Either way the persisted snapshot is the one the entry
-		// now holds.
-		if e.snapSeq != seq {
-			snap = e.snapshot
+	if e := s.findLocked(id); e != nil && e.snapSeq != seq && !skipSnapshot {
+		snap = e.snapshot
+	}
+	store := s.store
+	s.mu.Unlock()
+
+	if store != nil {
+		var err error
+		if skipSnapshot {
+			if only, ok := store.(interface {
+				SaveStateOnly(id string, state worker.WorkerState) error
+			}); ok {
+				err = only.SaveStateOnly(id, worker.StateSuspended)
+			} else {
+				err = store.SaveState(id, worker.StateSuspended, s.persistedSnapshot(id))
+			}
 		} else {
+			err = store.SaveState(id, worker.StateSuspended, snap)
+		}
+		if err != nil {
+			return fmt.Errorf("lifecycle: persist suspended %s: %w", id, err)
+		}
+	}
+
+	s.mu.Lock()
+	if e := s.findLocked(id); e != nil && e.worker == w {
+		if store == nil {
 			e.snapshot = snap
 			e.snapSeq++
+		} else {
+			// Persisted successfully: the store is now the snapshot owner. Clear
+			// the cached copy so Resume reads the durable record.
+			e.snapshot = nil
 		}
 		e.ch = nil
 		e.worker = nil
 		e.state = worker.StateSuspended
 	}
-	store := s.store
 	s.mu.Unlock()
 	log.Printf("[lifecycle] suspended worker %s", id)
-	if store != nil {
-		if err := store.SaveState(id, worker.StateSuspended, snap); err != nil {
-			log.Printf("[lifecycle] persist state %s: %v", id, err)
-		}
-	}
 	return nil
 }
 
@@ -397,6 +436,9 @@ func (s *Controller) Resume(ctx context.Context, id string) error {
 	spec := e.spec
 	snapshot := e.snapshot
 	s.mu.Unlock()
+	if snapshot == nil {
+		snapshot = s.persistedSnapshot(id)
+	}
 
 	w, ch, err := instantiateWorker(spec)
 	if err != nil {

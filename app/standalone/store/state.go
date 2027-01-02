@@ -73,6 +73,32 @@ func (s *State) SaveState(id string, state coreworker.WorkerState, snapshot []by
 	return nil
 }
 
+// SaveStateOnly updates the lifecycle state while preserving the existing
+// persisted snapshot verbatim. It is used when suspending an untouched lazy
+// worker: the snapshot must not be loaded or overwritten just to flip state.
+func (s *State) SaveStateOnly(id string, state coreworker.WorkerState) error {
+	dir := s.dir(id)
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return fmt.Errorf("store: mkdir %s: %w", dir, err)
+	}
+	path := filepath.Join(dir, "state.json")
+	rec := stateFile{State: state}
+	if data, err := os.ReadFile(path); err == nil {
+		var existing stateFile
+		if json.Unmarshal(data, &existing) == nil {
+			rec.Snapshot = existing.Snapshot
+		}
+	}
+	data, err := json.MarshalIndent(rec, "", "  ")
+	if err != nil {
+		return fmt.Errorf("store: marshal state %s: %w", id, err)
+	}
+	if err := writeRawAtomic(path, data); err != nil {
+		return fmt.Errorf("store: write state %s: %w", id, err)
+	}
+	return nil
+}
+
 // LoadState reads one worker's persisted record by id without scanning the
 // other worker directories. It has the same tolerance as LoadAll: a missing or
 // unreadable state file is "no state", not an error, because state is

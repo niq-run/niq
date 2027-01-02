@@ -32,8 +32,10 @@ func TestE2EHostLifecycleSuspendsResumesAndDestroys(t *testing.T) {
 	if code, body := g.PostJSON(t, "/p/"+project+"/api/workers/t2/suspend", nil); code != http.StatusAccepted {
 		t.Fatalf("suspend: %d %s", code, body)
 	}
-	if code, _ := g.PostJSON(t, "/p/"+project+"/api/workers/t2/event", map[string]any{"type": "mount.list"}); code != http.StatusServiceUnavailable {
-		t.Fatalf("a suspended worker still answered an event: %d", code)
+	// A read-only observation event is admitted but does not wake a sleeping
+	// worker: it stays suspended until resume.
+	if code, body := g.PostJSON(t, "/p/"+project+"/api/workers/t2/event", map[string]any{"type": "mount.list"}); code != http.StatusOK {
+		t.Fatalf("suspended observation event status = %d %s, want 200 accepted", code, body)
 	}
 
 	// Resume brings it back.

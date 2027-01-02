@@ -346,6 +346,16 @@ func runAssembly(opts assemblyOptions) error {
 		Supervisor:  supervisor,
 		Secrets:     creds,
 	})
+	workerRuntime.SetActivationCallbacks(
+		cp.CheckDeliverable,
+		func(ctx context.Context, workerID string) error {
+			_, err := cp.LifecycleController().EnsureActive(ctx, workerID, worker.WakeReason{
+				Kind: worker.WakeEventDirected,
+				Note: "mailqueue",
+			})
+			return err
+		},
+	)
 
 	credWorker, err := joinCredentialWorker(ctx, creds, workerRuntime, outboxes, busControl)
 	if err != nil {

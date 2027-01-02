@@ -64,6 +64,13 @@ func (m *memoryStore) SaveState(id string, state worker.WorkerState, snapshot []
 	return nil
 }
 
+func (m *memoryStore) SaveStateOnly(id string, state worker.WorkerState) error {
+	rec := m.recs[id]
+	rec.ID, rec.State = id, state
+	m.recs[id] = rec
+	return nil
+}
+
 func (m *memoryStore) LoadAll() ([]StateRecord, error) {
 	var out []StateRecord
 	for _, r := range m.recs {
@@ -246,6 +253,11 @@ func (l *lazyStore) SaveState(id string, state worker.WorkerState, snapshot []by
 	l.saveCalls[id]++
 	return l.memoryStore.SaveState(id, state, snapshot)
 }
+func (l *lazyStore) SaveStateOnly(id string, state worker.WorkerState) error {
+	l.saveCalls[id]++
+	return l.memoryStore.SaveStateOnly(id, state)
+}
+
 func (l *lazyStore) LoadAll() ([]StateRecord, error) {
 	l.loadAllCalls++
 	return l.memoryStore.LoadAll()
@@ -740,5 +752,93 @@ func TestStopAllAndDestroyUseShutdown(t *testing.T) {
 	}
 	if (*built)[0].shutdownCalls != 2 || (*built)[0].stopCalls != 0 {
 		t.Fatalf("destroy calls: shutdown=%d stop=%d, want 2/0", (*built)[0].shutdownCalls, (*built)[0].stopCalls)
+	}
+}
+
+type orderedFakeWorker struct {
+	*fakeWorker
+	order *[]string
+}
+
+func (o *orderedFakeWorker) Shutdown(ctx context.Context) error {
+	*o.order = append(*o.order, "shutdown")
+	return o.fakeWorker.Shutdown(ctx)
+}
+
+func (o *orderedFakeWorker) Snapshot() ([]byte, error) {
+	*o.order = append(*o.order, "snapshot")
+	return o.fakeWorker.Snapshot()
+}
+
+func TestSuspendRunsShutdownBeforeSnapshotAndClearsCachedSnapshot(t *testing.T) {
+	store := newMemoryStore()
+	tb := newTestBuilder()
+	svc := New(Config{Store: store, Build: tb.Build})
+	order := []string{}
+	tb.register("ordered", func(cfg worker.WorkerManifest) (worker.SpawnSpec, error) {
+		w := &orderedFakeWorker{fakeWorker: &fakeWorker{id: cfg.ID, snap: []byte("final")}, order: &order}
+		return worker.SpawnSpec{
+			Manifest: cfg,
+			Connect:  func() (corebus.WorkerSideChannel, error) { return fakeChannel{}, nil },
+			Build:    func(corebus.WorkerSideChannel) worker.ManagedWorker { return w },
+		}, nil
+	})
+	if _, err := svc.Create(context.Background(), worker.WorkerManifest{ID: "w", Type: "ordered"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Suspend("w"); err != nil {
+		t.Fatal(err)
+	}
+	if len(order) != 2 || order[0] != "shutdown" || order[1] != "snapshot" {
+		t.Fatalf("order = %v, want shutdown then snapshot", order)
+	}
+	if rec := store.recs["w"]; rec.State != worker.StateSuspended || string(rec.Snapshot) != "final" {
+		t.Fatalf("store record = %+v, want suspended/final", rec)
+	}
+	svc.mu.Lock()
+	e := svc.findLocked("w")
+	if e == nil || e.snapshot != nil || e.worker != nil {
+		svc.mu.Unlock()
+		t.Fatalf("entry after suspend = %+v, want cleared live state/snapshot", e)
+	}
+	svc.mu.Unlock()
+}
+
+func TestSuspendUntouchedLazyWorkerSkipsSnapshot(t *testing.T) {
+	store := newLazyStore()
+	tb := newTestBuilder()
+	svc := New(Config{Build: tb.Build})
+	svc.SetStore(store)
+	var built *lazyFakeWorker
+	tb.register("lazy", func(cfg worker.WorkerManifest) (worker.SpawnSpec, error) {
+		return worker.SpawnSpec{
+			Manifest:    cfg,
+			LazyRestore: true,
+			Connect:     func() (corebus.WorkerSideChannel, error) { return fakeChannel{}, nil },
+			Build: func(corebus.WorkerSideChannel) worker.ManagedWorker {
+				built = &lazyFakeWorker{fakeWorker: &fakeWorker{id: cfg.ID, snap: []byte("fresh")}}
+				return built
+			},
+		}, nil
+	})
+	store.recs["lazy"] = StateRecord{ID: "lazy", State: worker.StateRunning, Snapshot: []byte("big")}
+	if err := svc.RecoverAll(context.Background(), []worker.WorkerManifest{{ID: "lazy", Type: "lazy"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Suspend("lazy"); err != nil {
+		t.Fatal(err)
+	}
+	if built.snapCalls != 0 {
+		t.Fatalf("Snapshot called %d times for untouched lazy worker, want 0", built.snapCalls)
+	}
+	if built.shutdownCalls != 1 {
+		t.Fatalf("Shutdown calls = %d, want 1", built.shutdownCalls)
+	}
+	rec := store.recs["lazy"]
+	if rec.State != worker.StateSuspended || string(rec.Snapshot) != "big" {
+		t.Fatalf("persisted record = %+v, want suspended with untouched big snapshot", rec)
+	}
+	if store.loadStateCalls != 0 {
+		t.Fatalf("loadStateCalls = %d, want 0 (state-only write)", store.loadStateCalls)
 	}
 }
