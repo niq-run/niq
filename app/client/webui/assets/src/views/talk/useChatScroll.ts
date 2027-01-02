@@ -55,6 +55,11 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
   const initialRestoreRef = useRef<ScrollRestore | null>(restoreScroll ?? null)
   const restoringInitially = !!initialRestoreRef.current
   const scrollRef = useRef<HTMLDivElement>(null)
+  // The single content wrapper inside the scroller. Observing it (together
+  // with the scroller itself) replaces a per-frame rAF size poll, so an idle
+  // conversation schedules no work at all while still catching streaming
+  // growth, image/font reflows and input-box viewport changes.
+  const contentRef = useRef<HTMLDivElement>(null)
   const atBottomRef = useRef(!restoringInitially)
   // App caps the live window (a big top-trim) on an append while the reader is
   // following. Refilling that history immediately would undo the trim and push
@@ -267,31 +272,39 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
 
   // Follow-to-bottom for layout changes that happen outside a React commit:
   // an image finishing decode, a font swapping in, the input box growing under
-  // the scroller. Commits are already pinned by the layout effect; this loop
-  // only writes scrollTop when one of the two boxes actually changed size, so
-  // a quiet stretch costs two property reads per frame and nothing else.
+  // the scroller. Commits are already pinned by the layout effect; this only
+  // runs when a ResizeObserver says the scroller or its content actually
+  // changed size, so an idle conversation has no timer/rAF loop at all.
+  const sizeObserverRef = useRef<ResizeObserver | null>(null)
+  const sizeObserverElRef = useRef<HTMLDivElement | null>(null)
   useEffect(() => {
-    let raf = 0
-    const sc0 = scrollRef.current
-    let lastHeight = sc0?.scrollHeight ?? 0
-    let lastClient = sc0?.clientHeight ?? 0
+    const sc = scrollRef.current
+    if (!sc) return
+    if (sizeObserverRef.current && sizeObserverElRef.current === sc) return
+    sizeObserverRef.current?.disconnect()
+    sizeObserverRef.current = null
+    sizeObserverElRef.current = sc
+    if (typeof ResizeObserver === 'undefined') return
+    let lastHeight = sc.scrollHeight
+    let lastClient = sc.clientHeight
     let lastTail = pinnedTailRef.current
-    const tick = () => {
-      raf = requestAnimationFrame(tick)
-      const sc = scrollRef.current
-      if (!sc) return
+    const check = () => {
+      const el = scrollRef.current
+      if (!el) return
       // Both boxes: content growth (streaming) and viewport changes (the input
       // box growing under focus, a window resize) move the bottom, and only the
       // former shows up in scrollHeight. Missing the second is what let a click
       // into the input nudge the conversation.
-      if (sc.scrollHeight === lastHeight && sc.clientHeight === lastClient) return
+      const height = el.scrollHeight
+      const client = el.clientHeight
+      if (height === lastHeight && client === lastClient) return
       // Growth above the tail (a history page, the backfill another pane is
       // driving) is not new content at the end: pinning would drag a reader who
       // is only a few pixels up back to the bottom on every page. The anchor
       // holds their row instead.
-      const prepended = sc.scrollHeight > lastHeight && pinnedTailRef.current === lastTail
-      lastHeight = sc.scrollHeight
-      lastClient = sc.clientHeight
+      const prepended = height > lastHeight && pinnedTailRef.current === lastTail
+      lastHeight = height
+      lastClient = client
       lastTail = pinnedTailRef.current
       // A pending history anchor must also absorb layout changes that arrive
       // outside a React commit — a lazily loaded code highlighter, diagram or
@@ -299,12 +312,19 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
       // layout effect already ran for the page itself; without this the late
       // growth above the anchor would shift the rows the reader is looking at.
       const pendingAnchor = prependAnchorRef.current
-      if (pendingAnchor && !settleScrollAnchor(sc, pendingAnchor)) prependAnchorRef.current = null
+      if (pendingAnchor && !settleScrollAnchor(el, pendingAnchor)) prependAnchorRef.current = null
       if (!prepended || !userMovedRef.current) pinIfFollowing()
     }
-    raf = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(raf)
-  }, [pinIfFollowing])
+    const ro = new ResizeObserver(check)
+    ro.observe(sc)
+    if (contentRef.current) ro.observe(contentRef.current)
+    sizeObserverRef.current = ro
+  })
+  useEffect(() => () => {
+    sizeObserverRef.current?.disconnect()
+    sizeObserverRef.current = null
+    sizeObserverElRef.current = null
+  }, [])
 
   const loadMoreRef = useRef(onLoadMore)
   loadMoreRef.current = onLoadMore
@@ -608,6 +628,6 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
     return () => el.removeEventListener(STREAM_LAYOUT_EVENT, onStreamLayout)
   }, [setFollow])
 
-  return { scrollRef, atBottom, unread, hasBlocks, handleScroll, markManual, scrollToBottom, deactivateFollow, scrollToEvent, loadEarlier, loadingEarlier, manualLoad }
+  return { scrollRef, contentRef, atBottom, unread, hasBlocks, handleScroll, markManual, scrollToBottom, deactivateFollow, scrollToEvent, loadEarlier, loadingEarlier, manualLoad }
 }
 

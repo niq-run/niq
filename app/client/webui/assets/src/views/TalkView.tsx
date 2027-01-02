@@ -1,4 +1,4 @@
-import { useMemo, useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { memo, useMemo, useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import ViewHeader from '../components/shell/ViewHeader'
 import PaneViewTitle, { type PaneViewKind, type PaneViewSwitch } from '../components/shell/PaneViewTitle'
 import ViewSettingsControl from '../components/theme/ViewSettingsControl'
@@ -147,7 +147,7 @@ interface TalkViewProps {
   scopeSeq?: number
 }
 
-export default function TalkView({ events, talkWorkers, onTraceClick, onShowEvent, onLoadMore, hasOlder = true, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = USER_WORKER_ID, workerTypes = {}, workerLabels, workers = [], thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onTalkWidth, isMobile, onDecide, onCancelRequest, scrollToBottomSignal, pinToLatestSignal, restoreScroll, onOpenInSplit, onFollowChange, workingWorkers, pendingApprovals = [], onOpenApproval, onOpenApprovals, fetchOlder, fetchTrigger, split, onToggleSplit, onSplitWithView, onQuickSend, hideSidebarReveal = false, active = true, visible = true, paneIndex = 0, paneNav, viewSwitch, awaitingWorker = false, loading = false, scopeSeq = 0 }: TalkViewProps) {
+function TalkView({ events, talkWorkers, onTraceClick, onShowEvent, onLoadMore, hasOlder = true, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = USER_WORKER_ID, workerTypes = {}, workerLabels, workers = [], thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onTalkWidth, isMobile, onDecide, onCancelRequest, scrollToBottomSignal, pinToLatestSignal, restoreScroll, onOpenInSplit, onFollowChange, workingWorkers, pendingApprovals = [], onOpenApproval, onOpenApprovals, fetchOlder, fetchTrigger, split, onToggleSplit, onSplitWithView, onQuickSend, hideSidebarReveal = false, active = true, visible = true, paneIndex = 0, paneNav, viewSwitch, awaitingWorker = false, loading = false, scopeSeq = 0 }: TalkViewProps) {
   const [splitMenu, setSplitMenu] = useState<{ x: number; y: number } | null>(null)
   const [splitPickingWorkspace, setSplitPickingWorkspace] = useState(false)
   const { dark, colors, contentBg, contentInputBg } = useTheme()
@@ -273,9 +273,12 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
       .map(evt => evt.id)
   ), [events, humanId])
 
-  // Filter events by selected workers.
+  // Filter events by selected workers. Keep the previous array when the kept
+  // event objects are unchanged (a delivery receipt or an out-of-scope event
+  // can otherwise replace the array and re-run the whole row pipeline).
+  const relevantEventsRef = useRef<EventPayload[]>([])
   const relevantEvents = useMemo(() => {
-    return events.filter(evt => {
+    const next = events.filter(evt => {
       if (uiQueryIds.has(evt.request_id ?? '')) return false
       // Preload's internal discover calls (and their replies) are mechanism
       // setup, not conversation: they must not read as agentic tool calls.
@@ -324,6 +327,10 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
         inReasonScope(evt.origin_worker_id) ||
         (recipients || []).some(inReasonScope)
     })
+    const prev = relevantEventsRef.current
+    if (next.length === prev.length && next.every((evt, i) => evt === prev[i])) return prev
+    relevantEventsRef.current = next
+    return next
   }, [events, talkWorkers, deliveries, workerTypes, humanId, uiQueryIds])
 
   // Turn totals for a window that starts mid-turn: the missing trigger is paged
@@ -356,21 +363,37 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
   // Streaming text/thinking deltas recomputed directly whenever inputs change;
   // empty when streamingMode is off. The backend throttles delta bursts, so no
   // client-side coalescing interval.
-  const streamingTraces = useMemo<StreamTrace[]>(() => (
-    streamingMode ? computeStreamingTraces(events, talkWorkers, deliveries) : []
-  ), [events, talkWorkers, deliveries, streamingMode])
+  const streamingTracesRef = useRef<StreamTrace[]>([])
+  const streamingTraces = useMemo<StreamTrace[]>(() => {
+    const next = streamingMode ? computeStreamingTraces(events, talkWorkers, deliveries) : []
+    const prev = streamingTracesRef.current
+    if (next.length === prev.length && next.every((tr, i) => {
+      const p = prev[i]
+      return p.traceId === tr.traceId && p.thinking === tr.thinking && p.text === tr.text &&
+        p.workerId === tr.workerId && p.lastTs === tr.lastTs &&
+        p.thinkingDone === tr.thinkingDone && p.textDone === tr.textDone
+    })) return prev
+    streamingTracesRef.current = next
+    return next
+  }, [events, talkWorkers, deliveries, streamingMode])
   // request.progressed is durable process info, so fold it into tool cards in
   // both normal and streaming modes (not just the live-stream toggle).
-  const toolPartials = useMemo<Record<string, string>>(() =>
-    computeToolPartials(events, talkWorkers, deliveries),
-  [events, talkWorkers, deliveries])
+  const toolPartialsRef = useRef<Record<string, string>>({})
+  const toolPartials = useMemo<Record<string, string>>(() => {
+    const next = computeToolPartials(events, talkWorkers, deliveries)
+    const prev = toolPartialsRef.current
+    const keys = Object.keys(next)
+    if (keys.length === Object.keys(prev).length && keys.every(k => prev[k] === next[k])) return prev
+    toolPartialsRef.current = next
+    return next
+  }, [events, talkWorkers, deliveries])
   // Live trigger quotes are only rendered for the streaming tail, so skip the
   // full-list scan whenever no tail is on screen.
   const liveQuotes = useMemo(() => (
     !responseOnly && streamingTraces.length > 0 ? resolveLiveQuotes(events) : EMPTY_QUOTES
   ), [events, responseOnly, streamingTraces])
 
-  const { scrollRef, atBottom, unread, hasBlocks, handleScroll, markManual, scrollToBottom, deactivateFollow, scrollToEvent, loadEarlier, loadingEarlier, manualLoad } = useChatScroll({
+  const { scrollRef, contentRef, atBottom, unread, hasBlocks, handleScroll, markManual, scrollToBottom, deactivateFollow, scrollToEvent, loadEarlier, loadingEarlier, manualLoad } = useChatScroll({
     relevantEvents, events, onLoadMore, hasOlder, scrollToBottomSignal, pinToLatestSignal, onFollowChange, scopeSeq, restoreScroll,
   })
 
@@ -978,6 +1001,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
               gap when it sticks), while a spacer just scrolls away above it.
               On mobile there is no in-view header to carry the older-history
               dots, so the fixed-height inset doubles as their slot. */}
+          <div ref={contentRef}>
           <div style={{ height: isMobile ? 10 : 12, flexShrink: 0 }} />
           {manualLoad && hasBlocks && hasOlder && onLoadMore && (
             // Automatic short-list backfill stopped at its cap. A folded
@@ -1028,6 +1052,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
             />
           </FontScaleProvider>
           </FullscreenLiveContext.Provider>
+          </div>
         </div>
         {/* Empty state, drawn over the scroller rather than replacing it: the
             list keeps its ref and scroll bookkeeping while there is nothing in
@@ -1137,3 +1162,10 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
     </ViewShownContext.Provider>
   )
 }
+
+// The conversation view is memoized so App-level composer/draft updates (each
+// keystroke changes App state) do not enter the timeline render at all. All
+// callbacks and pane-scoped objects passed by App are stable across those
+// renders; changing conversation state (events, selection, view settings,
+// split, focus) still flows through normal prop changes.
+export default memo(TalkView)

@@ -658,6 +658,32 @@ function useStableRoundUsages(events: EventPayload[]): ReturnType<typeof latestR
   }, [events])
 }
 
+// Talk rows, mentions and the composer only depend on worker identity and
+// display metadata. Activity timestamps change on every heartbeat/poll during a
+// turn; keeping the previous roster array until one of those fields changes
+// stops a status poll from invalidating every memoized conversation row (and
+// re-parsing all its markdown).
+function talkRosterSig(workers: WorkerInfo[]): string {
+  return JSON.stringify(workers.map((w) => [
+    w.id, w.type, w.label ?? '', w.description ?? '', w.tags ?? [],
+    w.online ?? null, w.state ?? '',
+  ]))
+}
+function useStableStringSet(next: Set<string>): Set<string> {
+  const prev = useRef(next)
+  if (next.size !== prev.current.size || [...next].some(id => !prev.current.has(id))) prev.current = next
+  return prev.current
+}
+function useTalkRoster(workers: WorkerInfo[]): WorkerInfo[] {
+  const prev = useRef<{ sig: string; list: WorkerInfo[] }>({ sig: '', list: workers })
+  return useMemo(() => {
+    const sig = talkRosterSig(workers)
+    if (sig === prev.current.sig) return prev.current.list
+    prev.current = { sig, list: workers }
+    return workers
+  }, [workers])
+}
+
 export default function App() {
   const { dark, mode: themeMode, setMode: setThemeMode, colors, background, activeScheme, schemes, hiddenSchemes, selectedByGroup, confirmScheme, setPreviewScheme } = useTheme()
   const { t } = useI18n()
@@ -701,15 +727,31 @@ export default function App() {
 
   // ── State ──
   const [workers, setWorkers] = useState<WorkerInfo[]>([])
+  const talkRoster = useTalkRoster(workers)
+  // True once the current project's roster has arrived at least once. Saved
+  // detail panes wait for this before deciding a worker no longer exists.
+  const [workersReady, setWorkersReady] = useState(false)
+  // Last roster payload delivered to state, so a manual nudge and the regular
+  // poll can never install the same list twice (a fresh array reference would
+  // re-render the whole app even though every field is identical).
+  const workersJsonRef = useRef('')
+  const applyWorkers = useCallback((list: WorkerInfo[]) => {
+    let sig = ''
+    try { sig = JSON.stringify(list) } catch { sig = '' }
+    if (sig && sig === workersJsonRef.current) {
+      setWorkersReady(true)
+      return
+    }
+    if (sig) workersJsonRef.current = sig
+    setWorkers(list)
+    setWorkersReady(true)
+  }, [])
   // Bumped into a short fast-poll window as soon as the user sends a message:
   // the worker has not reported "working" yet, so waiting for the slow idle
   // poll would leave the sidebar status pill stale for several seconds.
   const [workersPollBoosted, setWorkersPollBoosted] = useState(false)
   const workersPollBoostTimer = useRef<number | undefined>(undefined)
   const workersPollNudges = useRef<number[]>([])
-  // True once the current project's roster has arrived at least once. Saved
-  // detail panes wait for this before deciding a worker no longer exists.
-  const [workersReady, setWorkersReady] = useState(false)
   // The human's bus identity, read from the roster instead of the constant: an
   // older project that has not been restarted since the rename still calls it
   // "webui". The UI must recognise the human either way (right-aligned input,
@@ -1134,18 +1176,30 @@ export default function App() {
   }, [])
   const setPaneInput = useCallback((pane: 0 | 1, v: string | ((prev: string) => string)) => {
     setComposers((prev) => {
+      const text = typeof v === 'function' ? v(prev[pane].text) : v
+      if (text === prev[pane].text) return prev
       const next: [ComposerState, ComposerState] = [{ ...prev[0] }, { ...prev[1] }]
-      next[pane] = { ...next[pane], text: typeof v === 'function' ? v(prev[pane].text) : v }
+      next[pane] = { ...next[pane], text }
       return next
     })
   }, [])
   const setPaneAttachments = useCallback((pane: 0 | 1, v: StagedAttachment[] | ((prev: StagedAttachment[]) => StagedAttachment[])) => {
     setComposers((prev) => {
+      const attachments = typeof v === 'function' ? v(prev[pane].attachments) : v
+      if (attachments === prev[pane].attachments) return prev
       const next: [ComposerState, ComposerState] = [{ ...prev[0] }, { ...prev[1] }]
-      next[pane] = { ...next[pane], attachments: typeof v === 'function' ? v(prev[pane].attachments) : v }
+      next[pane] = { ...next[pane], attachments }
       return next
     })
   }, [])
+  const quickDraft0 = useMemo(() => ({
+    text: composers[0].text,
+    setText: (text: string) => setPaneInput(0, text),
+  }), [composers[0].text, setPaneInput])
+  const quickDraft1 = useMemo(() => ({
+    text: composers[1].text,
+    setText: (text: string) => setPaneInput(1, text),
+  }), [composers[1].text, setPaneInput])
   const setInput = useCallback((v: string | ((prev: string) => string)) => setPaneInput(paneRef.current.activePane, v), [setPaneInput])
   const setTargets = useCallback((v: string[]) => patchComposer(paneRef.current.activePane, { targets: v }), [patchComposer])
   // The no-target prompt's answer: a pick becomes the target (and is
@@ -1331,12 +1385,26 @@ export default function App() {
     ? [singleTalkWorker, ...openTalkViews.filter(id => id !== singleTalkWorker)].slice(0, MAX_OPEN_TALK_VIEWS)
     : ['']
   // Per-pane writers, so a pane's own header popover edits only that pane.
-  const toggleViewSettingFor = (pi: 0 | 1, k: ViewSettingKey) => updatePaneViewSettings(pi, vs => ({ ...vs, [k]: !vs[k] }))
+  const toggleViewSettingFor = useCallback((pi: 0 | 1, k: ViewSettingKey) => {
+    updatePaneViewSettings(pi, vs => ({ ...vs, [k]: !vs[k] }))
+  }, [updatePaneViewSettings])
   // Font size is a choice rather than a switch, so it has its own setter (and
   // skips toggleViewSetting, whose boolean flip would corrupt the multiplier).
-  const setFontScaleFor = (pi: 0 | 1, fontScale: number) => updatePaneViewSettings(pi, { fontScale })
+  const setFontScaleFor = useCallback((pi: 0 | 1, fontScale: number) => {
+    updatePaneViewSettings(pi, { fontScale })
+  }, [updatePaneViewSettings])
   // The conversation column's width, a choice like the text size.
-  const setTalkWidthFor = (pi: 0 | 1, talkWidth: number) => updatePaneViewSettings(pi, { talkWidth })
+  const setTalkWidthFor = useCallback((pi: 0 | 1, talkWidth: number) => {
+    updatePaneViewSettings(pi, { talkWidth })
+  }, [updatePaneViewSettings])
+  // Stable per-pane callbacks for the memoized conversation view; otherwise a
+  // composer keystroke in App would recreate these closures and re-render the
+  // whole timeline.
+  const paneViewSettingApi = useMemo(() => ([0, 1] as const).map(pi => ({
+    onToggleViewSetting: (k: ViewSettingKey) => toggleViewSettingFor(pi, k),
+    onFontScale: (n: number) => setFontScaleFor(pi, n),
+    onTalkWidth: (n: number) => setTalkWidthFor(pi, n),
+  })), [toggleViewSettingFor, setFontScaleFor, setTalkWidthFor])
   // The sidebar (which acts on the active pane) uses the aliases.
   const toggleViewSetting = (k: ViewSettingKey) => toggleViewSettingFor(pane, k)
   const setFontScale = (n: number) => setFontScaleFor(pane, n)
@@ -1750,8 +1818,8 @@ export default function App() {
   // later change in the partner roster bumps a version to reconnect; the first
   // roster load is only the baseline and does not reconnect on open.
   const partnerRoster = useMemo(
-    () => workers.filter(w => isTalkPartnerType(w.type)).map(w => w.id).sort().join(','),
-    [workers],
+    () => talkRoster.filter(w => isTalkPartnerType(w.type)).map(w => w.id).sort().join(','),
+    [talkRoster],
   )
   const partnerRosterRef = useRef<string | null>(null)
   const [partnerRosterVersion, setPartnerRosterVersion] = useState(0)
@@ -1823,8 +1891,7 @@ export default function App() {
   // roster once right then (see useApprovalNotifications below).
   const workersPollMs = workersPollBoosted ? 1000 : 5000
   usePolling<WorkerInfo[]>(workersURL, workersPollMs, (list) => {
-    setWorkers(list)
-    setWorkersReady(true)
+    applyWorkers(list)
   }, mode === 'project' && !panel)
   const workspaceBranches = useWorkspaceBranches(workers, mode === 'project' && !panel, projectBase)
   // Drop a saved detail once the project's roster says its worker is gone;
@@ -1836,7 +1903,7 @@ export default function App() {
       let changed = false
       const next = prev.map(c => {
         if (c.kind !== 'detail') return c
-        const w = workers.find(x => x.id === c.workerId)
+        const w = talkRoster.find(x => x.id === c.workerId)
         // Reason workers open in the modal overlay, not as a split view.
         if (w && !isReasonFamilyType(w.type)) return c
         changed = true
@@ -1844,19 +1911,16 @@ export default function App() {
       }) as [PaneContent, PaneContent]
       return changed ? next : prev
     })
-  }, [workers, workersReady])
+  }, [talkRoster, workersReady])
 
   // Manual refresh: re-fetch the worker list immediately, so a worker just
   // declared in project.json appears without waiting for the next poll.
   const refreshWorkers = useCallback(async () => {
     try {
       const res = await fetch(workersURL)
-      if (res.ok) {
-        setWorkers(await res.json())
-        setWorkersReady(true)
-      }
+      if (res.ok) applyWorkers(await res.json())
     } catch { /* next poll retries */ }
-  }, [workersURL])
+  }, [workersURL, applyWorkers])
   // After a send, poll fast for 15 s and nudge twice so the first state
   // change (the worker reporting working) lands right away instead of at the
   // next slow tick.
@@ -1885,6 +1949,7 @@ export default function App() {
     () => approvalsFromElicitations(elicitations.pending, elicitations.decided),
     [elicitations],
   )
+  const pendingApprovals = useMemo(() => approvals.filter(a => !a.decision), [approvals])
   // Browser notifications for newly arrived approval requests. The scope is
   // the attached project, so switching projects does not announce the other
   // project's backlog.
@@ -1986,9 +2051,9 @@ export default function App() {
 
   // A talk partner by id — the workers a message can be addressed to.
   const isPartnerId = useCallback((id: string) => {
-    const w = workers.find(x => x.id === id)
+    const w = talkRoster.find(x => x.id === id)
     return !!w && isTalkPartnerType(w.type)
-  }, [workers])
+  }, [talkRoster])
 
   // Default recipients. Single-select is one conversation, so its worker is
   // the target. Multi-select is a VIEW over several workers, not an address
@@ -2017,7 +2082,7 @@ export default function App() {
   const autoSelectedRef = useRef(false)
   useEffect(() => {
     if (autoSelectedRef.current) return
-    const partners = workers.filter(w => isTalkPartnerType(w.type))
+    const partners = talkRoster.filter(w => isTalkPartnerType(w.type))
     if (partners.length !== 1) return
     autoSelectedRef.current = true
     if (talkWorkers.size > 0) return
@@ -2025,7 +2090,7 @@ export default function App() {
     setTalkWorkers(next)
     writeTalkWorkersToUrl(next)
     setMentionTarget(partners[0].id)
-  }, [workers, talkWorkers])
+  }, [talkRoster, talkWorkers])
 
   // A project switch carries no conversation with it: worker ids are
   // project-local, so a selection made in another project would scope the talk
@@ -2061,6 +2126,7 @@ export default function App() {
     setSplitRatio(saved.ratio)
     setFocusOwner(saved.split && !isMobile ? nextActive : 0)
     setWorkersReady(false)
+    workersJsonRef.current = ''
     splitSaveProjectRef.current = projectBase
     writeTalkWorkersToUrl(saved.split && nextActive === 1 ? nextRight : nextLeft)
     // Reload every cached project-scoped preference for the target project.
@@ -2094,14 +2160,14 @@ export default function App() {
   // to), then the last explicit choice (sidebar / last send), then the first
   // selected talk worker.
   const activeWorker = useMemo(() => {
-    const reasons = workers.filter(w => isTalkPartnerType(w.type))
+    const reasons = talkRoster.filter(w => isTalkPartnerType(w.type))
     const isReason = (id: string) => reasons.some(r => r.id === id)
     const addressed = mentionsIn(input, reasons)
     if (addressed.length > 0) return addressed[0]
     if (mentionTarget && isReason(mentionTarget)) return mentionTarget
     const sel = [...talkWorkers].filter(isReason)
     return sel.length ? sel[0] : ''
-  }, [input, mentionTarget, talkWorkers, workers])
+  }, [input, mentionTarget, talkWorkers, talkRoster])
   const currentInputMode = inputModes[activeWorker] || DEFAULT_INPUT_MODE
 
   // Persist a per-worker mode change under the active worker.
@@ -2119,7 +2185,7 @@ export default function App() {
     // appends (de-duplicated), it does not replace the set. A send that still
     // resolves to nobody is refused: with no addressee there is nowhere for it
     // to go (no broadcast path).
-    const reasonWorkers = workers.filter(w => isTalkPartnerType(w.type))
+    const reasonWorkers = talkRoster.filter(w => isTalkPartnerType(w.type))
     // Single-select locks the addressee: an @ there names a worker inside the
     // message (turned into a placeholder below) but never redirects the send.
     const single = workerSelectMode === 'single'
@@ -2127,7 +2193,7 @@ export default function App() {
     // Every @mention becomes an explicit "[worker: name (id)]" marker in the
     // text the model reads -- the same in both modes, so the model always knows
     // which worker the prose refers to.
-    const msgText = mentionPlaceholders(input, workers).trim()
+    const msgText = mentionPlaceholders(input, talkRoster).trim()
     if (msgTargets.length === 0) {
       // Nothing to address: open the target picker with a hint instead of
       // dropping the draft silently. This happens every time the set is empty,
@@ -2144,7 +2210,7 @@ export default function App() {
     setSendPulse(p => p + 1)
     // Keep the per-worker input mode (and the abort fallback) anchored on the
     // first addressee.
-    setMentionTarget(msgTargets[0])
+    if (mentionTarget !== msgTargets[0]) setMentionTarget(msgTargets[0])
     const quickTitleTargets = msgTargets.filter(id => quickCreatedWorkersRef.current.has(id))
     lastSendRef.current = { t: Date.now(), text: msgText.slice(0, 80) }
     sendInput(composeInput(msgText, attachments, msgTargets, quickTitleTargets), msgTargets, currentInputMode).then(() => {
@@ -2153,16 +2219,16 @@ export default function App() {
       // resolved to — the target set plus any @-mentions typed into the draft —
       // becomes the target set. Clearing the draft must not clear who you are
       // talking to.
-      setTargets(msgTargets)
-      setInput('')
+      if (msgTargets.length !== targets.length || msgTargets.some((id, i) => id !== targets[i])) setTargets(msgTargets)
+      if (input !== '') setInput('')
       // The draft was sent: do not bring it back when this worker is reselected.
       if (draftOwnerRef.current) delete talkDraftsRef.current[draftOwnerRef.current]
-      setAttachments([])
+      if (attachments.length > 0) setAttachments([])
       setSending(false)
     }).catch(() => {
       setSending(false)
     })
-  }, [input, currentInputMode, sending, workers, attachments, targets, workerSelectMode, activePane, boostWorkerPolling])
+  }, [input, currentInputMode, sending, talkRoster, attachments, targets, workerSelectMode, activePane, boostWorkerPolling])
 
   // A one-off message from the full-screen reader's corner input. Same
   // recipients and wire shape as a composer send, but for the pane the reader
@@ -2171,7 +2237,7 @@ export default function App() {
   // current pane state.
   const quickSendRef = useRef<(pi: 0 | 1, text: string) => Promise<boolean>>(async () => false)
   quickSendRef.current = async (pi, text) => {
-    const reasonWorkers = workers.filter(w => isTalkPartnerType(w.type))
+    const reasonWorkers = talkRoster.filter(w => isTalkPartnerType(w.type))
     const paneWorkers = pi === 1 ? rightWorkers : leftWorkers
     // The composer's target set is what a normal send would use; when it is
     // empty (nothing selected), fall back to the pane's watched workers so a
@@ -2181,7 +2247,7 @@ export default function App() {
       : [...paneWorkers].filter(id => reasonWorkers.some(w => w.id === id))
     const single = workerSelectMode === 'single'
     const msgTargets = single ? base : mergeTargets(base, mentionsIn(text, reasonWorkers))
-    const msgText = mentionPlaceholders(text, workers).trim()
+    const msgText = mentionPlaceholders(text, talkRoster).trim()
     if (msgTargets.length === 0 || !msgText) return false
     lastSendRef.current = { t: Date.now(), text: msgText.slice(0, 80) }
     const quickTitleTargets = msgTargets.filter(id => quickCreatedWorkersRef.current.has(id))
@@ -2201,7 +2267,7 @@ export default function App() {
   const quickSendRight = useCallback((text: string) => quickSend(1, text), [quickSend])
 
   const handleAbort = useCallback(() => {
-    const reasonWorkers = workers.filter(w => isTalkPartnerType(w.type))
+    const reasonWorkers = talkRoster.filter(w => isTalkPartnerType(w.type))
     const isReason = (id: string) => reasonWorkers.some(r => r.id === id)
     // Stop what the input is addressing: the same recipient set a send would go
     // to — the target set plus whatever the draft @-mentions. With neither,
@@ -2216,7 +2282,7 @@ export default function App() {
       stopTargets = fallback ? [fallback] : []
     }
     for (const id of stopTargets) abortWorker(id)
-  }, [workers, mentionTarget, talkWorkers, input, targets])
+  }, [talkRoster, mentionTarget, talkWorkers, input, targets])
 
   // Slash commands in the composer are control events or canned inputs, not
   // draft text. Stop reuses the same target resolution as the Stop button;
@@ -2228,7 +2294,7 @@ export default function App() {
       return
     }
     if (command === 'continue') {
-      const reasonWorkers = workers.filter(w => isTalkPartnerType(w.type))
+      const reasonWorkers = talkRoster.filter(w => isTalkPartnerType(w.type))
       const single = workerSelectMode === 'single'
       const msgTargets = single ? targets : mergeTargets(targets, mentionsIn(input, reasonWorkers))
       if (msgTargets.length === 0) {
@@ -2246,7 +2312,7 @@ export default function App() {
         .catch(() => {})
       return
     }
-    const reasonWorkers = workers.filter(w => isReasonFamilyType(w.type))
+    const reasonWorkers = talkRoster.filter(w => isReasonFamilyType(w.type))
     const isReason = (id: string) => reasonWorkers.some(r => r.id === id)
     let compactTargets = targets.filter(isReason)
     if (compactTargets.length === 0) {
@@ -2258,7 +2324,7 @@ export default function App() {
     for (const id of compactTargets) {
       void sendWorkerEvent(id, 'context.compress', { reason: 'manual' }).catch(() => {})
     }
-  }, [workers, mentionTarget, talkWorkers, input, targets, workerSelectMode, activePane, handleAbort, t])
+  }, [talkRoster, mentionTarget, talkWorkers, input, targets, workerSelectMode, activePane, handleAbort, t])
 
   // Sidebar worker selector (talk view): multi-select toggle. This also keeps
   // `mentionTarget` — the worker the input-mode selector and the abort fallback
@@ -2664,29 +2730,29 @@ export default function App() {
 
   const workerTypes = useMemo(() => {
     const map: Record<string, string> = {}
-    for (const w of workers) {
+    for (const w of talkRoster) {
       map[w.id] = w.type
     }
     return map
-  }, [workers])
+  }, [talkRoster])
 
   // Declared display names (备注名). Talk rows render them in place of the id,
   // so a renamed worker reads the same everywhere; the id stays the identity.
   const workerLabels = useMemo(() => {
     const map: Record<string, string> = {}
-    for (const w of workers) {
+    for (const w of talkRoster) {
       if (w.label && w.label.trim()) map[w.id] = w.label.trim()
     }
     return map
-  }, [workers])
+  }, [talkRoster])
 
   // Workers currently doing work (the sidebar's "工作中" verdict). TalkView
   // animates its jump-to-bottom button while any worker in that pane is here.
-  const workingWorkers = useMemo(() => {
+  const workingWorkers = useStableStringSet(useMemo(() => {
     const set = new Set<string>()
     for (const w of workers) if (isWorkerWorking(w)) set.add(w.id)
     return set
-  }, [workers])
+  }, [workers]))
 
   // Latest capability contract per worker: the payload of a request.completed
   // answering a directed worker.discover. The index answer ({event, desc}) is
@@ -2871,7 +2937,7 @@ export default function App() {
     setRightWorkers(new Set())
     setComposers(([a]) => [a, emptyComposer()])
   }, [setPendingOtherFullscreenKey])
-  const toggleSplit = () => { if (split) leaveSplit(); else enterSplit() }
+  const toggleSplit = useCallback(() => { if (split) leaveSplit(); else enterSplit() }, [split, leaveSplit, enterSplit])
   // The fullscreen "other pane" action exists in single view too: it opens
   // the split, carries the request across the remount, and lets the newly
   // mounted left pane host the surface inside the newly opened right pane.
@@ -3071,7 +3137,7 @@ export default function App() {
     const paneWorkers = pi === 0 ? leftWorkers : rightWorkers
     const reasonId = () => {
       for (const id of paneWorkers) {
-        const w = workers.find((x) => x.id === id)
+        const w = talkRoster.find((x) => x.id === id)
         if (w && isTalkPartnerType(w.type)) return id
       }
       return ''
@@ -3084,7 +3150,7 @@ export default function App() {
       onFocus: () => focusPane(pi),
       promptChoices: [...paneWorkers].filter(isPartnerId),
     }
-  }), [leftWorkers, rightWorkers, workers, isPartnerId, focusPane, patchComposer, setPaneInput, setPaneAttachments])
+  }), [leftWorkers, rightWorkers, talkRoster, isPartnerId, focusPane, patchComposer, setPaneInput, setPaneAttachments])
   // Right-click / Cmd+click on the jump-to-bottom arrow: open the current
   // pane's worker view in split (or the other pane when already split) at the
   // newest messages, while keeping a single view's scrolled-up reading place
@@ -3112,6 +3178,30 @@ export default function App() {
     }
     selectView('talk')
   }, [splitShown, leftWorkers, rightWorkers, enterSplit, focusPane, selectView, setPaneDetail])
+
+  // Stable per-pane split/menu callbacks for the memoized conversation view.
+  const paneOpenInSplit = useMemo(() => ([0, 1] as const).map(pi => () => openViewInSplit(pi)), [openViewInSplit])
+  const paneViewSwitches = useMemo<PaneViewSwitch[]>(() => {
+    const workspaces = talkRoster
+      .filter((w) => w.type === 'workspace')
+      .slice()
+      .sort((a, b) => (a.label || a.id).localeCompare(b.label || b.id))
+    return ([0, 1] as const).map(pi => ({
+      workspaces,
+      onSelect: (kind, workspaceId) => {
+        focusPane(pi)
+        if (kind === 'talk') {
+          chooseEmptyTalk(pi)
+          return
+        }
+        if (kind === 'files') {
+          setPaneContent(pi, { kind: 'files' })
+          return
+        }
+        if (workspaceId) chooseEmptyDetail(pi, workspaceId)
+      },
+    }))
+  }, [talkRoster, focusPane, chooseEmptyTalk, setPaneContent, chooseEmptyDetail])
 
   // The restored pane already took its initial position in a child layout
   // effect; drop the request so a later remount (leaving the split) starts at
@@ -3370,7 +3460,7 @@ export default function App() {
     })
     applyPaneHistoryEntry(pi, entry)
   }, [view, mode, panel, splitShown, paneHistories, applyPaneHistoryEntry])
-  const paneNavFor = (pi: 0 | 1) => {
+  const paneNavs = useMemo(() => ([0, 1] as const).map(pi => {
     const hist = paneHistories[pi]
     const available = view === 'talk' && mode === 'project' && !panel && (pi === 0 || splitShown)
     return (
@@ -3382,30 +3472,7 @@ export default function App() {
         onForward={() => goPaneHistory(pi, 1)}
       />
     )
-  }
-  // Title-click view switcher for each pane: the other two pane views, with
-  // the workspace entry expanding to the project's workspace workers.
-  const paneViewSwitchFor = (pi: 0 | 1): PaneViewSwitch => {
-    const workspaces = workers
-      .filter((w) => w.type === 'workspace')
-      .slice()
-      .sort((a, b) => (a.label || a.id).localeCompare(b.label || b.id))
-    return {
-      workspaces,
-      onSelect: (kind, workspaceId) => {
-        focusPane(pi)
-        if (kind === 'talk') {
-          chooseEmptyTalk(pi)
-          return
-        }
-        if (kind === 'files') {
-          setPaneContent(pi, { kind: 'files' })
-          return
-        }
-        if (workspaceId) chooseEmptyDetail(pi, workspaceId)
-      },
-    }
-  }
+  }), [paneHistories, view, mode, panel, splitShown, goPaneHistory])
   // One pane's composer, wired to that pane's own state. Focusing it activates
   // the pane, so send/abort (which read the active aliases) act on the side the
   // reader is typing in.
@@ -3419,7 +3486,7 @@ export default function App() {
       onAbort={handleAbort}
       onSlashCommand={handleSlashCommand}
       onModeChange={composerApi[pi].onModeChange}
-      workers={workers}
+      workers={talkRoster}
       archived={archived}
       mentionKey={composerFocus.pane === pi ? composerFocus.seq : 0}
       targets={composers[pi].targets}
@@ -3467,7 +3534,7 @@ export default function App() {
       }}
     >
       <PaneIndexContext.Provider value={pi}>
-      <QuickSendDraftContext.Provider value={{ text: composers[pi].text, setText: (text) => setPaneInput(pi, text) }}>
+      <QuickSendDraftContext.Provider value={pi === 0 ? quickDraft0 : quickDraft1}>
       <FreezeWhenHidden active={visible}>
       <TalkView
         events={stream.events}
@@ -3484,26 +3551,26 @@ export default function App() {
         humanId={humanId}
         workerTypes={workerTypes}
         workerLabels={workerLabels}
-        workers={workers}
+        workers={talkRoster}
         workingWorkers={workingWorkers}
         thinkingExpanded={paneVS.thinkingExpanded}
         collapseEvents={paneVS.collapseEvents}
         streamingMode={paneVS.streamingMode}
         responseOnly={paneVS.responseOnly}
         viewSettings={paneVS}
-        onToggleViewSetting={(k) => toggleViewSettingFor(pi, k)}
-        onFontScale={(n) => setFontScaleFor(pi, n)}
-        onTalkWidth={(n) => setTalkWidthFor(pi, n)}
+        onToggleViewSetting={paneViewSettingApi[pi].onToggleViewSetting}
+        onFontScale={paneViewSettingApi[pi].onFontScale}
+        onTalkWidth={paneViewSettingApi[pi].onTalkWidth}
         isMobile={isMobile}
         onDecide={handleDecide}
         onCancelRequest={handleCancelRequest}
-        pendingApprovals={approvals.filter(a => !a.decision)}
+        pendingApprovals={pendingApprovals}
         onOpenApproval={openApprovalElicitation}
         onOpenApprovals={openAllApprovals}
         split={split && !isMobile}
         onToggleSplit={toggleSplit}
         onSplitWithView={openNewSplitWithView}
-        onOpenInSplit={isMobile ? undefined : () => openViewInSplit(pi)}
+        onOpenInSplit={isMobile ? undefined : paneOpenInSplit[pi]}
         restoreScroll={pi === 0 ? leftScrollRestore : undefined}
         pinToLatestSignal={pinToLatestSignals[pi]}
         // A pane that is not the active one must not steer the other: only the
@@ -3519,8 +3586,8 @@ export default function App() {
         active={active}
         visible={visible}
         paneIndex={pi}
-        paneNav={paneNavFor(pi)}
-        viewSwitch={paneViewSwitchFor(pi)}
+        paneNav={paneNavs[pi]}
+        viewSwitch={paneViewSwitches[pi]}
         awaitingWorker={awaitingWorker}
         loading={(stream.initialLoading && streamEnabled) || !contextLoaded}
         scopeSeq={stream.scopeSeq}
@@ -3553,8 +3620,8 @@ export default function App() {
               worker={worker}
               paneIndex={pi}
               focused={splitShown && activePane === pi && focusOwner === pi}
-              nav={paneNavFor(pi)}
-              viewSwitch={paneViewSwitchFor(pi)}
+              nav={paneNavs[pi]}
+              viewSwitch={paneViewSwitches[pi]}
               onClose={() => closePaneDetail(pi)}
               onOpenDetail={() => openWorkerDetail(worker.id)}
             />
@@ -3568,8 +3635,8 @@ export default function App() {
               watch={workerWatch[worker.id]?.entries ?? []}
               watchResolved={!!workerWatch[worker.id]}
               onClose={() => closePaneDetail(pi)}
-              headerAfter={paneNavFor(pi)}
-              viewSwitch={paneViewSwitchFor(pi)}
+              headerAfter={paneNavs[pi]}
+              viewSwitch={paneViewSwitches[pi]}
               archived={archived}
               onToggleArchived={toggleArchived}
               onDeleted={() => { closePaneDetail(pi); refreshWorkers() }}
@@ -3591,8 +3658,8 @@ export default function App() {
         <FilePreviewView
           paneIndex={pi}
           focused={splitShown && activePane === pi && focusOwner === pi}
-          nav={paneNavFor(pi)}
-          viewSwitch={paneViewSwitchFor(pi)}
+          nav={paneNavs[pi]}
+          viewSwitch={paneViewSwitches[pi]}
           onClose={() => closePaneDetail(pi)}
         />
       </div>

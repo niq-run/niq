@@ -281,7 +281,7 @@ function ProcessGroup({ run, open, badge, onToggle, children, ctx, blockKey, ela
   )
 }
 
-export default function TalkRows({ relevantEvents, resolvedQuotes, liveQuotes, responseOnly, talkWorkers, resultByRequestId, decisionByRequestId, toolPartials, turnUsageExtra, quoteExtra, mayHaveOlder = false, streamingTraces, revealNewProcess = false, expandedContent, toggleExpanded, openToolId, toggleTool, ctx }: TalkRowsProps) {
+function TalkRows({ relevantEvents, resolvedQuotes, liveQuotes, responseOnly, talkWorkers, resultByRequestId, decisionByRequestId, toolPartials, turnUsageExtra, quoteExtra, mayHaveOlder = false, streamingTraces, revealNewProcess = false, expandedContent, toggleExpanded, openToolId, toggleTool, ctx }: TalkRowsProps) {
   const hasLiveTraces = !responseOnly && !!streamingTraces && streamingTraces.length > 0
   const [sweep] = useStreamSweep()
   const growthSpeed = sweep.followSpeed
@@ -995,3 +995,9 @@ export default function TalkRows({ relevantEvents, resolvedQuotes, liveQuotes, r
   }
   return <>{nodes}</>
 }
+
+// The row pipeline scans all visible events and rebuilds the element tree on
+// every render. Parent state unrelated to the timeline (typing, send pending,
+// worker activity polls) leaves every prop below identical, so bail out there
+// instead of rebuilding hundreds of memoized row elements for React to skip.
+export default memo(TalkRows)

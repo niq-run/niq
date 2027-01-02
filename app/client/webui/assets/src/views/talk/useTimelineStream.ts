@@ -373,6 +373,8 @@ export function useTimelineStream(cfg: TimelineStreamConfig): TimelineStream {
           const eventId = evt.payload?.event_id as string | undefined
           const recipients = evt.payload?.recipients as string[] | undefined
           if (eventId && recipients) {
+            const prev = deliveriesRef.current[eventId]
+            if (prev && prev.length === recipients.length && prev.every((v, i) => v === recipients[i])) return
             deliveriesRef.current = { ...deliveriesRef.current, [eventId]: recipients }
             setDeliveries(deliveriesRef.current)
           }
