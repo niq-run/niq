@@ -30,7 +30,7 @@ type Worker struct {
 // Config holds TimerWorker configuration.
 type Config struct {
 	ID  string // worker ID, defaults to "timer"
-	Bus corebus.WorkerBusPort
+	Bus corebus.WorkerEgressPort
 	// OnDurableChange is invoked when the set of pending timers changed and
 	// must survive a restart. Baseworker machinery; nil leaves signalling off.
 	OnDurableChange func()

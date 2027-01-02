@@ -31,7 +31,7 @@ import (
 // Config holds the construction inputs for a directory worker.
 type Config struct {
 	ID  string
-	Bus corebus.WorkerBusPort
+	Bus corebus.WorkerEgressPort
 	// Params is the declaration's raw construction params, read only for the
 	// readme customization (params.readme / readme_append and {{key}} placeholders).
 	Params map[string]any

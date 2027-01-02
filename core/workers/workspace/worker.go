@@ -26,7 +26,7 @@ const (
 // Config holds the configuration for a WorkspaceWorker.
 type Config struct {
 	ID      string
-	Bus     corebus.WorkerBusPort
+	Bus     corebus.WorkerEgressPort
 	Backend any
 	Mode    Mode
 	// Approver is the worker ID that receives boundary-expansion elicitations

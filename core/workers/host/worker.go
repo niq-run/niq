@@ -29,7 +29,7 @@ import (
 // Config holds the configuration for a HostWorker.
 type Config struct {
 	ID  string
-	Bus corebus.WorkerBusPort // data-plane client
+	Bus corebus.WorkerEgressPort // data-plane client
 	// Manifest and Lifecycle are the two shared control-plane contracts. Host
 	// worker composes them for operations that span declaration + runtime
 	// (spawn/destroy/archive); it does not depend on a mixed Backend.

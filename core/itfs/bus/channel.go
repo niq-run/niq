@@ -45,7 +45,7 @@ type BusSideChannel interface {
 }
 
 // WorkerSideChannel is the direct-connection transport adapter's view of a
-// connection to the bus. Workers use the narrower WorkerBusPort for outbound
+// connection to the bus. Workers use the narrower WorkerEgressPort for outbound
 // operation; this type is transitional for standalone/direct transports and
 // should not be depended on by transport-neutral worker contracts.
 //
@@ -60,7 +60,7 @@ type BusSideChannel interface {
 // The worker does not need to know whether the bus is in-process,
 // over HTTP, or behind a relay — the interface is the same.
 type WorkerSideChannel interface {
-	WorkerBusPort
+	WorkerEgressPort
 
 	// ID returns the transport-level connection identifier.
 	ID() string

@@ -91,7 +91,7 @@ sink. `DetachInbox` forgets the activation inbox after a successful shutdown.
 Reason keeps separate work and inbox contexts so cancelling outbound executors
 does not cancel the serve/drain loop prematurely.
 
-The worker's outbound surface is `BaseWorker.Bus` (`corebus.WorkerBusPort`):
+The worker's outbound surface is `BaseWorker.Bus` (`corebus.WorkerEgressPort`):
 `Send` / `Broadcast` only, with no connection identity or close semantics.
 `MailboxOpener` takes `(ctx, workerID)`; the deployment binds the activation
 `ExternalSource` / lease in the opener. `LegacyChannel()` is a temporary bridge

@@ -6,10 +6,10 @@ import (
 	"github.com/niq-run/niq/core/itfs/event"
 )
 
-// WorkerBusPort is the transport-neutral outbound bus capability injected into
+// WorkerEgressPort is the transport-neutral outbound bus capability injected into
 // a worker. It carries logical Send/Broadcast operations only: no connection
 // identity, no inbound stream and no connection lifecycle.
-type WorkerBusPort interface {
+type WorkerEgressPort interface {
 	// Send delivers a directed event to the named target workers.
 	Send(ctx context.Context, evt event.Event, targets ...string) error
 

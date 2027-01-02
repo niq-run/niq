@@ -26,7 +26,7 @@ type Config struct {
 	// Description is the one-line presence text.
 	Description string
 	// Bus is the worker-side channel, provided by the assembly.
-	Bus corebus.WorkerBusPort
+	Bus corebus.WorkerEgressPort
 	// OnDurableChange is invoked when durable elicitations changed and must
 	// survive a restart. Nil leaves signalling off.
 	OnDurableChange func()

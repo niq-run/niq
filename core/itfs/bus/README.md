@@ -47,7 +47,7 @@ and ACL state. Credential authentication belongs to the ingress gateway.
 Workers use only the transport-neutral outbound capability:
 
 ```go
-type WorkerBusPort interface {
+type WorkerEgressPort interface {
     Send(ctx context.Context, evt event.Event, targets ...string) error
     Broadcast(ctx context.Context, evt event.Event) error
 }
@@ -92,7 +92,7 @@ lifecycle.
 `BusSideChannel` and `WorkerSideChannel` in this package are direct-connection
 (standalone/HTTP/SSE) transport adapters kept transitionally. They are not the
 core distributed bus model: MQ/queue transports have no bus-side per-worker
-connection. New worker code must depend on `WorkerBusPort`, not
+connection. New worker code must depend on `WorkerEgressPort`, not
 `WorkerSideChannel`.
 
 ## Presence

@@ -118,7 +118,7 @@ type SpawnSpec struct {
 
 	// Connect creates and connects a fresh direct-transport worker-side
 	// channel. Transitional direct-connection seam: standalone adaptation
-	// replaces this with the deployment's WorkerBusPort + activation inbox
+	// replaces this with the deployment's WorkerEgressPort + activation inbox
 	// opener; distributed assembly does not use connection-style wiring.
 	Connect func() (corebus.WorkerSideChannel, error)
 	// Build constructs a worker instance bound to the given channel.

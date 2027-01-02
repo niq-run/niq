@@ -67,7 +67,7 @@ func (p *presenceState) snapshot() Presence {
 // distribution authorization.
 type BaseWorker struct {
 	id  string
-	Bus corebus.WorkerBusPort
+	Bus corebus.WorkerEgressPort
 
 	// presence is the announcement config (type / description / publishes).
 	// Behind a pointer for the same reason as extensions: copies share one
@@ -127,7 +127,7 @@ type BaseWorker struct {
 
 // NewBaseWorker creates a BaseWorker with the given id and worker-side
 // channel to the event bus.
-func NewBaseWorker(id string, port corebus.WorkerBusPort) BaseWorker {
+func NewBaseWorker(id string, port corebus.WorkerEgressPort) BaseWorker {
 	return BaseWorker{
 		id:         id,
 		Bus:        port,
@@ -150,11 +150,11 @@ func NewBaseWorker(id string, port corebus.WorkerBusPort) BaseWorker {
 func (w *BaseWorker) ID() string { return w.id }
 
 // LegacyChannel returns the concrete direct-connection channel when the
-// injected WorkerBusPort also implements WorkerSideChannel. It is a temporary
+// injected WorkerEgressPort also implements WorkerSideChannel. It is a temporary
 // compatibility bridge used by the existing standalone/direct transport and
 // its tests until the standalone adapter switches to ExternalSource.
 //
-// Deprecated: new worker code must use Bus (WorkerBusPort).
+// Deprecated: new worker code must use Bus (WorkerEgressPort).
 func (w *BaseWorker) LegacyChannel() corebus.WorkerSideChannel {
 	ch, _ := w.Bus.(corebus.WorkerSideChannel)
 	return ch

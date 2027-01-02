@@ -62,7 +62,7 @@ type Config struct {
 	ID string
 	// Bus is the local worker-side channel, provided by the assembly exactly
 	// like any other managed worker.
-	Bus corebus.WorkerBusPort
+	Bus corebus.WorkerEgressPort
 	// Recipient seeds the LOCAL recipient (which local worker receives far-side
 	// messages). The live binding is a runtime property; empty means unbound.
 	Recipient string
