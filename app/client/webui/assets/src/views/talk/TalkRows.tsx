@@ -560,6 +560,14 @@ function TalkRows({ relevantEvents, resolvedQuotes, liveQuotes, responseOnly, ta
     // signature with no text) has nothing to show; older logs may still carry
     // one as reason.thinking.
     if (evt.type === 'reason.thinking' && !getContentText(evt).trim()) continue
+    // Sync call progress is merged into its invocation card via
+    // computeToolPartials, so it does not get a standalone row. Async progress
+    // (the caller already moved on) and unmatched progress keep their rows at
+    // their real timestamps.
+    if (evt.type === 'request.progressed' && evt.request_id) {
+      const invocation = callByRequestId[evt.request_id]
+      if (invocation && invocation.async !== true) continue
+    }
     let alignRight = isRightAligned(evt, ctx, talkWorkers)
     let workerId = evt.worker_id
     if ((evt.type === 'request.progressed' || isToolResult(evt.type)) && evt.request_id) {

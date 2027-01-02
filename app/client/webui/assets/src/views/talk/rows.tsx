@@ -1146,9 +1146,9 @@ function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, usage, in
 }
 
 // ProgressRow renders a standalone durable request.progressed event at its
-// real position in the timeline. It is intentionally separate from the
-// invocation ToolRow: the card can also fold progress via computeToolPartials,
-// but the chronological row preserves when the update arrived.
+// real position in the timeline for async calls (and unmatched progress). Sync
+// call progress is folded into its invocation card via computeToolPartials and
+// never gets a standalone row.
 function ProgressRowImpl({ evt, workerId, callEvt, alignRight, showBadge, segmented, divider, open, active = false, toggleTool, ctx }: {
   evt: EventPayload
   workerId: string
