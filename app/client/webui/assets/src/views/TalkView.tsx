@@ -17,7 +17,7 @@ import { FullscreenLiveContext } from '../components/talk/fullscreenLive'
 import { ViewShownContext } from '../components/talk/fullscreen'
 import LoadingDots from '../components/ui/LoadingDots'
 import PopupMenu from '../components/ui/PopupMenu'
-import { computeStreamingTraces, computeToolPartials, type StreamTrace } from './talk/streaming'
+import { computeStreamingTraces, computeToolPartials, isStreamDelta, type StreamTrace } from './talk/streaming'
 import { useTurnBackfill } from './talk/useTurnBackfill'
 import { useQuoteBackfill } from './talk/useQuoteBackfill'
 import { resolveLiveQuotes, resolveQuotes, type QuotedTrigger } from './talk/quotes'
@@ -262,23 +262,35 @@ function TalkView({ events, talkWorkers, onTraceClick, onShowEvent, onLoadMore, 
   // doesn't start empty on first paint (the workers poll fills it instantly).
   const workerTypesLoaded = Object.keys(workerTypes).length > 0
 
+  // Everything except transient streaming deltas. Keeping this array identity
+  // stable across deltas (content unchanged) means quote/request lookups and the
+  // scoped timeline are not recomputed for every streaming chunk.
+  const durableEventsRef = useRef<EventPayload[]>([])
+  const durableEvents = useMemo(() => {
+    const next = events.filter(evt => !isStreamDelta(evt))
+    const prev = durableEventsRef.current
+    if (next.length === prev.length && next.every((evt, i) => evt === prev[i])) return prev
+    durableEventsRef.current = next
+    return next
+  }, [events])
+
   // Panel housekeeping: readme / provider queries are asked by the interface
   // worker to fill a detail panel, not to converse. Their request id is on the
   // query itself and echoed by the reply, so one set drops both from the talk
   // timeline. The events view keeps them for debugging.
   const uiQueryIds = useMemo(() => new Set(
-    events
+    durableEvents
       .filter(evt => evt.worker_id === humanId &&
         (evt.transient === true || evt.type === 'worker.readme'))
       .map(evt => evt.id)
-  ), [events, humanId])
+  ), [durableEvents, humanId])
 
   // Filter events by selected workers. Keep the previous array when the kept
   // event objects are unchanged (a delivery receipt or an out-of-scope event
   // can otherwise replace the array and re-run the whole row pipeline).
   const relevantEventsRef = useRef<EventPayload[]>([])
   const relevantEvents = useMemo(() => {
-    const next = events.filter(evt => {
+    const next = durableEvents.filter(evt => {
       if (uiQueryIds.has(evt.request_id ?? '')) return false
       // Preload's internal discover calls (and their replies) are mechanism
       // setup, not conversation: they must not read as agentic tool calls.
@@ -331,14 +343,14 @@ function TalkView({ events, talkWorkers, onTraceClick, onShowEvent, onLoadMore, 
     if (next.length === prev.length && next.every((evt, i) => evt === prev[i])) return prev
     relevantEventsRef.current = next
     return next
-  }, [events, talkWorkers, deliveries, workerTypes, humanId, uiQueryIds])
+  }, [durableEvents, talkWorkers, deliveries, workerTypes, humanId, uiQueryIds])
 
   // Turn totals for a window that starts mid-turn: the missing trigger is paged
   // in on the side, without adding those events to the timeline.
   const turnUsageExtra = useTurnBackfill(relevantEvents, fetchOlder)
   // Trigger quotes resolved once per event list and shared by the committed
   // rows and the backfill lookup, so each page is scanned once not twice.
-  const resolvedQuotes = useMemo(() => resolveQuotes(events), [events])
+  const resolvedQuotes = useMemo(() => resolveQuotes(durableEvents), [durableEvents])
   // Trigger quotes for replies whose input sits above the loaded window: looked
   // up by trace so the row shows its quote without the reader scrolling up.
   const quoteExtra = useQuoteBackfill(relevantEvents, resolvedQuotes, fetchTrigger)
@@ -350,14 +362,14 @@ function TalkView({ events, talkWorkers, onTraceClick, onShowEvent, onLoadMore, 
   const requestMaps = useMemo(() => {
     const results: Record<string, EventPayload> = {}
     const decisions: Record<string, EventPayload> = {}
-    for (const evt of events) {
+    for (const evt of durableEvents) {
       if (evt.request_id) {
         if (isToolResult(evt.type)) results[evt.request_id] = evt
         else if (evt.type === 'approval.decision' || evt.type === 'elicitation.response') decisions[evt.request_id] = evt
       }
     }
     return { results, decisions }
-  }, [events])
+  }, [durableEvents])
   const { results: resultByRequestId, decisions: decisionByRequestId } = requestMaps
 
   // Streaming text/thinking deltas recomputed directly whenever inputs change;
@@ -380,18 +392,21 @@ function TalkView({ events, talkWorkers, onTraceClick, onShowEvent, onLoadMore, 
   // both normal and streaming modes (not just the live-stream toggle).
   const toolPartialsRef = useRef<Record<string, string>>({})
   const toolPartials = useMemo<Record<string, string>>(() => {
-    const next = computeToolPartials(events, talkWorkers, deliveries)
+    const next = computeToolPartials(durableEvents, talkWorkers, deliveries)
     const prev = toolPartialsRef.current
     const keys = Object.keys(next)
     if (keys.length === Object.keys(prev).length && keys.every(k => prev[k] === next[k])) return prev
     toolPartialsRef.current = next
     return next
-  }, [events, talkWorkers, deliveries])
+  }, [durableEvents, talkWorkers, deliveries])
   // Live trigger quotes are only rendered for the streaming tail, so skip the
-  // full-list scan whenever no tail is on screen.
+  // full-list scan whenever no tail is on screen. The map only depends on
+  // durable inputs, not on the changing streaming text, so it stays stable
+  // across deltas.
+  const hasLiveTail = !responseOnly && streamingTraces.length > 0
   const liveQuotes = useMemo(() => (
-    !responseOnly && streamingTraces.length > 0 ? resolveLiveQuotes(events) : EMPTY_QUOTES
-  ), [events, responseOnly, streamingTraces])
+    hasLiveTail ? resolveLiveQuotes(durableEvents) : EMPTY_QUOTES
+  ), [durableEvents, hasLiveTail])
 
   const { scrollRef, contentRef, atBottom, unread, hasBlocks, handleScroll, markManual, scrollToBottom, deactivateFollow, scrollToEvent, loadEarlier, loadingEarlier, manualLoad } = useChatScroll({
     relevantEvents, events, onLoadMore, hasOlder, scrollToBottomSignal, pinToLatestSignal, onFollowChange, scopeSeq, restoreScroll,

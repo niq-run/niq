@@ -296,6 +296,7 @@ function TalkRows({ relevantEvents, resolvedQuotes, liveQuotes, responseOnly, ta
   // that Y (the header's layout content-position is invariant across a toggle, so
   // this holds whether the run expanded or collapsed).
   const keepChipRef = useRef<{ scroller: HTMLElement; chip: HTMLElement; y0: number } | null>(null)
+  const blockCacheRef = useRef<{ deps: unknown[]; nodes: Map<string, React.ReactNode> } | null>(null)
   useLayoutEffect(() => {
     const p = keepChipRef.current
     if (!p) return
@@ -393,9 +394,12 @@ function TalkRows({ relevantEvents, resolvedQuotes, liveQuotes, responseOnly, ta
     return ids
   }, [displayEvents])
   // Per-trigger totals, keyed by the response that displays them (see
-  // computeTurnUsage). Computed once per render over the scoped list; a turn
+  // computeTurnUsage). Computed once per committed timeline change; a turn
   // whose trigger is above the window comes from the backfill instead.
-  const turnUsage = { ...computeTurnUsage(displayEvents), ...turnUsageExtra }
+  const turnUsage = useMemo(
+    () => ({ ...computeTurnUsage(displayEvents), ...turnUsageExtra }),
+    [displayEvents, turnUsageExtra],
+  )
   // Explicit timing-start overrides, keyed by the response whose chip the
   // reader changed. Absent = the default trigger found by computeTurnUsage.
   const [turnStarts, setTurnStarts] = useState<Record<string, string>>({})
@@ -906,22 +910,55 @@ function TalkRows({ relevantEvents, resolvedQuotes, liveQuotes, responseOnly, ta
   const runOpen = (run: RowRun) => openState[run.key] ?? defaultOpen
   const toggleRun = (run: RowRun) => setOpenState(prev => ({ ...prev, [run.key]: !(prev[run.key] ?? defaultOpen) }))
 
+  // The committed rows are by far the largest part of the tree. During a
+  // streaming phase only the live tail (and possibly the trailing open run it
+  // folds into) changes; every other block is identical. Cache those rendered
+  // block elements by key while the committed inputs and the live layout shape
+  // are unchanged, so each text/thinking delta only creates the live tail
+  // instead of rebuilding hundreds of React elements for React to skip.
+  const liveLayoutKey = hasLiveTraces && streamingTraces
+    ? streamingTraces.map(tr => `${tr.traceId}:${tr.workerId}:${tr.thinking && !tr.thinkingDone ? 't' : ''}${tr.text && !tr.textDone ? 'r' : ''}`).join('|')
+    : ''
+  const cacheDeps = [
+    ctx, relevantEvents, resolvedQuotes, responseOnly, talkWorkers, resultByRequestId,
+    decisionByRequestId, toolPartials, turnUsageExtra, quoteExtra, mayHaveOlder,
+    revealNewProcess, expandedContent, toggleExpanded, openToolId, toggleTool,
+    openState, turnStarts, turnFetchedEvents, growthSpeed, growthDuration,
+    liveLayoutKey, loadOlderInputs, onPickTurnStart,
+  ]
+  const priorCache = blockCacheRef.current
+  const cacheValid = !!priorCache && priorCache.deps.length === cacheDeps.length &&
+    priorCache.deps.every((dep, i) => Object.is(dep, cacheDeps[i]))
+  const blockCache = cacheValid && priorCache
+    ? priorCache
+    : { deps: cacheDeps, nodes: new Map<string, React.ReactNode>() }
+  blockCacheRef.current = blockCache
+
   const nodes: React.ReactNode[] = []
   for (let bi = 0; bi < blocks.length; bi++) {
     const block = blocks[bi]
-    const isLastBlock = bi === blocks.length - 1
+    const hasLive = block.kind === 'row'
+      ? !!rowFacts[block.rowIndex].live
+      : block.run.rows.some(j => !!rowFacts[j].live)
+    const cached = !hasLive ? blockCache.nodes.get(block.key) : undefined
+    if (cached !== undefined) {
+      nodes.push(cached)
+      continue
+    }
     // One zero-height marker per visible block: the scroller counts these and
     // anchors on them, so a folded run stays one layout unit even while its
     // events grow at either end.
     const marker = <div data-block-key={block.key} aria-hidden style={{ height: 0, overflow: 'hidden' }} />
     if (block.kind === 'row') {
-      nodes.push(
+      const node = (
         <Fragment key={block.key}>
           {marker}
           {renderRow(block.rowIndex)}
           {trailFor(block.rowIndex)}
-        </Fragment>,
+        </Fragment>
       )
+      if (!hasLive) blockCache.nodes.set(block.key, node)
+      nodes.push(node)
       continue
     }
     const { run } = block
@@ -944,7 +981,7 @@ function TalkRows({ relevantEvents, resolvedQuotes, liveQuotes, responseOnly, ta
     const runStart = run.rows.length > 0 ? run.rows[0] : -1
     const runStopped = runStart >= 0 && stopSignals.some((s) => s.at >= runStart && s.workers.has(run.workerId))
     const ongoing = block.key === tailRunKey && !runStopped
-    nodes.push(
+    const node = (
       <Fragment key={block.key}>
         {marker}
         <BlockReveal animate={animateGroup} speed={growthSpeed} durationMs={growthDuration}>
@@ -990,8 +1027,10 @@ function TalkRows({ relevantEvents, resolvedQuotes, liveQuotes, responseOnly, ta
         </ProcessGroup>
         {!open && trailFor(run.rows[run.rows.length - 1])}
         </BlockReveal>
-      </Fragment>,
+      </Fragment>
     )
+    if (!hasLive) blockCache.nodes.set(block.key, node)
+    nodes.push(node)
   }
   return <>{nodes}</>
 }
