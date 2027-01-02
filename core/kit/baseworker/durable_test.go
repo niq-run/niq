@@ -108,3 +108,40 @@ func TestDurableChangeCopiesShareSignalling(t *testing.T) {
 		t.Fatal("notification registered via a copy was not seen by the original")
 	}
 }
+
+// TestDurableLoopTrackedWaitsForCallback verifies the tracked loop exposes a
+// WaitGroup that stays non-zero until a running callback returns after cancel.
+func TestDurableLoopTrackedWaitsForCallback(t *testing.T) {
+	w := NewBaseWorker("w", nil)
+	started := make(chan struct{})
+	release := make(chan struct{})
+	w.SetOnDurableChange(func() {
+		close(started)
+		<-release
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	w.StartDurableLoopTracked(ctx, &wg)
+	w.NotifyDurableChange()
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("durable callback did not start")
+	}
+
+	cancel()
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+		t.Fatal("WaitGroup returned while the durable callback was still running")
+	case <-time.After(30 * time.Millisecond):
+	}
+	close(release)
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("tracked durable loop did not finish after callback returned")
+	}
+}

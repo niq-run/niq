@@ -27,14 +27,27 @@ type fakeWorker struct {
 	restored []byte
 	started  bool
 	snap     []byte // what Snapshot() returns, so a test can see a fresh read
+
+	shutdownCalls int
+	stopCalls     int
+	shutdownErr   error
 }
 
-func (f *fakeWorker) ID() string                     { return f.id }
-func (f *fakeWorker) Start(context.Context) error    { f.started = true; return nil }
-func (f *fakeWorker) Stop() error                    { return nil }
-func (f *fakeWorker) Shutdown(context.Context) error { return nil }
-func (f *fakeWorker) Snapshot() ([]byte, error)      { return f.snap, nil }
-func (f *fakeWorker) Restore(state []byte) error     { f.restored = state; return nil }
+func (f *fakeWorker) ID() string                  { return f.id }
+func (f *fakeWorker) Start(context.Context) error { f.started = true; return nil }
+func (f *fakeWorker) Stop() error {
+	f.stopCalls++
+	return nil
+}
+func (f *fakeWorker) Shutdown(context.Context) error {
+	f.shutdownCalls++
+	return f.shutdownErr
+}
+func (f *fakeWorker) Snapshot() ([]byte, error) { return f.snap, nil }
+func (f *fakeWorker) Restore(state []byte) error {
+	f.restored = state
+	return nil
+}
 
 // memoryStore is an in-memory WorkerStore for tests. It only holds runtime
 // state — the definitions come from the caller on recovery.
@@ -662,4 +675,70 @@ func TestCreateWorkerDuplicateDoesNotBuildOrStartAVisibleWorker(t *testing.T) {
 		t.Fatalf("workers = %d, want 1", got)
 	}
 	_ = built
+}
+
+// TestLifecycleSuspendUsesShutdownAndKeepsEntryOnFailure verifies lifecycle
+// finalization calls Shutdown (not Stop) and leaves the running entry intact
+// when graceful shutdown fails.
+func TestLifecycleSuspendUsesShutdownAndKeepsEntryOnFailure(t *testing.T) {
+	store := newMemoryStore()
+	tb := newTestBuilder()
+	svc := New(Config{Store: store, Build: tb.Build})
+	built := registerFakeBuilder(tb)
+
+	if _, err := svc.Create(context.Background(), worker.WorkerManifest{ID: "w", Type: "fake"}); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	w := (*built)[0]
+	w.shutdownErr = fmt.Errorf("shutdown timeout")
+	if err := svc.Suspend("w"); err == nil {
+		t.Fatal("Suspend should fail when Shutdown fails")
+	}
+	if w.shutdownCalls != 1 || w.stopCalls != 0 {
+		t.Fatalf("calls after failed suspend: shutdown=%d stop=%d, want 1/0", w.shutdownCalls, w.stopCalls)
+	}
+	if info := workerStatus(svc, "w"); info.State != string(worker.StateRunning) {
+		t.Fatalf("state after failed suspend = %q, want running", info.State)
+	}
+	if _, ok := svc.Instance("w"); !ok {
+		t.Fatal("failed suspend cleared the running worker entry")
+	}
+
+	w.shutdownErr = nil
+	if err := svc.Suspend("w"); err != nil {
+		t.Fatalf("Suspend: %v", err)
+	}
+	if w.shutdownCalls != 2 || w.stopCalls != 0 {
+		t.Fatalf("calls after retry: shutdown=%d stop=%d, want 2/0", w.shutdownCalls, w.stopCalls)
+	}
+	if info := workerStatus(svc, "w"); info.State != string(worker.StateSuspended) {
+		t.Fatalf("state after suspend = %q, want suspended", info.State)
+	}
+	if _, ok := svc.Instance("w"); ok {
+		t.Fatal("suspended entry still exposes a live worker")
+	}
+}
+
+func TestStopAllAndDestroyUseShutdown(t *testing.T) {
+	store := newMemoryStore()
+	tb := newTestBuilder()
+	svc := New(Config{Store: store, Build: tb.Build})
+	built := registerFakeBuilder(tb)
+	for _, id := range []string{"a", "b"} {
+		if _, err := svc.Create(context.Background(), worker.WorkerManifest{ID: id, Type: "fake"}); err != nil {
+			t.Fatalf("Create %s: %v", id, err)
+		}
+	}
+	svc.StopAll()
+	for _, w := range *built {
+		if w.shutdownCalls != 1 || w.stopCalls != 0 {
+			t.Fatalf("%s calls after StopAll: shutdown=%d stop=%d, want 1/0", w.id, w.shutdownCalls, w.stopCalls)
+		}
+	}
+	if err := svc.Destroy("a"); err != nil {
+		t.Fatalf("Destroy: %v", err)
+	}
+	if (*built)[0].shutdownCalls != 2 || (*built)[0].stopCalls != 0 {
+		t.Fatalf("destroy calls: shutdown=%d stop=%d, want 2/0", (*built)[0].shutdownCalls, (*built)[0].stopCalls)
+	}
 }

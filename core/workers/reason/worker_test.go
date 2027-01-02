@@ -2047,3 +2047,220 @@ func TestSnapshotRestoresUnhandledAndClampsUrgent(t *testing.T) {
 		t.Fatalf("restored unhandled/urgent = %d/%d, want 3/3", unhandled, urgent)
 	}
 }
+
+// stubbornProvider ignores cancellation, to exercise Shutdown's executor-wait
+// timeout and retry path.
+type stubbornProvider struct {
+	started chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (p *stubbornProvider) wait() {
+	p.once.Do(func() { close(p.started) })
+	<-p.release
+}
+
+func (p *stubbornProvider) Complete(context.Context, *llm.CompletionRequest) (*llm.CompletionResponse, error) {
+	p.wait()
+	return &llm.CompletionResponse{Message: llm.Message{Role: llm.RoleAssistant, StopReason: "stop",
+		Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "late"}}}}, nil
+}
+
+func (p *stubbornProvider) CompleteStream(context.Context, *llm.CompletionRequest) (*llm.EventStream, error) {
+	p.wait()
+	es := llm.NewEventStream()
+	es.Push(llm.EventTextDelta{Delta: "late"})
+	es.End(llm.Message{Role: llm.RoleAssistant, StopReason: "stop",
+		Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "late"}}})
+	return es, nil
+}
+
+func (p *stubbornProvider) ListModels(context.Context) ([]llm.ModelInfo, error) { return nil, nil }
+
+func TestShutdownExecutorTimeoutKeepsStartedAndCanRetry(t *testing.T) {
+	prov := &stubbornProvider{started: make(chan struct{}), release: make(chan struct{})}
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(prov.release) }) }
+	defer release()
+
+	w, ch, cancel := startBaseWorker(t, prov)
+	defer cancel()
+	ch.in <- event.New(event.TypeWorkerInput, "user", map[string]any{"text": "stuck turn"})
+	select {
+	case <-prov.started:
+	case <-time.After(time.Second):
+		t.Fatal("provider was never called")
+	}
+
+	timeoutCtx, cancelTimeout := context.WithTimeout(context.Background(), 60*time.Millisecond)
+	err := w.Shutdown(timeoutCtx)
+	cancelTimeout()
+	if err == nil {
+		t.Fatal("Shutdown should fail while an executor ignores cancellation")
+	}
+	w.mu.Lock()
+	started, stopping, complete := w.started, w.stopping, w.shutdownComplete
+	w.mu.Unlock()
+	if !started || !stopping || complete {
+		t.Fatalf("timed-out Shutdown state = started:%v stopping:%v complete:%v, want true/true/false", started, stopping, complete)
+	}
+
+	release()
+	shCtx, cancelShutdown := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancelShutdown()
+	if err := w.Shutdown(shCtx); err != nil {
+		t.Fatalf("retry Shutdown: %v", err)
+	}
+	time.Sleep(30 * time.Millisecond)
+	if got := len(ch.eventsOf(TypeReasonResponse)); got != 0 {
+		t.Fatalf("late executor completion emitted %d reason.response events", got)
+	}
+}
+
+func TestShutdownWaitsForDurableLoopCallback(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	releaseFn := func() { once.Do(func() { close(release) }) }
+	defer releaseFn()
+
+	ch := newTestChannel()
+	w := NewWorker(Config{
+		ID:       "r1",
+		Provider: &staticProvider{},
+		Bus:      ch,
+		OnDurableChange: func() {
+			close(started)
+			<-release
+		},
+	}).BaseReasonWorker
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	withTestMailbox(w)
+	if err := w.Start(ctx); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	w.NotifyDurableChange()
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("durable callback did not start")
+	}
+
+	shCtx, cancelShutdown := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancelShutdown()
+	done := make(chan error, 1)
+	go func() { done <- w.Shutdown(shCtx) }()
+	select {
+	case err := <-done:
+		t.Fatalf("Shutdown returned while durable callback was still running: %v", err)
+	case <-time.After(40 * time.Millisecond):
+	}
+	releaseFn()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Shutdown: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Shutdown did not finish after durable callback returned")
+	}
+}
+
+func TestShutdownStopsPreloadTimerAndIgnoresStaleCallback(t *testing.T) {
+	ch := newMockChannel()
+	w := NewWorker(Config{
+		ID:             "r1",
+		Provider:       &staticProvider{},
+		Bus:            ch,
+		PreloadTargets: []string{"peer"},
+	}).BaseReasonWorker
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	withTestMailbox(w)
+	if err := w.Start(ctx); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+
+	w.mu.Lock()
+	actID := w.activationID
+	hasTimer := w.preloadTimer != nil
+	started := w.preloadStarted
+	pending := len(w.preloadPending)
+	w.mu.Unlock()
+	if !hasTimer || !started || pending == 0 {
+		t.Fatalf("preload state = timer:%v started:%v pending:%d", hasTimer, started, pending)
+	}
+
+	shCtx, cancelShutdown := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancelShutdown()
+	if err := w.Shutdown(shCtx); err != nil {
+		t.Fatalf("Shutdown: %v", err)
+	}
+	w.mu.Lock()
+	timer, preloadStarted, pendingMap := w.preloadTimer, w.preloadStarted, w.preloadPending
+	w.mu.Unlock()
+	if timer != nil || preloadStarted || pendingMap != nil {
+		t.Fatalf("after Shutdown: timer:%v preloadStarted:%v pendingNil:%v", timer != nil, preloadStarted, pendingMap == nil)
+	}
+
+	// A timer callback that raced with Shutdown must see stopping/activationID
+	// and do nothing.
+	w.finishPreloadTimeout(actID)
+	w.mu.Lock()
+	restarted := w.preloadStarted
+	preloaded := w.preloaded
+	w.mu.Unlock()
+	if restarted || preloaded {
+		t.Fatalf("stale preload timeout mutated stopped worker: started:%v preloaded:%v", restarted, preloaded)
+	}
+}
+
+func TestShutdownMidRoundSnapshotRestoresPendingInputAndInterruptedAttempt(t *testing.T) {
+	prov := &blockingProvider{started: make(chan struct{}), release: make(chan struct{})}
+	w, ch, cancel := startBaseWorker(t, prov)
+	defer cancel()
+
+	ch.in <- event.New(event.TypeWorkerInput, "user", map[string]any{"text": "MID_ROUND_INPUT"})
+	select {
+	case <-prov.started:
+	case <-time.After(time.Second):
+		t.Fatal("provider was never called")
+	}
+	shCtx, cancelShutdown := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancelShutdown()
+	if err := w.Shutdown(shCtx); err != nil {
+		t.Fatalf("Shutdown: %v", err)
+	}
+	close(prov.release)
+
+	blob, err := w.Snapshot()
+	if err != nil {
+		t.Fatalf("Snapshot: %v", err)
+	}
+	fresh := NewWorker(Config{ID: "r1", Provider: &staticProvider{}, Bus: newMockChannel()})
+	if err := fresh.Restore(blob); err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+	var foundInput bool
+	for _, m := range fresh.Messages() {
+		for _, b := range m.Content {
+			if strings.Contains(b.Text, "MID_ROUND_INPUT") {
+				foundInput = true
+			}
+			if b.Text == "hi" {
+				t.Fatal("canceled round leaked partial assistant output into snapshot")
+			}
+		}
+	}
+	if !foundInput {
+		t.Fatal("snapshot lost the accepted input")
+	}
+	fresh.mu.Lock()
+	outcome := fresh.lastAttempt.outcome
+	fresh.mu.Unlock()
+	if outcome != attemptInterrupted {
+		t.Fatalf("restored lastAttempt = %q, want interrupted", outcome)
+	}
+}

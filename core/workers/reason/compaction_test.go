@@ -1195,3 +1195,36 @@ func TestCompactionDegradesAfterContextOverflow(t *testing.T) {
 		t.Fatalf("retry projection invalid/not truncated: valid=%v", utf8.ValidString(ps[1]))
 	}
 }
+
+func TestShutdownCancelsInFlightCompaction(t *testing.T) {
+	prov := &compactStub{gate: make(chan struct{}), started: make(chan struct{})}
+	w, ch, _ := startCompactWorker(t, prov)
+	w.mu.Lock()
+	w.tailTokens = 1
+	seedHistory(w, 2)
+	w.mu.Unlock()
+
+	ch.in <- autoCompressEvent(w.ID(), ReasonBudget)
+	select {
+	case <-prov.started:
+	case <-time.After(time.Second):
+		t.Fatal("summarizer was never called")
+	}
+	shCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := w.Shutdown(shCtx); err != nil {
+		t.Fatalf("Shutdown: %v", err)
+	}
+	close(prov.gate)
+	time.Sleep(30 * time.Millisecond)
+
+	if got := len(ch.eventsOf(event.TypeRequestCompleted)) + len(ch.eventsOf(event.TypeRequestFailed)); got != 0 {
+		t.Fatalf("canceled compaction published %d outcome events", got)
+	}
+	w.mu.Lock()
+	flight, attempts, failures := w.compaction, len(w.attempts), w.compactionFailures
+	w.mu.Unlock()
+	if flight != nil || attempts != 0 || failures != 0 {
+		t.Fatalf("after Shutdown: compaction=%v attempts=%d failures=%d, want nil/0/0", flight, attempts, failures)
+	}
+}

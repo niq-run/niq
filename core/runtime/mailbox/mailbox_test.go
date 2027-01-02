@@ -555,3 +555,85 @@ func (c *blockingRejectChannel) Receive(context.Context) (<-chan event.Event, er
 	return c.in, nil
 }
 func (c *blockingRejectChannel) Close() error { return nil }
+
+func TestDrainRequiresCloseInboundAndRespectsContext(t *testing.T) {
+	ch := newFakeChannel(4)
+	m, err := New(Config{WorkerID: "w", Channel: ch, Capacity: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Receive(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
+	defer cancel()
+	if err := m.Drain(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Drain before CloseInbound = %v, want deadline exceeded", err)
+	}
+
+	m.CloseInbound()
+	m.CloseInbound() // idempotent
+	if err := m.Drain(context.Background()); err != nil {
+		t.Fatalf("Drain after CloseInbound: %v", err)
+	}
+	if !m.Idle() {
+		t.Fatal("empty drained mailbox is not idle")
+	}
+	if err := m.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if err := m.Close(); err != nil {
+		t.Fatalf("second Close: %v", err)
+	}
+}
+
+func TestCloseInboundWakesCapacityWaiter(t *testing.T) {
+	ch := newFakeChannel(4)
+	m, err := New(Config{WorkerID: "w", Channel: ch, Capacity: 1, InternalReserve: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// No Receive consumer: the first external event becomes in-flight and the
+	// delivery loop blocks sending it, which makes the queue budget deterministic.
+	ch.in <- event.New("one", "a", nil)
+	deadline := time.Now().Add(time.Second)
+	for {
+		m.mu.Lock()
+		inFlight := m.inFlight
+		m.mu.Unlock()
+		if inFlight {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("first external event did not become in-flight")
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	if err := m.SubmitInternal(context.Background(), worker.InternalEvent{Kind: "queued"}); err != nil {
+		t.Fatalf("first reliable internal: %v", err)
+	}
+	waiter := make(chan error, 1)
+	go func() {
+		waiter <- m.SubmitInternal(context.Background(), worker.InternalEvent{Kind: "blocked"})
+	}()
+	select {
+	case err := <-waiter:
+		t.Fatalf("second reliable internal returned before capacity freed: %v", err)
+	case <-time.After(30 * time.Millisecond):
+	}
+
+	m.CloseInbound()
+	select {
+	case err := <-waiter:
+		if !errors.Is(err, ErrInboundClosed) {
+			t.Fatalf("capacity waiter err = %v, want ErrInboundClosed", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("CloseInbound did not wake the capacity waiter")
+	}
+	if err := m.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+}
