@@ -9,7 +9,7 @@ queues, wake activation and transports live in runtime/deployment packages.
 ```text
 Identity / ACL / effective subscription     (control-plane semantics)
         │
-Bus operations: Send / Broadcast / Ingress  (transport-neutral semantics)
+Bus operations: Send / Broadcast / BusIngressPort  (transport-neutral semantics)
         │
 Worker-facing port + activation mailbox     (no connection lifecycle)
         │
@@ -58,13 +58,13 @@ live channel exists. Server-side ingress expresses bus routing semantics and
 takes the authenticated sender explicitly:
 
 ```go
-type Ingress interface {
+type BusIngressPort interface {
     Send(ctx context.Context, from string, evt event.Event, targets ...string) error
     Broadcast(ctx context.Context, from string, evt event.Event) error
 }
 ```
 
-`Ingress` owns authentication/ACL, directed target resolution and effective
+`BusIngressPort` owns authentication/ACL, directed target resolution and effective
 subscription matching. Deployment-specific inbound dispatchers receive the
 resulting routed targets and own per-worker queuing, wake activation and lease
 coordination.
