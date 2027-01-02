@@ -1896,3 +1896,154 @@ func TestUserRetrySkipsRateLimitWait(t *testing.T) {
 		t.Fatalf("cancel timer_id = %v, want %q", got, timerID)
 	}
 }
+
+// ── graceful shutdown ───────────────────────────────────────────────────────
+
+type countingProvider struct {
+	*staticProvider
+	calls atomic.Int32
+}
+
+func (p *countingProvider) Complete(ctx context.Context, req *llm.CompletionRequest) (*llm.CompletionResponse, error) {
+	p.calls.Add(1)
+	return p.staticProvider.Complete(ctx, req)
+}
+
+func (p *countingProvider) CompleteStream(ctx context.Context, req *llm.CompletionRequest) (*llm.EventStream, error) {
+	p.calls.Add(1)
+	return p.staticProvider.CompleteStream(ctx, req)
+}
+
+// TestShutdownCancelsInFlightRound verifies Shutdown cancels a running round,
+// waits for its executor to exit, drops its late completion, and is idempotent.
+func TestShutdownCancelsInFlightRound(t *testing.T) {
+	prov := &blockingProvider{started: make(chan struct{}), release: make(chan struct{})}
+	w, ch, cancel := startBaseWorker(t, prov)
+	defer cancel()
+
+	ch.in <- event.New(event.TypeWorkerInput, "user", map[string]any{"text": "hello"})
+	select {
+	case <-prov.started:
+	case <-time.After(time.Second):
+		t.Fatal("round did not reach the provider")
+	}
+
+	shCtx, cancelShutdown := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancelShutdown()
+	if err := w.Shutdown(shCtx); err != nil {
+		t.Fatalf("Shutdown: %v", err)
+	}
+	close(prov.release)
+	time.Sleep(30 * time.Millisecond)
+	if got := len(ch.eventsOf(TypeReasonResponse)); got != 0 {
+		t.Fatalf("canceled round emitted %d reason.response events, want 0", got)
+	}
+	w.mu.Lock()
+	started, inbox, attempts := w.started, w.inbox, w.attempts
+	w.mu.Unlock()
+	if started || inbox != nil || attempts != nil {
+		t.Fatalf("after Shutdown: started=%v inbox=%v attempts=%d", started, inbox, len(attempts))
+	}
+	if err := w.Shutdown(context.Background()); err != nil {
+		t.Fatalf("second Shutdown: %v", err)
+	}
+}
+
+// TestShutdownDrainsAcceptedEventsWithoutStartingNewWork blocks the lazy
+// restore gate on the first delivery so a second event is already accepted in
+// the mailbox when Shutdown starts. A timed-out Shutdown must report an error
+// and leave the worker started; once the gate opens, retry completes and both
+// accepted events have been applied while no reasoning round starts.
+func TestShutdownDrainsAcceptedEventsWithoutStartingNewWork(t *testing.T) {
+	prov := &countingProvider{staticProvider: &staticProvider{}}
+	ch := newTestChannel()
+	restoreStarted := make(chan struct{})
+	releaseRestore := make(chan struct{})
+	var restoreOnce sync.Once
+
+	w := newTestWorker(prov, ch)
+	w.SetRestoreTrigger(func() error {
+		restoreOnce.Do(func() {
+			close(restoreStarted)
+			<-releaseRestore
+		})
+		return nil
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	withTestMailbox(w)
+	if err := w.Start(ctx); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+
+	ch.in <- event.New(event.TypeWorkerInput, "user", map[string]any{"text": "first"})
+	select {
+	case <-restoreStarted:
+	case <-time.After(time.Second):
+		t.Fatal("first delivery did not reach lazy restore")
+	}
+	ch.in <- event.New(event.TypeWorkerInput, "user", map[string]any{"text": "second"})
+	// Give the pump time to move the second event into the mailbox queue while
+	// the first delivery is still in flight (window one).
+	time.Sleep(40 * time.Millisecond)
+
+	timeoutCtx, cancelTimeout := context.WithTimeout(context.Background(), 60*time.Millisecond)
+	err := w.Shutdown(timeoutCtx)
+	cancelTimeout()
+	if err == nil {
+		t.Fatal("Shutdown should time out while a delivery is still in flight")
+	}
+	w.mu.Lock()
+	stillStarted := w.started
+	w.mu.Unlock()
+	if !stillStarted {
+		t.Fatal("timed-out Shutdown cleared started")
+	}
+
+	close(releaseRestore)
+	shCtx, cancelShutdown := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancelShutdown()
+	if err := w.Shutdown(shCtx); err != nil {
+		t.Fatalf("retry Shutdown: %v", err)
+	}
+
+	var foundFirst, foundSecond bool
+	for _, m := range w.Messages() {
+		for _, b := range m.Content {
+			if strings.Contains(b.Text, "first") {
+				foundFirst = true
+			}
+			if strings.Contains(b.Text, "second") {
+				foundSecond = true
+			}
+		}
+	}
+	if !foundFirst || !foundSecond {
+		t.Fatalf("drained transcript missing accepted events: first=%v second=%v", foundFirst, foundSecond)
+	}
+	if calls := prov.calls.Load(); calls != 0 {
+		t.Fatalf("Shutdown started %d reasoning round(s), want 0", calls)
+	}
+}
+
+func TestSnapshotRestoresUnhandledAndClampsUrgent(t *testing.T) {
+	w := NewWorker(Config{ID: "r1", Bus: newMockChannel()})
+	w.mu.Lock()
+	w.unhandledCount = 3
+	w.urgentCount = 5
+	w.mu.Unlock()
+	blob, err := w.Snapshot()
+	if err != nil {
+		t.Fatalf("Snapshot: %v", err)
+	}
+	fresh := NewWorker(Config{ID: "r1", Bus: newMockChannel()})
+	if err := fresh.Restore(blob); err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+	fresh.mu.Lock()
+	unhandled, urgent := fresh.unhandledCount, fresh.urgentCount
+	fresh.mu.Unlock()
+	if unhandled != 3 || urgent != 3 {
+		t.Fatalf("restored unhandled/urgent = %d/%d, want 3/3", unhandled, urgent)
+	}
+}

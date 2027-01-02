@@ -185,7 +185,7 @@ func (s *Controller) spawn(ctx context.Context, spec worker.SpawnSpec) error {
 	s.mu.Lock()
 	if s.findLocked(spec.ID()) != nil {
 		s.mu.Unlock()
-		_ = w.Stop()
+		_ = w.Shutdown(context.Background())
 		_ = ch.Close()
 		return fmt.Errorf("lifecycle: worker %s already exists", spec.ID())
 	}
@@ -249,7 +249,7 @@ func (s *Controller) restoreAndRunLocked(ctx context.Context, spec worker.SpawnS
 	s.mu.Lock()
 	if s.findLocked(spec.ID()) != nil {
 		s.mu.Unlock()
-		_ = w.Stop()
+		_ = w.Shutdown(context.Background())
 		_ = ch.Close()
 		return fmt.Errorf("lifecycle: worker %s already exists", spec.ID())
 	}
@@ -312,8 +312,8 @@ func (s *Controller) suspendLocked(id string) error {
 	if err != nil {
 		return fmt.Errorf("lifecycle: snapshot %s: %w", id, err)
 	}
-	if err := w.Stop(); err != nil {
-		return fmt.Errorf("lifecycle: stop %s: %w", id, err)
+	if err := w.Shutdown(context.Background()); err != nil {
+		return fmt.Errorf("lifecycle: shutdown %s: %w", id, err)
 	}
 	if ch != nil {
 		_ = ch.Close()
@@ -482,8 +482,8 @@ func (s *Controller) destroyLocked(id string) error {
 	s.mu.Unlock()
 
 	if w != nil {
-		if err := w.Stop(); err != nil {
-			return fmt.Errorf("lifecycle: stop %s: %w", id, err)
+		if err := w.Shutdown(context.Background()); err != nil {
+			return fmt.Errorf("lifecycle: shutdown %s: %w", id, err)
 		}
 	}
 	if ch != nil {
@@ -868,7 +868,7 @@ func (s *Controller) StopAll() {
 	s.mu.Unlock()
 	for _, w := range workers {
 		log.Printf("[lifecycle] stopping worker %s", w.ID())
-		_ = w.Stop()
+		_ = w.Shutdown(context.Background())
 	}
 }
 

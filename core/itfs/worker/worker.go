@@ -24,8 +24,17 @@ type Worker interface {
 type ManagedWorker interface {
 	Worker
 
-	// Stop terminates the Worker and releases resources.
+	// Stop terminates the Worker and releases resources. It is kept for
+	// callers that do not need a timeout-bounded graceful shutdown; lifecycle
+	// transitions should call Shutdown(ctx) instead.
 	Stop() error
+
+	// Shutdown performs the activation's graceful shutdown: stop accepting
+	// inbound, cancel and wait for tracked outbound work, drain accepted
+	// deliveries, close the mailbox and release activation-local references.
+	// It returns ctx.Err() or another error when the worker could not stop in
+	// time; callers must not treat the worker as stopped in that case.
+	Shutdown(ctx context.Context) error
 
 	// Snapshot captures the worker's current execution state as an opaque blob.
 	// The blob may be persisted and later passed to Restore to resume the

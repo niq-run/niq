@@ -1,6 +1,9 @@
 package baseworker
 
-import "context"
+import (
+	"context"
+	"sync"
+)
 
 // Durable-change signalling: how a worker tells the layer that owns its
 // persistence "state worth keeping changed — snapshot me".
@@ -59,10 +62,22 @@ func (w *BaseWorker) NotifyDurableChange() {
 // installed. The embedding worker calls it from its own Start with the same
 // context that governs its event loop, so both stop together.
 func (w *BaseWorker) StartDurableLoop(ctx context.Context) {
+	w.StartDurableLoopTracked(ctx, nil)
+}
+
+// StartDurableLoopTracked is StartDurableLoop with optional WaitGroup
+// accounting so callers can wait for the loop to exit during shutdown.
+func (w *BaseWorker) StartDurableLoopTracked(ctx context.Context, wg *sync.WaitGroup) {
 	if w.durability == nil || w.durability.onChange == nil {
 		return
 	}
+	if wg != nil {
+		wg.Add(1)
+	}
 	go func() {
+		if wg != nil {
+			defer wg.Done()
+		}
 		for {
 			select {
 			case <-w.durability.ch:

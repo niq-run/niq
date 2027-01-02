@@ -34,6 +34,10 @@ const DefaultInternalReserve = 8
 // ErrClosed is returned by SubmitInternal after the mailbox has closed.
 var ErrClosed = errors.New("mailbox: closed")
 
+// ErrInboundClosed is returned by SubmitInternal after inbound has been closed
+// for draining.
+var ErrInboundClosed = errors.New("mailbox: inbound closed")
+
 // ErrConfigUnavailable reports that no declaration patcher was wired, so
 // Subscribe cannot persist the runtime subscription list. It is the shared
 // contract error from core/itfs/worker, re-exported for mailbox callers.
@@ -79,6 +83,8 @@ type Mailbox struct {
 	out   chan worker.Delivery
 
 	stopCh      chan struct{}
+	inboundCh   chan struct{}
+	inboundOnce sync.Once
 	stopOnce    sync.Once
 	closeChOnce sync.Once
 	closeErr    error
@@ -88,15 +94,16 @@ type Mailbox struct {
 	wg          sync.WaitGroup
 	recvCancel  context.CancelFunc
 
-	mu           sync.Mutex
-	closed       bool
-	consumed     bool
-	consumerDone <-chan struct{}
-	queue        []queuedEvent
-	inFlight     bool
-	inFlightSeq  uint64
-	nextSeq      uint64
-	subscribe    []event.EventPattern
+	mu            sync.Mutex
+	closed        bool
+	inboundClosed bool
+	consumed      bool
+	consumerDone  <-chan struct{}
+	queue         []queuedEvent
+	inFlight      bool
+	inFlightSeq   uint64
+	nextSeq       uint64
+	subscribe     []event.EventPattern
 
 	droppedExpired atomic.Uint64
 	droppedFull    atomic.Uint64
@@ -155,6 +162,7 @@ func New(cfg Config) (*Mailbox, error) {
 		rawCh:           rawCh,
 		out:             make(chan worker.Delivery),
 		stopCh:          make(chan struct{}),
+		inboundCh:       make(chan struct{}),
 		wake:            make(chan struct{}, 1),
 		ackWake:         make(chan struct{}, 1),
 		stateCh:         make(chan struct{}),
@@ -266,6 +274,10 @@ func (m *Mailbox) SubmitInternal(ctx context.Context, evt worker.InternalEvent) 
 			m.mu.Unlock()
 			return ErrClosed
 		}
+		if m.inboundClosed {
+			m.mu.Unlock()
+			return ErrInboundClosed
+		}
 		inFlight := 0
 		if m.inFlight {
 			inFlight = 1
@@ -309,6 +321,51 @@ func (m *Mailbox) notifyLocked() {
 	m.stateCh = make(chan struct{})
 }
 
+// CloseInbound stops accepting new external and internal events while keeping
+// accepted deliveries in the queue for draining. It does not close the delivery
+// stream: deliver exits naturally once inbound is closed, the queue is empty
+// and no delivery is in flight.
+func (m *Mailbox) CloseInbound() {
+	m.mu.Lock()
+	if m.inboundClosed {
+		m.mu.Unlock()
+		return
+	}
+	m.inboundClosed = true
+	m.notifyLocked()
+	m.mu.Unlock()
+	m.inboundOnce.Do(func() { close(m.inboundCh) })
+	m.signalWake()
+}
+
+// Drain waits until inbound is closed, all accepted events have been
+// acknowledged and no delivery is in flight.
+func (m *Mailbox) Drain(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	for {
+		m.mu.Lock()
+		if m.closed {
+			m.mu.Unlock()
+			return ErrClosed
+		}
+		if m.inboundClosed && !m.inFlight && len(m.queue) == 0 {
+			m.mu.Unlock()
+			return nil
+		}
+		ch := m.stateCh
+		m.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-m.stopCh:
+			return ErrClosed
+		case <-ch:
+		}
+	}
+}
+
 // Close stops the pump and delivery loop, closes the injected channel and
 // closes the delivery stream. It is idempotent.
 func (m *Mailbox) Close() error {
@@ -321,8 +378,10 @@ func (m *Mailbox) Close() error {
 func (m *Mailbox) stop() {
 	m.mu.Lock()
 	m.closed = true
+	m.inboundClosed = true
 	m.notifyLocked()
 	m.mu.Unlock()
+	m.inboundOnce.Do(func() { close(m.inboundCh) })
 	m.stopOnce.Do(func() {
 		m.recvCancel()
 		close(m.stopCh)
@@ -336,6 +395,8 @@ func (m *Mailbox) pump() {
 	for {
 		select {
 		case <-m.stopCh:
+			return
+		case <-m.inboundCh:
 			return
 		case evt, ok := <-m.rawCh:
 			if !ok {
@@ -355,7 +416,7 @@ func (m *Mailbox) accept(evt event.Event) {
 	}
 
 	m.mu.Lock()
-	if m.closed {
+	if m.closed || m.inboundClosed {
 		m.mu.Unlock()
 		return
 	}
@@ -380,18 +441,18 @@ func (m *Mailbox) deliver() {
 	defer close(m.out)
 	for {
 		m.mu.Lock()
-		for !m.closed && (m.inFlight || len(m.queue) == 0) {
+		if m.closed || (m.inboundClosed && !m.inFlight && len(m.queue) == 0) {
+			m.mu.Unlock()
+			return
+		}
+		if m.inFlight || len(m.queue) == 0 {
 			m.mu.Unlock()
 			select {
 			case <-m.stopCh:
 				return
 			case <-m.wake:
 			}
-			m.mu.Lock()
-		}
-		if m.closed {
-			m.mu.Unlock()
-			return
+			continue
 		}
 		item := m.queue[0]
 		m.queue = m.queue[1:]
@@ -436,7 +497,15 @@ func (m *Mailbox) reject(evt event.Event) {
 	if evt.RequestId == "" || evt.WorkerId == "" {
 		return
 	}
+	m.mu.Lock()
+	if m.closed || m.inboundClosed {
+		m.mu.Unlock()
+		return
+	}
+	m.wg.Add(1)
+	m.mu.Unlock()
 	go func() {
+		defer m.wg.Done()
 		ctx, cancel := context.WithTimeout(context.Background(), m.rejectTimeout)
 		defer cancel()
 		reply := event.New(event.TypeRequestRejected, m.workerID, map[string]any{

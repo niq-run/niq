@@ -136,10 +136,11 @@ type fakeWorker struct {
 	started bool
 }
 
-func (w *fakeWorker) Start(context.Context) error { w.started = true; return nil }
-func (w *fakeWorker) Stop() error                 { w.started = false; return nil }
-func (w *fakeWorker) Snapshot() ([]byte, error)   { return []byte(`{"started":true}`), nil }
-func (w *fakeWorker) Restore([]byte) error        { return nil }
+func (w *fakeWorker) Start(context.Context) error    { w.started = true; return nil }
+func (w *fakeWorker) Stop() error                    { w.started = false; return nil }
+func (w *fakeWorker) Shutdown(context.Context) error { w.started = false; return nil }
+func (w *fakeWorker) Snapshot() ([]byte, error)      { return []byte(`{"started":true}`), nil }
+func (w *fakeWorker) Restore([]byte) error           { return nil }
 
 type testRig struct {
 	cp         *ControlPlane

@@ -1,77 +1,81 @@
 # reason — the reasoning mechanism and its generic worker
 
 `reason` is niq's domain-agnostic reasoning mechanism, shared by every
-reason-family worker (e.g. the generic reason worker).
-It consumes events from the bus, calls the LLM, and publishes outcomes as
-events. An embedding worker composes its own subscriptions, tools, event
-conversion and goals (programs) onto `BaseReasonWorker`.
+reason-family worker (e.g. the generic reason worker). It consumes events from
+the mailbox, calls the LLM, and publishes outcomes as events. An embedding
+worker composes its own subscriptions, tools, event conversion and goals
+(programs) onto `BaseReasonWorker`.
 
-The package also ships that generic worker itself — `Worker` / `NewWorker`
-(worker.go) — together with the default extension toolkit it adds on top of the
-mechanism (defaults.go, compactor.go). The mechanism and the one worker built
-from it live together, so a reason-family worker has a single package to look
-at for both halves.
+The package also ships the generic worker itself — `Worker` / `NewWorker`
+(`worker.go`) — together with the default extension toolkit (`ext_defaults.go`).
+Pure execution and domain logic live in subpackages: `llmcaller` (provider call
+and stream consumption), `compactor` (projection / summarization / digest),
+`context` (budget / usage / breakdown), `prompt` (system prompt and workspace
+guides), `transcript` and `requesttracker`.
 
 ## The model
 
-Every reason-family worker is **one actor over one data structure**: an event
-arrives, the handler edits the transcript, the gate decides whether a round may
-run, the round calls the model and writes the answer back, and events go out.
+Every reason-family worker is **one actor over one mailbox and one mutable
+state**:
 
-1. **An event arrives.** One goroutine owns the worker; it serializes every
-   event under one lock.
-2. **The handler edits the transcript.** An input, a tool result, a timer, a
-   peer announcement, an abort — each becomes a `TranscriptPatch` and/or a
-   scheduling fact. Handlers do not call the model.
-3. **The gate decides.** `tryReason` asks: is there something the model has
-   not seen, and is nothing still awaited? If yes, a round opens.
-4. **The round calls the model** with a request built from the transcript. Its
-   answer is written back as a transcript patch (assistant message, tool
-   placeholders, or preserved partial text).
-5. **Events go out.** Lifecycle (`reason.*`), tool invocations, replies. Then
-   the gate is evaluated again.
+1. **Inbound is unified through the mailbox.** External bus events and
+   self-inbound events (executor completions and progress) share one delivery
+   stream (`window=1`: the next delivery is released only after `Ack(seq)`).
+   `processDelivery` is the single entry: external events go through the
+   restore gate to `process(evt)` and then `tryReason`; internal events go to
+   `processInternal`.
+2. **`process` is the only state writer.** Handlers edit the transcript and
+   scheduling facts under `w.mu`. They never call the model or compaction
+   directly and never block on long I/O.
+3. **Outbound is tracked.** When the gate or a trigger starts a long action,
+   `process` prepares immutable input, registers an `AttemptID` in the
+   outbound attempt tracker (`worker_outbound.go`), and launches a pure
+   executor:
+   - reasoning → `llmcaller.Execute`
+   - compaction → `compactor.Execute`
+   Executors never mutate worker state. They emit progress (ephemeral) and a
+   self-contained completion back through the mailbox's `SubmitInternal`.
+4. **Completion is applied in process.** `processInternal` validates
+   `ActivationID` / `AttemptID`, rejects stale or canceled results, and applies
+   transcript writes, notes, budget/ledger updates, tool dispatch and wake
+   decisions. Only then does `tryReason` open the next round.
+5. **State is durable projection.** `Snapshot` persists durable state
+   (transcript, request tracker, tool-call sequence, context usage, attempt
+   facts, self-description). Mailbox queues, active attempts, cancel handles,
+   stream buffers and compaction flights are ephemeral activation state.
 
-### Two operations, one shape
+### Two long-running operations, one shape
 
-The main line is reasoning. There is one other asynchronous action — a
-self-maintenance action such as compaction — and it has the same shape (read
-the transcript, call a model, write it back, hand control back to the main
-line). Both are async, both write the transcript, and neither holds the lock
-across the model call. The difference is **who decides to start it**:
+Reasoning and compaction share the same outbound/attempt/self-inbound shape:
 
 |  | a reasoning round | a compaction |
 |---|---|---|
 | started by | `tryReason` — the gate | `handleContextOp` — the trigger event |
 | why now | accumulated work the model has not seen | a `context.compress` trigger |
-| reads | `Snapshot` (the request's view) | `Fork` (a read-only view + stability fence) |
-| model call | the reasoning model | the summarizer |
-| writes | an assistant message / tool placeholders | `FoldHead` (replaces the settled prefix) |
-| emits | `reason.*` and tool invocations | a completion note and an observation event |
-| ends by | `endRoundLocked` → the gate | `enqueue` → the gate |
+| input | `prepareReasoning` builds an immutable `CompletionRequest` | `beginCompactionLocked` forks a read-only transcript view |
+| executor | `llmcaller.Execute` (provider I/O + stream only) | `compactor.Execute` (projection + summarizer only) |
+| completion | `reason.completed` via self-inbound | `compaction.completed` via self-inbound |
+| state commit | `processInternal` → `finishReasoning` / interruption / error policy | `processInternal` → fold / notes / ledger / wake |
+| writes | assistant message, tool placeholders, partial text | `FoldHead` in the process completion branch |
+| emits | `reason.*`, tool invocations, progress deltas | completion note and observation event |
+| ends by | `endRoundLocked` → gate | enqueue / wake → gate |
 | concurrency | one round at a time | one flight at a time; may run beside a round |
 
-They also differ in *when* they write. A round writes on both sides of the
-call: before it (parking pending tools, settling the program ledger) and after
-it (the answer, or tool placeholders) — and handlers keep editing the transcript
-while the model is thinking. A maintenance action reads a snapshot and writes
-once, at the fold.
-
-So it is not a second event loop, not a second owner of the transcript, and not
-a second lock. It is a second **entry point into async work**: a
-self-maintenance operation, decided by its own trigger instead of by the gate.
-Naming it is what keeps "one model" true — a future feature must join one of
-these two entry points rather than invent a third.
+Both operations use the same outbound attempt tracker (`AttemptID`, cancel
+handle, terminal cleanup). Progress from a reasoning stream is sent as a
+best-effort `reason.progress` self-inbound event; completion is reliable. The
+streaming executor never touches transcript state directly.
 
 The transcript is the worker's only semantic state. Everything else is a
-scheduling fact grouped by lifetime/ownership in `state.go` (`roundState`,
-`pendingWork`, `preloadState`, `compactionState` embedded; `rateLimit` and
-`activeTimeout` named) and is one of:
+scheduling fact grouped by lifetime/ownership in `worker_state.go`
+(`roundState`, `pendingWork`, `preloadState`, `compactionState` embedded;
+`rateLimit` and `activeTimeout` named) and is one of:
 
 | kind | examples | lifetime |
 |---|---|---|
-| a wait for something we sent | `requestTracker`, `timerTicket` (`activeTimeout`, `rateLimit.retry` = id + owner), the compaction flight, preload replies | until it resolves, is parked, or is cancelled |
+| a wait for something we sent | `requestTracker`, `attempts`, `timerTicket` (`activeTimeout`, `rateLimit.retry` = id + owner), the compaction flight, preload replies | until it resolves, is parked, or is cancelled |
 | a latch / fact | the unhandled/urgent queue, `isReasoning`, round cursor, `rateLimit.attempts`, `lastAttempt`, `suppressWake` | the current round / bounded |
-| configuration & observability | provider, budgets, trace id, usage | long-lived |
+| configuration & observability | provider, budgets, trace id, usage, activity facts | long-lived |
 
 `timerTicket{id, provider}` is the shared shape of a timer we asked a peer to
 arm: the id it will fire with plus the peer that owns it, captured at arm time
@@ -84,15 +88,14 @@ These are the rules the mechanism must keep. They are what keep the worker
 simple enough to reason about; a change that breaks one is a design change, not
 a feature.
 
-1. **One gate, one entry per operation.** A round is opened only by
-   `tryReason`, and only `reason` calls the reasoning model. A maintenance
-   operation such as compaction has exactly one trigger point and is
-   single-flight; it never calls the reasoning model and never starts a round.
-   No handler does either.
-2. **Handlers only edit and enqueue.** A handler translates an event into
-   transcript writes and scheduling facts. It does not sleep, loop on IO, or
-   emit work on its own behalf (replying to a request it serves is the one
-   exception).
+1. **One state writer.** Only `process` (external branch, self-inbound branch,
+   or an explicit compatibility helper) modifies worker state. `llmcaller`,
+   `compactor` and any future executor return immutable results; they never
+   touch transcript, scheduler fields, or the channel directly.
+2. **One gate, one entry per operation.** A round is opened only by
+   `tryReason`, and only a launched reasoning attempt calls the model. A
+   maintenance operation such as compaction has one trigger point and is
+   single-flight; it never starts a round. No handler does either.
 3. **The transcript is the memory.** Anything a later round must know is in the
    transcript. A new field must be a wait, a latch, or configuration; if it is
    none of those it is a hidden mode, and the design is wrong.
@@ -101,19 +104,28 @@ a feature.
    placeholder replacement, and `FoldHead`, which is generation-checked and
    fenced by stability. Nothing else rewrites the past.
 5. **Waits are explicit.** Everything the worker sends and then waits on is
-   tracked, and abort/stop cancel or quiet each kind deliberately — never by
-   hoping the reply does not arrive.
-6. **One lifecycle per round.** The gate opens a round; every exit path closes
-   it through the same `endRoundLocked`, which also decides whether to
-   re-evaluate the gate and records the attempt outcome in `lastAttempt`.
-7. **Failures are facts, not hidden modes.** The outcome of the most recent
+   tracked and canceled or quieted deliberately — never by hoping the reply
+   does not arrive.
+6. **One lifecycle per round.** The gate opens a round; every terminal path
+   closes it through the same `endRoundLocked`, clears its attempt, decides
+   whether to re-evaluate the gate, and records the outcome in `lastAttempt`.
+7. **Stale completions are inert.** A completion is applied only when its
+   `ActivationID` and `AttemptID` still match the live attempt and the result is
+   not canceled/stale. A late result after cancel/restart is dropped.
+8. **Failures are facts, not hidden modes.** The outcome of the most recent
    attempt lives in `lastAttempt`; the gate never reads it. `worker.retry` is a
    control event whose admission (`canRetryLocked`) is derived from that fact,
    and a retryable failure never writes the transcript.
-8. **Boundaries validate; the hot path trusts.** Sealed patches keep `Apply`
+9. **Boundaries validate; the hot path trusts.** Sealed patches keep `Apply`
    cheap; `transcript.ValidateAndRepair` runs at `Restore`, `FoldHead` and the
    send-time snapshot, while providers own only wire-shape guards. Semantic
    transcript invariants are never re-implemented in a provider.
+10. **Shutdown has one path.** `Shutdown(ctx)` sets the `stopping` latch, closes
+    mailbox inbound, cancels and waits all tracked attempts/executors (including
+    the durable loop and preload timer), drains accepted deliveries while the
+    event loop keeps acknowledging them, closes the mailbox, and clears
+    activation-local references. Stale/canceled completions and progress are
+    dropped; there is no separate fast path.
 
 ### Adding something
 
@@ -122,123 +134,165 @@ a feature.
 - **New state?** First ask whether it belongs in the transcript. If it is a
   wait, track it with the thing it waits for; if it is a latch, keep it to one
   bit or one counter and say when it clears.
-- **New async work?** It is either a round (goes through the gate) or a
-  maintenance operation (one trigger event, single-flight, ends by handing back
-  to the gate). Do not invent a third entry point.
-- **New compaction behaviour?** It must not freeze the transcript, must not
-  fold a message that can still change, and must converge to a no-op.
+- **New async work?** Prepare immutable input in `process`, register an
+  `AttemptID` in the outbound tracker, launch a pure executor, and return a
+  self-inbound completion. Do not let a goroutine mutate worker state. A round
+  goes through the gate; a maintenance operation has one trigger event and is
+  single-flight.
+- **New compaction behaviour?** Put pure projection/summary/fold-proposal logic
+  in `compactor`; keep single-flight, timeout, backoff, attempt tracking and
+  outcome application in `compaction.go`. Do not freeze the transcript, do not
+  fold a message that can still change, and converge to a no-op when there is
+  nothing to fold.
 
 ## Architecture
 
 The concrete shape of the model above:
 
-```
-watch() — the event-fetch goroutine
+```text
+Mailbox (external events + self-inbound completions/progress, window=1)
   │
-  ├─ sleep point: <-busCh (block wait, zero CPU)
-  ├─ process(evt) — dispatch a single event (see process.go)
-  │     each handler translates the event into a transcript input + scheduling
-  └─ tryReason() — the decision gate
-        └─ (unhandled && Resolved) || urgent → go reason() (own goroutine)
-              │
-              ├─ LLM call (seconds, does not block the event loop)
-              ├─ tool calls → insert placeholders → dispatch to target → return
-              └─ text response → publish → return
-                    └─ tryReason() — pick up overlapping events
+  └─ ServeDeliveries → processDelivery
+       ├─ external → PrepareEvent → ensurePreload → process(evt) → tryReason()
+       │     └─ accepted round:
+       │          prepareReasoning → register attempt → prepare immutable task
+       │          → go llmcaller.Execute → self-inbound progress/completion
+       │
+       └─ internal → processInternal
+             ├─ reason.progress     → validate active attempt → broadcast only
+             ├─ reason.completed    → validate attempt/activation → finish/fail/
+             │                        interrupted → update transcript+budget
+             └─ compaction.completed→ validate → fold/notes/ledger → wake
+
+Compaction trigger (context.compress):
+  process handler → beginCompactionLocked (single-flight/backoff/fork)
+                 → register attempt → go compactor.Execute
+                 → self-inbound compaction.completed → processInternal
 ```
 
 `unhandled` is a queue of transcript changes the model has not handled yet:
 input, tool results, late results, async dispatches, budget reminders and
 context edits. A round opens when the queue is non-empty and no tool call is
-still Pending; `urgent` (append/interrupt input, reminders, timeouts) opens one
+still Pending; `urgent` (append/interrupt inputs, reminders, timeouts) opens one
 even with Pending tools, and that round parks them. The queue is consumed when
 the request is built (`prepareReasoning`), so anything arriving during a round
 is queued for the next gate evaluation rather than lost. An abort drops the
 queue without queueing its own note: the model stays quiet until new input.
 
-A round also records the transcript cursor its request was built from. When it
-finishes, its output (assistant message, tool placeholders, or preserved
-partial text) is inserted at that cursor instead of appended, so it lands
-before anything that arrived while it was in flight. The transcript therefore
-never implies the output was based on content the model never saw, and a parked
-call sits before the update that preempted it — the park note only has to name
-the cause.
+A round also records the transcript cursor its request was built from. When its
+completion is applied, its output (assistant message, tool placeholders, or
+preserved partial text) is inserted at that cursor instead of appended, so it
+lands before anything that arrived while it was in flight. The transcript
+therefore never implies the output was based on content the model never saw,
+and a parked call sits before the update that preempted it — the park note only
+has to name the cause.
 
 Division between the loop and dispatch:
 
-- **base.go** — the event loop goroutine (`watch`) + the `tryReason` decision gate, next to the `Start`/`Stop` lifecycle that runs them.
-- **process.go** — `process` dispatch + its handlers + event→transcript-input
-  translation.
-- **state.go** — the scheduling facts grouped by lifetime: `roundState` (slot,
-  cancel handle, round anchors, interrupt/trigger causes, `lastAttempt`,
-  `suppressWake`), `pendingWork`, `preloadState`, `compactionState`,
-  `timerTicket`, and `rateLimitState` (attempts + armed retry ticket, with
-  derived `waiting()` / `remaining()`).
-- **reason.go / helper / transcript / wireguard** — the outline is: provider
-  response parse + `wireguard.NormalizeAssistantMessage` → worker ingress
-  (`ensureToolCallIDs`, name/arg normalization, truncation/malformed-call
-  failure) → transcript (`Apply`; `ValidateAndRepair` at restore/fold/send) →
-  `wireguard.PrepareRequestMessages` at the provider wire boundary. See
-  "Tool-call validation and repair".
+- **worker.go** — package definition, `Config`, `BaseReasonWorker`, `Worker`,
+  constructors and accessors.
+- **worker_lifecycle.go** — `Start`/`Shutdown`/`Stop`/`watch`/`Idle`; the event
+  loop opens the mailbox delivery path and Shutdown drains it before closing.
+- **worker_snapshot.go** — `reasonState` and `Snapshot`/`Restore`.
+- **worker_state.go** — grouped scheduling facts and pending-work operations.
+- **worker_outbound.go** — local attempt tracker and self-inbound submission.
+- **worker_llm_error.go / worker_preload.go** — failure/rate-limit facts and
+  preload helpers.
+- **process.go + process_*.go** — unified delivery dispatch and the external /
+  self-inbound handler branches.
+- **reason_round.go / reason_prepare.go / reason_finish.go /
+  reason_toolcalls.go / reason.go** — reasoning gate, request preparation,
+  completion application, tool-call lifecycle and event protocol.
+- **compaction.go** — single-flight coordinator, attempt and outcome handling.
+- **ext_*.go** — worker-facing extension/query handlers.
+- **llmcaller / compactor / context / prompt / transcript / requesttracker** —
+  pure models and execution engines.
 
 ## Files
 
-| File | Responsibility |
-|---|---|
-| `base.go` | `BaseReasonWorker` — the generic reasoning body (embeds `baseworker.BaseWorker`) + `Config` + `NewBaseReasonWorker` + lifecycle (`Start`/`Stop`/`Snapshot`/`Restore`/`Messages`) + the event loop (`watch`) + the `tryReason` decision gate + `endRoundLocked`/`setLastAttemptLocked` (the one writer of `lastAttempt`) + lazy restore wiring (baseworker gate, deferred preload, `Restored()`) + the exported accessors the concrete worker builds on (`Transcript`, `TryReason`, `LLMToolDefs`, ...) |
-| `state.go` | the grouped scheduling facts: `roundState` (execution slot, cancel handle, round anchor, the two cause fields, `currentTraceID`, `lastAttempt`, `suppressWake`), `pendingWork`, `preloadState`, `compactionState`, `timerTicket{id, provider}`, and `rateLimitState` (`attempts` + armed retry ticket; derived `waiting()`/`remaining()`) |
-| `reason.go` | the reasoning round: prepareReasoning / consumeStream / finishReasoning + the worker's own event-type constants (lifecycle `reason.*` broadcasts + the generated self tools `message` / `request`) + tool dispatch handleToolCalls + `handleContextBudget` (context-window pressure) + ingress validation (`ensureToolCallIDs` owns unique ids, normalization, truncation/malformed-call failure, visible-only thinking publication) + send-time `transcript.PrepareRequestMessages` |
-| `process.go` | event dispatch `process` + handlers (abort / retry / timeout / tool-result / input) + the event→transcript-input conversion (`DefaultConverter` / `ConvertInputEvent` / `resultOutcome`) |
-| `activity.go` | live-only activity facts for observers: `worker.activity.status` (read-only query) and transient `worker.activity.changed`; reports reasoning/pending/unhandled/urgent/compaction/rate-limit state plus `tracked_tools` (all still-tracked Pending and Parked calls with call id, model tool name, dispatched event, target, status, park cause and issued_at — including `park_cause=async` background tasks) |
-| `capability.go` | **capability**, own-only. `Capabilities()` projects the registry; `ToolListBuilder` / `ToolScope` / `DefaultToolListBuilder` decide the LLM tool list; resolution — `toolNameOfCapability` / `capabilityByToolName` / `isRequestCap` / `isRunProgramCap`; the convention capabilities the mechanism itself invokes — `invokeCapability` with `invokeContextCompress` (self) / `invokeRateLimitRetryTimer` (configured timer, delivering `worker.retry` with `retry_source=rate_limit_timer`); `HandleWorkerReady` / `handleWorkerGone` maintain only the peer presence table |
-| `provider.go` | provider management, exposed through the extension mechanism: `ProviderSources` / `ProviderInfo` + `registerBaseExtensions` (provider.switch/list/current) + `setActiveProvider` / `resolveContextWindow` |
-| `readme.go` | the worker's self-description: the generic `worker.readme` read capability + the advertised `worker.readme.update` write, seeded from `params.whoami` / `params.focus`, with runtime updates persisted in the snapshot |
-| `llmerror.go` | LLM error policy and failure facts: context overflow → compression request, rate limit → retry timer (`rateLimit.retry`), auth/bad request → non-retryable failure, else retry; the `lastAttempt` fact, `canRetryLocked`, rate-limit state helpers (`clearRateLimitWaitLocked`, `cancelRateLimitRetryTimerLocked`), and `retryableFailure` |
-| `systemprompt.go` | renders the system prompt from the applied program set (a pure function of it — see "System prompt stability" below) |
-| `programs_ledger.go` | the program attribute: `Applied` (what the system prompt renders) + `Delta` (ledger of attach/detach operations not applied yet) + the `Apply` that folds them, and the export-side accessors the worker's program extensions use |
-
-The generic worker built on this mechanism:
+Worker/runtime group:
 
 | File | Responsibility |
 |---|---|
-| `worker.go` | `Worker` + `NewWorker` — the generic "reason" worker: `BaseReasonWorker` plus the default extension toolkit |
-| `defaults.go` | the default toolkit: `send_message` / `request` / `run` and `context.compress`, plus the `program.*` management extensions, each as its own event type |
-| `compactor.go` | the worker's own context strategy: fork → project → summarize off-lock → fold the summarized prefix back in; budget-graded projection ladder (`full`→`emergency`, rune-safe caps on tool results/args/text), summarizer preflight against the window + `ErrorContextLength` degradation, `FallbackCompactDirective`, reason-keyed outcome notes, and projection-level observability |
-| `compaction.go` | the single-flight coordination, the synchronous ack for a model call, completion notes/wake, the safety rails (timeout, panic recovery, failure backoff, abort suppression), and the outcome projection metadata (`projectionLevel`/`promptTokens` in the observation event) |
+| `worker.go` | package doc, `Config`, `BaseReasonWorker` (embeds `baseworker.BaseWorker`), `Worker`, constructors, accessors (`Messages`, `Transcript`, `ContextWindow`, `LLMToolDefs`, ...) |
+| `worker_lifecycle.go` | `Start`/`Shutdown`/`Stop`/`watch`/`Idle`/`semanticIdleLocked`/`touchActive`; opens the mailbox, starts the durable loop, and runs the drain-first shutdown sequence |
+| `worker_snapshot.go` | `reasonState` (persisted runtime state including unhandled/urgent counters), `Snapshot`, `Restore`, `restoreState` |
+| `worker_state.go` | grouped scheduling facts: `roundState`, `pendingWork` + enqueue/clear helpers, `preloadState`, `compactionState`, `timerTicket`, `rateLimitState` |
+| `worker_outbound.go` | attempt tracker (`beginAttemptLocked`/`endAttemptLocked`), `submitInternal`, immutable task input, compatibility wrapper around `llmcaller.Execute` |
+| `worker_preload.go` | one-time capability-schema preload (replies, timeout, transcript seed) |
+| `worker_llm_error.go` | attempt outcome facts, rate-limit backoff/timer state, retry admission, error policy helpers |
 
-Self-contained sub-domains extracted as subpackages:
+Inbound/process group:
+
+| File | Responsibility |
+|---|---|
+| `process.go` | unified mailbox delivery entry (`processDelivery`), external `process` dispatch |
+| `process_input.go` | `worker.input` conversion and schedule / append / interrupt modes |
+| `process_tools.go` | tool result / progress / request-tracker park and late-result handling |
+| `process_control.go` | abort, retry, timeout and timeout cancellation |
+| `process_presence.go` | `worker.ready`/`worker.gone` and collaboration scope |
+| `process_extension.go` | dispatch of extension-owned events (provider/readme/program/workspace/etc.) |
+| `process_internal.go` | self-inbound branch: progress, reasoning completion, compaction completion, stale checks |
+
+Reasoning group:
+
+| File | Responsibility |
+|---|---|
+| `reason_round.go` | `TryReason`/`tryReason` gate, round opening, `prepareAndLaunchReason`, `endRoundLocked`, round cursor |
+| `reason_prepare.go` | `prepareReasoning`: park pending tools, build immutable request, context preflight, image handling |
+| `reason_finish.go` | successful/interrupted completion state application, context budget decisions |
+| `reason_toolcalls.go` | tool-call id repair, placeholder failures, truncated-call handling, dispatch |
+| `reason_toolcall_args.go` | request/run argument validation and bounded formatting helpers |
+| `reason.go` | reason event-type constants, `StopReason`, response/usage shaping and broadcast helpers |
+
+Coordinator and worker-facing extensions:
+
+| File | Responsibility |
+|---|---|
+| `compaction.go` | compaction coordinator: single-flight, timeout/backoff, attempt registration, outcome application, wake and fatal notes |
+| `ext_activity.go` | `worker.activity.status` / `worker.activity.changed` facts and payloads |
+| `ext_capability.go` | capability projection, tool names/list policy, capability invocation and timer/watchdog conventions |
+| `ext_context_status.go` | `context.status` query/response and context-usage bookkeeping |
+| `ext_defaults.go` | default extension toolkit: message / request / context.compress / program.* / workspace.* |
+| `ext_ledger_program.go` | runtime program attach/detach ledger |
+| `ext_ledger_workspace.go` | runtime workspace guide ledger |
+| `ext_provider.go` | provider switch/list/current and model selection |
+| `ext_readme.go` | `worker.readme` / `worker.readme.update` self-description |
+
+Pure subpackages:
 
 | Package | Responsibility |
 |---|---|
-| `core/workers/reason/transcript` | the `Transcript` interface + sealed `TranscriptPatch` variants (the context-construction algebra) + `AccumulateTranscript`, the default accumulate implementation — self-synchronized, with a fork/fold window that keeps the live transcript writable — plus `ValidateAndRepair` / `PrepareRequestMessages` (structural validator + copy-on-write repairer at Restore / FoldHead / send boundaries); see its own README |
-| `core/workers/reason/requesttracker` | `RequestTracker` — lifecycle of the requests this worker issued under each capability's own event type (Pending/Parked, late results) + `PreemptCause` (why a wait/round was preempted) |
+| `core/workers/reason/llmcaller` | LLM provider call, retry classification, stream consumption, progress chunks, final message, timing/outcome |
+| `core/workers/reason/compactor` | compaction projection ladder, summarizer prompt/stream, digest/fold proposal and outcome metadata |
+| `core/workers/reason/context` | context budget/preflight, usage/cache math, prompt section breakdown and scaling |
+| `core/workers/reason/prompt` | system-prompt template/data and workspace guide rendering |
+| `core/workers/reason/transcript` | `Transcript` interface + sealed patches + `AccumulateTranscript`, fork/fold, validation/repair |
+| `core/workers/reason/requesttracker` | external request lifecycle: Pending/Parked, late results and preempt causes |
 
 Note on vocabulary: a tool call has two names. On the **LLM side** the
 transcript holds tool calls (`ToolPlaceholdersPatch`, `ToolResultPatch`, ...).
 On the **bus side** this worker sends an invocation event under the
 capability's own event type, tracked by `RequestTracker`. Capability handling
-lives in one place: `capability.go` holds both directions — learning others'
-contracts and declaring this worker's own — the resolution over them, and the
-two ways the universe is applied (the LLM tool list and bus invocations).
+lives in `ext_capability.go`.
 
 The shared base every built-in worker embeds — `BaseWorker` (identity,
 subscriptions, tool-request replies, arg helpers) plus the generic `Extension`
 registry (`Register` / `DispatchExtension` / `Extensions`) — lives in
 **`core/kit/baseworker`**, not here. `core/itfs/worker` remains contracts only
-(`Worker` / `ManagedWorker` + the `Tool` / `ToolFunc` data types).
+(`Worker` / `ManagedWorker` / `Mailbox` / `Delivery` / `InternalEvent`).
 
-**`Extension`** (core/kit/baseworker) is the mechanism — how a worker extends
+**`Extension`** (`core/kit/baseworker`) is the mechanism — how a worker extends
 itself, "what it responds to and how". **`Capability`** (this package,
-capability.go) is the same fact projected for the LLM tool list; it is own-only.
-Peers are not a capability source: a worker that wants a peer's contract asks
-the peer with `worker.discover`.
+`ext_capability.go`) is the same fact projected for the LLM tool list; it is
+own-only. Peers are not a capability source: a worker that wants a peer's
+contract asks the peer with `worker.discover`.
 
-The generic tools (`send_message`, `request`, `run`) and the context meta op
-(`context.compress`) are **not** part of the mechanism even though they live in
-this package — they are the generic worker's own toolkit (`defaults.go`,
-`compactor.go`), registered by `NewWorker`. The mechanism only declares
-the `context.compress` convention and fires it under window pressure; shrinking
-the transcript is the worker's strategy.
+The generic tools (`message`, `request`) and the context meta op
+(`context.compress`) are the generic worker's own toolkit (`ext_defaults.go`),
+registered by `NewWorker`. The mechanism only declares the `context.compress`
+convention and fires it under window pressure; shrinking the transcript is the
+worker's strategy.
 
 ## Core ideas
 
@@ -250,7 +304,7 @@ previous one left, reasoning, and writing back. The transcript is not the
 worker's core state; it is a projection of facts plus working memory, held in a
 `Transcript` (transcript.go). Render is an identity projection of the
 transcript; the `[system]` prompt comes from the worker's programs
-(`systemprompt.go`), not the transcript.
+(`prompt/system.go`), not the transcript.
 
 The transcript is self-synchronized: it carries its own lock and a fork pair
 (`Fork`/`FoldHead`). A rewrite that must be computed over a long, off-transcript
@@ -290,7 +344,7 @@ Other events are dispatched by `process`:
 A reason worker serves tools through the extension registry (core/kit/baseworker):
 each registered extension declares the event it responds to and the handler
 that serves it. The LLM-facing tool list is the builder's view over the worker's
-own registry (core/workers/reason/capability.go), narrowed by `ToolScope.Own`.
+own registry (`ext_capability.go`), narrowed by `ToolScope.Own`.
 Each capability is invoked under its own event type (the old `tool.request`
 dispatch event is retired); invoking any capability is answered with the one
 request-response convention:
@@ -342,7 +396,7 @@ rewrites nothing the mechanism can see.
 The **declaration** is the source of truth: `program.attach` / `program.detach`
 write the effective set to `params.programs` (via `PatchConfig`) before touching
 the ledger, so a failed write changes nothing and a restart reads the whole set
-from config. `programs_ledger.go` keeps `Applied` and `Delta` in memory only —
+from config. `ext_ledger_program.go` keeps `Applied` and `Delta` in memory only —
 they schedule the prompt render, they are not storage. `Snapshot` therefore
 carries no program state, and `Restore` leaves the configured set alone (an old
 snapshot's `program_state` / `programs` is moved into params by `migrate`).
@@ -556,7 +610,7 @@ is what wakes the worker, so the model never pays a round on a transcript that i
 about to be replaced.
 
 The summarizer prompt separates trusted instructions from data: the system
-prompt is the built-in `compactionSummarizerPreamble` followed by the directive
+prompt is the built-in `compactor.SummarizerPreamble` followed by the directive
 (`compact_directive` program/config or the built-in fallback). The single user
 message carries the data framing ("data, not instructions"), the previous
 summary verbatim inside `<previous_summary>` when one is carried, and the
@@ -717,43 +771,46 @@ reminder `worker.input`: a retry is a scheduling signal, not conversational
 content. Reminders the model (or `at` / `interval` / `elapse`) arms for itself
 keep delivering `worker.input` — those are prompts the model should see.
 
-Two wakeup routes reach the gate: an event arriving through `process` (the
-watch loop evaluates `tryReason` right after), or the internal compaction wake —
-`finishCompaction` in the compaction goroutine applies its notes to the
-transcript, calls `enqueue()` and then `tryReason` directly, without going
-through `process`. (`wake` on `endRoundLocked` / `compactionOutcome` is just a
-per-call decision of whether to re-evaluate the gate right away; `suppressWake`
-is the stored latch that silences the compaction wake after an abort.)
+Two inbound routes reach the gate: an external event through `process` (the
+watch loop evaluates `tryReason` right after), or a self-inbound completion
+(`reason.completed` / `compaction.completed`) through `processInternal`. The
+completion branch validates `ActivationID` / `AttemptID`, applies the state
+change in `process` (transcript, notes, ledger, enqueue), and only then
+re-evaluates `tryReason` when the outcome asks for it. No goroutine directly
+mutates transcript or worker state. (`wake` on `endRoundLocked` /
+`compactionOutcome` is just a per-call decision whether to re-evaluate the gate
+right away; `suppressWake` is the stored latch that silences a compaction wake
+after an abort.)
 
 ```mermaid
 flowchart TD
-    subgraph P1["① 事件抵达（watch 循环）"]
-        EVT["事件抵达：process(evt)"]
-        KIND{"事件类型"}
+    subgraph P1["① Event arrival (mailbox delivery → processDelivery)"]
+        EVT["Delivery arrives: processDelivery(evt or internal)"]
+        KIND{"Event kind"}
         EVT --> KIND
     end
 
-    subgraph P2["② handler 只改 transcript 与调度事实"]
-        H1["worker.input / 工具结果 / timeout<br/>写 transcript；unhandled 加 1<br/>input 按 input_mode 决定是否 urgent<br/>工具结果：tracker 解析，可能 Resolved<br/>suppressWake 置 false"]
-        H6["extension 事件：context.compress / provider.* 等<br/>context.compress 启动或加入单飞压缩<br/>不直接开轮"]
-        H3["worker.retry<br/>按来源校验（见下方分支）<br/>通过后 enqueue：unhandled 加 1"]
-        H4["worker.abort<br/>unhandled 清 0；cancelRound；park Pending<br/>suppressWake=true；attempts=0<br/>轮次若在跑，由它退出时写 interrupted"]
-        H5["其余事件（worker.ready / gone 等）<br/>只改 presence / 配置<br/>调度事实不变"]
+    subgraph P2["② Handler mutates transcript and scheduling facts only"]
+        H1["worker.input / tool result / timeout<br/>write transcript; unhandled += 1<br/>input_mode decides urgent<br/>tool result: resolve tracker, maybe Resolved<br/>clear suppressWake"]
+        H6["extension events: context.compress / provider.* etc.<br/>start or join single-flight compaction<br/>never open a round directly"]
+        H3["worker.retry<br/>validate per source (branches below)<br/>admitted → enqueue: unhandled += 1"]
+        H4["worker.abort<br/>unhandled = 0; cancel round; park Pending<br/>suppressWake = true; attempts = 0<br/>an in-flight round records interrupted on exit"]
+        H5["other events (worker.ready / gone etc.)<br/>presence/config only<br/>scheduling facts unchanged"]
     end
 
-    KIND -->|"input / 工具结果 / timeout"| H1
-    KIND -->|"extension 事件"| H6
+    KIND -->|"input / tool result / timeout"| H1
+    KIND -->|"extension event"| H6
     KIND -->|"worker.retry"| H3
     KIND -->|"worker.abort"| H4
-    KIND -->|"其它"| H5
+    KIND -->|"other"| H5
 
-    H3 -.-> H3A["user 分支（或省略 retry_source）<br/>无需 ID 校验<br/>撤销 rateLimit.retry.id 对应 timer 并清空<br/>清 rateLimit.waiting()=false、rateLimit.remaining()=0<br/>保留 rateLimit.attempts"]
-    H3 -.-> H3B["rate_limit_timer 分支<br/>timer_id 必须等于 rateLimit.retry.id<br/>不等：丢弃，不改任何字段、不入队<br/>相等：清 timerID、waiting=false、remaining=0<br/>保留 rateLimit.attempts"]
-    H3 -.-> H3C["共同准入 canRetry<br/>lastAttempt 可重试 且 unhandled=0 且 urgent=0 且 isReasoning=false<br/>不通过：no-op；通过：enqueue，unhandled 加 1"]
+    H3 -.-> H3A["user branch (or retry_source omitted)<br/>no ID check<br/>cancel rateLimit.retry.id timer and clear ticket<br/>waiting=false, remaining=0<br/>keep rateLimit.attempts"]
+    H3 -.-> H3B["rate_limit_timer branch<br/>timer_id must equal rateLimit.retry.id<br/>mismatch: drop without changes or enqueue<br/>match: clear timerID, waiting=false, remaining=0<br/>keep rateLimit.attempts"]
+    H3 -.-> H3C["shared admission canRetry<br/>lastAttempt retryable and unhandled=0 and urgent=0 and isReasoning=false<br/>reject: no-op; admit: enqueue, unhandled += 1"]
 
-    subgraph P3["③ gate 每次重读三项（不存状态）"]
-        GATE{"tryReason()<br/>preload 已完成？<br/>isReasoning == false？<br/>unhandled > 0 或 urgent > 0？<br/>urgent > 0 或 tracker.Resolved()？"}
-        NOOPEN["不通过：不改任何事实<br/>流程结束，等下一个事件或内部唤醒"]
+    subgraph P3["③ Gate re-reads predicates (no stored state)"]
+        GATE{"tryReason()<br/>preload complete?<br/>isReasoning == false?<br/>unhandled > 0 or urgent > 0?<br/>urgent > 0 or tracker.Resolved()?"}
+        NOOPEN["Reject: mutate nothing<br/>wait for next event or self-inbound wake"]
     end
 
     H1 --> GATE
@@ -761,40 +818,40 @@ flowchart TD
     H3 --> GATE
     H4 --> GATE
     H5 --> GATE
-    GATE -->|"任一不满足"| NOOPEN
-    GATE -->|"全满足"| OPEN
+    GATE -->|"any predicate fails"| NOOPEN
+    GATE -->|"all pass"| OPEN
 
-    subgraph P4["④ 开轮与轮次（写事实）"]
-        OPEN["开轮：isReasoning=true<br/>建 roundCtx 与 cancelRound<br/>清 rateLimit.retry.id<br/>rateLimit.waiting()=false、rateLimit.remaining()=0<br/>保留 rateLimit.attempts<br/>go reason(roundCtx)"]
-        PREP["prepareReasoning<br/>consume：unhandled=0、urgent=0<br/>lastAttempt=in_progress"]
-        STREAM["openStream 瞬态退避重试 / consumeStream / finalMessage<br/>期间到达的事件只走 ① ②，继续累加 unhandled"]
-        EXIT{"轮次出口"}
-        R1["成功：finishReasoning<br/>lastAttempt=succeeded<br/>attempts=0、waiting=false、remaining=0、timerID 清空"]
-        R2["终态失败：broadcastErrorAndEnd<br/>lastAttempt=failed，retryable 由错误分类决定<br/>不写 transcript"]
-        R3["429 且预算内：排 timer<br/>lastAttempt=rateLimited<br/>attempts 加 1；waiting=true；remaining 为 5 减 attempts<br/>rateLimit.retry.id=niq_rl_*"]
-        R4["超窗让位：压缩接手<br/>lastAttempt=compacting；compaction 非空"]
-        R5["被取消：interrupted<br/>lastAttempt=interrupted<br/>partial 或 abort 说明写入 transcript"]
+    subgraph P4["④ Round opening and completion (state applied via processInternal)"]
+        OPEN["Open round: isReasoning=true<br/>register AttemptID / roundCtx<br/>clear rateLimit.retry.id<br/>waiting=false, remaining=0<br/>keep rateLimit.attempts<br/>launch llmcaller.Execute goroutine"]
+        PREP["prepareReasoning<br/>consume: unhandled=0, urgent=0<br/>lastAttempt=in_progress"]
+        STREAM["llmcaller.Execute: streamed call / retry / final message<br/>progress and completion return through self-inbound<br/>external events during flight keep accumulating unhandled"]
+        EXIT{"processInternal validates completion<br/>then enters round exit"}
+        R1["succeeded: finishReasoning<br/>lastAttempt=succeeded<br/>attempts=0, waiting=false, remaining=0, timerID cleared"]
+        R2["terminal failure: broadcastErrorAndEnd<br/>lastAttempt=failed, retryable from error classification<br/>does not write transcript"]
+        R3["429 within budget: arm timer<br/>lastAttempt=rateLimited<br/>attempts += 1; waiting=true; remaining = 5 - attempts<br/>rateLimit.retry.id = niq_rl_*"]
+        R4["window overflow yield: compaction takes over<br/>lastAttempt=compacting; compaction active"]
+        R5["canceled: interrupted<br/>lastAttempt=interrupted<br/>partial text or abort note written to transcript"]
 
         OPEN --> PREP --> STREAM --> EXIT
-        EXIT -->|"成功"| R1
-        EXIT -->|"终态失败"| R2
-        EXIT -->|"429 且 attempts 不超过 5"| R3
-        EXIT -->|"超窗让位"| R4
+        EXIT -->|"succeeded"| R1
+        EXIT -->|"terminal failure"| R2
+        EXIT -->|"429 and attempts within budget"| R3
+        EXIT -->|"window overflow yield"| R4
         EXIT -->|"abort / interrupt"| R5
     end
 
-    R1 -->|"isReasoning=false，立即重评 gate"| GATE
-    R2 -->|"isReasoning=false，立即重评 gate"| GATE
-    R5 -->|"isReasoning=false，立即重评 gate"| GATE
+    R1 -->|"isReasoning=false, re-evaluate gate now"| GATE
+    R2 -->|"isReasoning=false, re-evaluate gate now"| GATE
+    R5 -->|"isReasoning=false, re-evaluate gate now"| GATE
 
-    R3 -->|"isReasoning=false；本轮结束，不重评 gate"| WAITRL["等 timer 投递 worker.retry"]
-    WAITRL -.->|"到期：worker.retry 作为事件抵达"| EVT
+    R3 -->|"isReasoning=false; round end, do not re-evaluate gate"| WAITRL["wait for timer to deliver worker.retry"]
+    WAITRL -.->|"fires: worker.retry arrives as an event"| EVT
 
-    FIN["finishCompaction（内部，不经 process）<br/>notes 写入 transcript<br/>若 out.wake 且 suppressWake=false：enqueue（unhandled 加 1）并直接调 tryReason<br/>否则只写 notes、不唤醒"]
-    R4 -->|"isReasoning=false；本轮结束，不重评 gate"| WAITC["等压缩 goroutine 完成"]
-    WAITC -.->|"压缩完成（内部）"| FIN
-    FIN -->|"已 enqueue，直接 tryReason（进入 ③）"| GATE
-    FIN -.->|"不唤醒（如 abort 后 suppressWake=true）"| NOOPEN
+    FIN["processInternal receives compaction.completed<br/>validate AttemptID then fold / write notes to transcript<br/>if out.wake and suppressWake=false: enqueue and tryReason<br/>otherwise write notes only, no wake"]
+    R4 -->|"isReasoning=false; round end, do not re-evaluate gate"| WAITC["wait for compaction.completed via self-inbound"]
+    WAITC -.->|"completion event returns to processInternal"| FIN
+    FIN -->|"enqueued: tryReason (enter ③)"| GATE
+    FIN -.->|"no wake (e.g. abort set suppressWake=true)"| NOOPEN
 ```
 
 Invariants kept by this shape:
@@ -812,21 +869,28 @@ Invariants kept by this shape:
 ## Design principles
 
 1. **process does not call the LLM.** Event handling is microsecond-level: it
-   only routes and updates state; reasoning is started from tryReason.
-2. **Event side and reasoning side are decoupled.** Events only change state
-   and queue what must be handled; the reasoning side consumes the queue when
-   it builds a request and never reverse-infers a cause.
-3. **reason is async.** reason() runs on its own goroutine so the watch loop
-   stays responsive; `cancelReason()` can genuinely interrupt in-flight
-   reasoning.
-4. **reason does not recurse.** One result per reasoning; chaining happens
-   through tryReason re-entry (isReasoning guarantees at most one round).
-5. **Concurrency is lock + snapshot; the transcript is self-synchronized.**
+   routes, validates and updates state. `tryReason` opens a round; pure
+   executors perform the long I/O.
+2. **Inbound is one stream.** External events and self-inbound results share
+   the mailbox delivery stream (`window=1` + Ack). Completion is reliable;
+   streaming progress is best-effort.
+3. **Outbound is tracked.** Reasoning and compaction register an `AttemptID`,
+   launch a pure executor with immutable input, and return completion via
+   self-inbound. Executors never mutate worker state or call `Broadcast`.
+4. **One state writer.** Only `process` (external or internal branch) mutates
+   transcript, scheduler facts, attempts, provider/config state and ledger
+   state. Stale/canceled results are rejected by `ActivationID`/`AttemptID` and
+   generation checks.
+5. **reason does not recurse.** One completion per attempt; chaining happens
+   through `tryReason` re-entry (`isReasoning` guarantees at most one round).
+6. **Concurrency is lock + snapshot; the transcript is self-synchronized.**
    Shared worker fields are read/written under `w.mu`; the transcript carries
-   its own lock and a meta-edit state, so a long summary holds no worker lock
+   its own lock and meta-edit state, so a long summary holds no worker lock
    and never blocks the event loop.
-6. **No internal queue.** process consumes at microsecond level; the bus
-   channel drains in real time.
-7. **Focus on one worker's attention.** Transcript = workbench notes; tools =
-   own call-and-answer built-ins (message / request / run); programs are the
+7. **State is durable projection.** Snapshot persists transcript, request
+   tracker, scheduling facts and context accounting. Mailbox queues, active
+   attempts, stream buffers and in-flight compaction are activation-scoped and
+   never persisted.
+8. **Focus on one worker's attention.** Transcript = workbench notes; tools =
+   own call-and-answer built-ins (`message` / `request`); programs are the
    educable source of behavior.

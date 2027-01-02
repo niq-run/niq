@@ -22,9 +22,10 @@ type idWorker struct {
 	baseworker.BaseWorker
 }
 
-func (w *idWorker) Stop() error               { return nil }
-func (w *idWorker) Snapshot() ([]byte, error) { return nil, nil }
-func (w *idWorker) Restore([]byte) error      { return nil }
+func (w *idWorker) Stop() error                    { return nil }
+func (w *idWorker) Shutdown(context.Context) error { return nil }
+func (w *idWorker) Snapshot() ([]byte, error)      { return nil, nil }
+func (w *idWorker) Restore([]byte) error           { return nil }
 
 // fakeType builds a trivial in-process worker: enough to exercise the state
 // store through the real control plane.

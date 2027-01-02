@@ -433,3 +433,125 @@ func TestSubmitInternalAfterCloseReturnsClosed(t *testing.T) {
 		t.Fatalf("SubmitInternal after Close = %v, want ErrClosed", err)
 	}
 }
+
+func TestCloseInboundDrainsAcceptedAndRejectsNewInternal(t *testing.T) {
+	ch := newFakeChannel(8)
+	m, err := New(Config{WorkerID: "w", Channel: ch, Capacity: 8})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deliveries, err := m.Receive(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ch.in <- event.New("one", "a", nil)
+	first := recvWithin(t, deliveries)
+	ch.in <- event.New("two", "a", nil)
+	// Wait until the pump has accepted the second event into the queue.
+	deadline := time.Now().Add(time.Second)
+	for {
+		m.mu.Lock()
+		queued := len(m.queue)
+		m.mu.Unlock()
+		if queued == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("second event was not queued")
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	m.CloseInbound()
+	if err := m.SubmitInternal(context.Background(), worker.InternalEvent{Kind: "late"}); !errors.Is(err, ErrInboundClosed) {
+		t.Fatalf("SubmitInternal after CloseInbound = %v, want ErrInboundClosed", err)
+	}
+
+	drainCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	drained := make(chan error, 1)
+	go func() { drained <- m.Drain(drainCtx) }()
+	select {
+	case err := <-drained:
+		t.Fatalf("Drain returned before in-flight Ack: %v", err)
+	case <-time.After(30 * time.Millisecond):
+	}
+
+	m.Ack(first.Seq)
+	second := recvWithin(t, deliveries)
+	if second.Event.Type != "two" {
+		t.Fatalf("second = %+v, want two", second)
+	}
+	select {
+	case err := <-drained:
+		t.Fatalf("Drain returned before second Ack: %v", err)
+	case <-time.After(30 * time.Millisecond):
+	}
+
+	m.Ack(second.Seq)
+	select {
+	case err := <-drained:
+		if err != nil {
+			t.Fatalf("Drain: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Drain did not return after queue emptied")
+	}
+	select {
+	case _, ok := <-deliveries:
+		if ok {
+			t.Fatal("delivery stream remained open after drain")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("delivery stream did not close after drain")
+	}
+	if err := m.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+}
+
+func TestCloseWaitsForRejectGoroutine(t *testing.T) {
+	ch := &blockingRejectChannel{in: make(chan event.Event, 1), started: make(chan struct{})}
+	m, err := New(Config{WorkerID: "w", Channel: ch, Capacity: 1, RejectTimeout: 80 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deliveries, _ := m.Receive(context.Background())
+	ch.in <- event.New("one", "a", nil)
+	_ = recvWithin(t, deliveries)
+	req := event.New("call", "caller", nil)
+	req.RequestId = "req-1"
+	ch.in <- req
+	select {
+	case <-ch.started:
+	case <-time.After(time.Second):
+		t.Fatal("reject send did not start")
+	}
+	start := time.Now()
+	if err := m.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed < 50*time.Millisecond {
+		t.Fatalf("Close returned in %v, before the reject goroutine finished", elapsed)
+	}
+}
+
+type blockingRejectChannel struct {
+	in      chan event.Event
+	started chan struct{}
+	once    sync.Once
+}
+
+func (c *blockingRejectChannel) ID() string       { return "conn" }
+func (c *blockingRejectChannel) WorkerID() string { return "w" }
+func (c *blockingRejectChannel) Send(ctx context.Context, _ event.Event, _ ...string) error {
+	c.once.Do(func() { close(c.started) })
+	<-ctx.Done()
+	return ctx.Err()
+}
+func (c *blockingRejectChannel) Broadcast(context.Context, event.Event) error { return nil }
+func (c *blockingRejectChannel) Receive(context.Context) (<-chan event.Event, error) {
+	return c.in, nil
+}
+func (c *blockingRejectChannel) Close() error { return nil }

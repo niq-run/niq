@@ -25,9 +25,10 @@ const (
 )
 
 type outboundAttempt struct {
-	id     string
-	kind   outboundKind
-	cancel context.CancelFunc
+	id       string
+	kind     outboundKind
+	cancel   context.CancelFunc
+	canceled bool
 }
 
 // reasonProgressPayload is the ephemeral stream-progress payload. It is
@@ -83,9 +84,18 @@ func (w *BaseReasonWorker) endAttemptLocked(id string) {
 	}
 }
 
-func (w *BaseReasonWorker) hasAttemptLocked(id string) bool {
-	_, ok := w.attempts[id]
-	return ok
+func (w *BaseReasonWorker) attemptActiveLocked(id string) bool {
+	a, ok := w.attempts[id]
+	return ok && !a.canceled
+}
+
+func (w *BaseReasonWorker) cancelAllAttemptsLocked() {
+	for _, a := range w.attempts {
+		a.canceled = true
+		if a.cancel != nil {
+			a.cancel()
+		}
+	}
 }
 
 func (w *BaseReasonWorker) submitInternal(ctx context.Context, evt coreworker.InternalEvent) {

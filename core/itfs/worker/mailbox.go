@@ -78,6 +78,15 @@ type Mailbox interface {
 	// closed or the context is done.
 	SubmitInternal(ctx context.Context, evt InternalEvent) error
 
+	// CloseInbound stops accepting new external and internal events while
+	// preserving already queued deliveries for draining. It is idempotent.
+	CloseInbound()
+
+	// Drain waits until inbound delivery has been closed, all accepted events
+	// have been acknowledged and no delivery is in flight. It returns ctx.Err()
+	// if the context ends first.
+	Drain(ctx context.Context) error
+
 	// Subscribe replaces the worker's runtime subscription list (its attention).
 	// The runtime validates that every pattern is covered by the identity's
 	// SubscribeAllow (helper.EventPatternCovers), persists the list to the worker config

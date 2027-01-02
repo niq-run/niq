@@ -71,13 +71,22 @@ func (w *BaseReasonWorker) beginPreloadLocked(ctx context.Context) {
 		w.finishPreloadLocked()
 		return
 	}
-	time.AfterFunc(preloadTimeout, w.finishPreloadTimeout)
+	if w.preloadTimer != nil {
+		w.preloadTimer.Stop()
+	}
+	actID := w.activationID
+	w.preloadTimer = time.AfterFunc(preloadTimeout, func() { w.finishPreloadTimeout(actID) })
 }
 
 // finishPreloadTimeout finalizes the preload after the timeout with whatever
 // replies arrived, then runs a deferred round if one was waiting.
-func (w *BaseReasonWorker) finishPreloadTimeout() {
+func (w *BaseReasonWorker) finishPreloadTimeout(actID uint64) {
 	w.mu.Lock()
+	if w.stopping || w.activationID != actID {
+		w.mu.Unlock()
+		return
+	}
+	w.preloadTimer = nil
 	w.finishPreloadLocked()
 	w.mu.Unlock()
 	// The gate decides: it no-ops when nothing was queued while preloading.
@@ -127,6 +136,10 @@ func (w *BaseReasonWorker) finishPreloadLocked() {
 	w.preloadPending = nil
 	w.preloadEntries = nil
 	w.preloaded = true
+	if w.preloadTimer != nil {
+		w.preloadTimer.Stop()
+		w.preloadTimer = nil
+	}
 }
 
 // transcriptHasPreloadLocked reports whether the transcript already carries a
@@ -181,7 +194,7 @@ func (w *BaseReasonWorker) ensurePreload() {
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.started && !w.preloadStarted {
+	if w.started && !w.stopping && !w.preloadStarted {
 		w.beginPreloadLocked(w.runCtx)
 	}
 }

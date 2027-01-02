@@ -800,3 +800,8 @@ func (b *Worker) handleDial(tc baseworker.ToolCall) {
 // readmeDescription is the one-line presence text for worker.readme.
 const readmeDescription = "A niq worker: it links this bus to another niq instance and relays the " +
 	"conversation between one local worker and one far-side worker."
+
+// Shutdown implements worker.ManagedWorker by delegating to Stop. This worker
+// has no additional tracked outbound tasks yet; reason-family workers
+// override Shutdown with their full drain sequence.
+func (w *Worker) Shutdown(context.Context) error { return w.Stop() }

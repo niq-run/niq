@@ -59,6 +59,10 @@ type reasonState struct {
 	RateLimitRetryTimerID       string `json:"rate_limit_retry_timer_id,omitempty"`
 	RateLimitRetryTimerProvider string `json:"rate_limit_retry_timer_provider,omitempty"`
 	RateLimitAttempts           int    `json:"rate_limit_attempts,omitempty"`
+	// Unhandled / Urgent preserve queued work that has not started a round
+	// yet. Restore clamps Urgent to Unhandled.
+	Unhandled int `json:"unhandled,omitempty"`
+	Urgent    int `json:"urgent,omitempty"`
 }
 
 // Snapshot captures the worker's durable execution state: the transcript, the
@@ -91,6 +95,8 @@ func (w *BaseReasonWorker) Snapshot() ([]byte, error) {
 	state.RateLimitRetryTimerID = w.rateLimit.retry.id
 	state.RateLimitRetryTimerProvider = w.rateLimit.retry.provider
 	state.RateLimitAttempts = w.rateLimit.attempts
+	state.Unhandled = w.unhandledCount
+	state.Urgent = w.urgentCount
 	// Thinking intensity is always persisted (see reasonState.ReasoningEffort).
 	if w.reasoningEffort != nil {
 		s := string(*w.reasoningEffort)
@@ -153,6 +159,17 @@ func (w *BaseReasonWorker) restoreState(state []byte) error {
 		w.setLastAttemptLocked(attemptInterrupted, false)
 	}
 	w.rateLimit = rateLimitState{attempts: s.RateLimitAttempts}
+	w.unhandledCount = s.Unhandled
+	w.urgentCount = s.Urgent
+	if w.unhandledCount < 0 {
+		w.unhandledCount = 0
+	}
+	if w.urgentCount < 0 {
+		w.urgentCount = 0
+	}
+	if w.urgentCount > w.unhandledCount {
+		w.urgentCount = w.unhandledCount
+	}
 	if s.RateLimitRetryTimerID != "" {
 		provider := s.RateLimitRetryTimerProvider
 		if provider == "" {

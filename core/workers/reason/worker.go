@@ -508,16 +508,31 @@ type BaseReasonWorker struct {
 	// timer (id + owner). waiting()/remaining() are derived projections.
 	rateLimit rateLimitState
 
-	// runCtx is the worker's run context (set by Start), the parent of the
-	// compaction timeout. nil for a worker used without Start (tests, embedded).
+	// runCtx is the worker's work context (set by Start), the parent of the
+	// compaction timeout and durable loop. nil for a worker used without Start
+	// (tests, embedded).
 	runCtx context.Context
+	// inboxCtx is the context passed to the mailbox and ServeDeliveries. It is
+	// kept alive across shutdown cancellation so accepted deliveries can drain.
+	inboxCtx context.Context
+	// inbox is the current activation inbox, retained so Shutdown can close and
+	// drain it explicitly.
+	inbox *baseworker.Inbox
+	// watchDone closes when the event-loop goroutine exits.
+	watchDone chan struct{}
+	// tasks tracks outbound executors and the durable loop so Shutdown can wait
+	// for them before draining and closing the mailbox.
+	tasks sync.WaitGroup
+	// shutdownComplete distinguishes a finished Shutdown from an unstarted worker.
+	shutdownComplete bool
 
 	// Activity facts bookkeeping; guarded by w.mu. lastActivity is the last
 	// snapshot broadcast as worker.activity.changed.
 	activityKnown bool
 	lastActivity  ActivityFacts
 
-	cancelRun context.CancelFunc
+	cancelRun   context.CancelFunc
+	cancelInbox context.CancelFunc
 
 	// Context budget state; guarded by w.mu
 	// contextWindow is the effective window of the currently selected model, always

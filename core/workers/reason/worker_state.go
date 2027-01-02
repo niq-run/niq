@@ -123,6 +123,7 @@ type preloadState struct {
 	preloadEntries map[string][]map[string]any // targetID -> responds_to collected
 	preloadStarted bool                        // preload has been kicked off (Start)
 	preloaded      bool                        // preload finished (seed is in the transcript)
+	preloadTimer   *time.Timer                 // pending preload timeout, guarded by w.mu
 }
 
 // compactionState is the compaction slot plus its failure gate. At most one

@@ -65,6 +65,7 @@ func (s *stub) Start(context.Context) error {
 	return nil
 }
 
-func (*stub) Stop() error { return nil }
+func (*stub) Stop() error                    { return nil }
+func (*stub) Shutdown(context.Context) error { return nil }
 
 var _ worker.Factory = StubFactory{}

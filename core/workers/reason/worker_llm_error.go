@@ -108,6 +108,10 @@ func IsRateLimitRetryTimerID(id string) bool {
 
 func (w *BaseReasonWorker) scheduleRateLimitBackoff(traceID string, callErr error) error {
 	w.mu.Lock()
+	if w.stopping {
+		w.mu.Unlock()
+		return callErr
+	}
 	w.rateLimit.attempts++
 	attempt := w.rateLimit.attempts
 	provider := w.timerWorkerID // captured at arm time, like activeTimeout
@@ -136,6 +140,12 @@ func (w *BaseReasonWorker) scheduleRateLimitBackoff(traceID string, callErr erro
 		return callErr
 	}
 	w.mu.Lock()
+	if w.stopping {
+		w.rateLimit.retry = timerTicket{id: callID, provider: provider}
+		w.cancelRateLimitRetryTimerLocked()
+		w.mu.Unlock()
+		return callErr
+	}
 	w.rateLimit.retry = timerTicket{id: callID, provider: provider}
 	w.mu.Unlock()
 	return errRateLimitBackoff

@@ -807,11 +807,12 @@ func TestLifecycleEndpointsGoThroughHost(t *testing.T) {
 // nopWorker is a ManagedWorker stub for lifecycle-free tests.
 type nopWorker struct{ id string }
 
-func (w *nopWorker) ID() string                  { return w.id }
-func (w *nopWorker) Start(context.Context) error { return nil }
-func (w *nopWorker) Stop() error                 { return nil }
-func (w *nopWorker) Snapshot() ([]byte, error)   { return nil, nil }
-func (w *nopWorker) Restore([]byte) error        { return nil }
+func (w *nopWorker) ID() string                     { return w.id }
+func (w *nopWorker) Start(context.Context) error    { return nil }
+func (w *nopWorker) Stop() error                    { return nil }
+func (w *nopWorker) Shutdown(context.Context) error { return nil }
+func (w *nopWorker) Snapshot() ([]byte, error)      { return nil, nil }
+func (w *nopWorker) Restore([]byte) error           { return nil }
 
 // nopChannel is a WorkerSideChannel stub; these tests never route events.
 type nopChannel struct{}

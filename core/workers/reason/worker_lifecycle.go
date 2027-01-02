@@ -3,6 +3,7 @@ package reason
 import (
 	"context"
 	"fmt"
+	"sync"
 
 	"github.com/niq-run/niq/core/itfs/event"
 	coreworker "github.com/niq-run/niq/core/itfs/worker"
@@ -14,38 +15,59 @@ import (
 // the lifecycle without reimplementing it.
 func (w *BaseReasonWorker) Start(ctx context.Context) error {
 	w.mu.Lock()
-	defer w.mu.Unlock()
-
 	if w.started {
+		w.mu.Unlock()
 		return fmt.Errorf("reason %s: already started", w.ID())
 	}
 
-	runCtx, cancelFn := context.WithCancel(ctx)
-	w.cancelRun = cancelFn
+	runCtx, cancelRun := context.WithCancel(ctx)
+	inboxCtx, cancelInbox := context.WithCancel(ctx)
+	w.cancelRun = cancelRun
 	w.runCtx = runCtx
+	w.cancelInbox = cancelInbox
+	w.inboxCtx = inboxCtx
 	w.stopping = false
+	w.shutdownComplete = false
+	w.tasks = sync.WaitGroup{}
 	w.activationID++
 
-	inbox, err := w.OpenInbox(runCtx)
+	inbox, err := w.OpenInbox(inboxCtx)
 	if err != nil {
-		cancelFn()
+		cancelRun()
+		cancelInbox()
 		w.cancelRun = nil
 		w.runCtx = nil
+		w.cancelInbox = nil
+		w.inboxCtx = nil
+		w.mu.Unlock()
 		return err
 	}
+	w.inbox = inbox
 	w.started = true
 	if w.Restored() {
 		w.beginPreloadLocked(runCtx)
 	}
-	go w.watch(runCtx, inbox)
+	watchDone := make(chan struct{})
+	w.watchDone = watchDone
+	go func() {
+		defer close(watchDone)
+		w.watch(inboxCtx, inbox)
+	}()
 	// The durable-change signal (baseworker) delivers the persistence
 	// callback off the event loop; no goroutine when nothing is installed.
-	w.StartDurableLoop(runCtx)
+	w.StartDurableLoopTracked(runCtx, &w.tasks)
 
 	// Presence only: who else is online is learned on demand, not by a
 	// startup broadcast.
 	w.AnnounceReady()
-
+	restored := w.Restored()
+	w.mu.Unlock()
+	if restored {
+		// A restored snapshot may carry pending work queued before shutdown;
+		// preload completion (or the synchronous zero-target path above) may
+		// leave a round ready to start without a new inbound event.
+		w.tryReason(ctx)
+	}
 	return nil
 }
 
@@ -83,20 +105,120 @@ func (w *BaseReasonWorker) semanticIdleLocked() bool {
 	return true
 }
 
-// Stop cancels the worker's event watch.
-func (w *BaseReasonWorker) Stop() error {
-	w.mu.Lock()
-	defer w.mu.Unlock()
+// Shutdown runs the single graceful shutdown sequence for one activation:
+// stop accepting inbound, cancel in-flight outbound work, wait for executors,
+// drain accepted deliveries while the event loop keeps acknowledging them,
+// close the mailbox, and release activation-local references. The caller owns
+// context timeout; a timeout returns an error and leaves finalization to the
+// caller so it does not pretend the worker stopped.
+func (w *BaseReasonWorker) Shutdown(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 
-	if !w.started {
+	w.mu.Lock()
+	if w.shutdownComplete {
+		w.mu.Unlock()
+		return nil
+	}
+	if !w.started && !w.stopping {
+		w.mu.Unlock()
 		return nil
 	}
 	w.stopping = true
-	w.cancelRun()
-	w.cancelRun = nil
-	w.started = false
+	timer := w.preloadTimer
+	w.preloadTimer = nil
+	inbox := w.inbox
+	watchDone := w.watchDone
+	w.cancelRateLimitRetryTimerLocked()
+	w.mu.Unlock()
 
+	if timer != nil {
+		timer.Stop()
+	}
+	if inbox != nil {
+		inbox.CloseInbound()
+	}
+
+	w.mu.Lock()
+	w.cancelTimeout()
+	w.cancelAllAttemptsLocked()
+	if w.cancelReason != nil {
+		w.cancelReason()
+	}
+	if w.cancelRun != nil {
+		w.cancelRun()
+	}
+	w.mu.Unlock()
+
+	if err := waitGroupContext(ctx, &w.tasks); err != nil {
+		return fmt.Errorf("reason %s: shutdown wait executors: %w", w.ID(), err)
+	}
+
+	if inbox != nil {
+		if err := inbox.Drain(ctx); err != nil {
+			return fmt.Errorf("reason %s: shutdown drain inbox: %w", w.ID(), err)
+		}
+	}
+	if watchDone != nil {
+		select {
+		case <-watchDone:
+		case <-ctx.Done():
+			return fmt.Errorf("reason %s: shutdown watch loop: %w", w.ID(), ctx.Err())
+		}
+	}
+	if inbox != nil {
+		if err := inbox.Close(); err != nil {
+			return fmt.Errorf("reason %s: shutdown close mailbox: %w", w.ID(), err)
+		}
+		w.DetachInbox(inbox)
+	}
+
+	w.mu.Lock()
+	if w.cancelInbox != nil {
+		w.cancelInbox()
+	}
+	w.inbox = nil
+	w.watchDone = nil
+	w.inboxCtx = nil
+	w.cancelInbox = nil
+	w.runCtx = nil
+	w.cancelRun = nil
+	w.attempts = nil
+	w.roundAttemptID = ""
+	w.cancelReason = nil
+	w.isReasoning = false
+	w.compaction = nil
+	w.roundBreakdown = nil
+	w.preloadPending = nil
+	w.preloadEntries = nil
+	if !w.preloaded {
+		w.preloadStarted = false
+	}
+	w.started = false
+	w.shutdownComplete = true
+	w.mu.Unlock()
 	return nil
+}
+
+// Stop performs the graceful shutdown with a background context. It is kept
+// for callers/tests that do not need a timeout-bounded Shutdown.
+func (w *BaseReasonWorker) Stop() error {
+	return w.Shutdown(context.Background())
+}
+
+func waitGroupContext(ctx context.Context, wg *sync.WaitGroup) error {
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // touchActive records that an event reached the worker. The stamp itself is

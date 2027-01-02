@@ -38,7 +38,7 @@ func (w *BaseReasonWorker) handleReasonProgress(evt coreworker.InternalEvent) {
 		return
 	}
 	w.mu.Lock()
-	active := w.isReasoning && w.roundAttemptID == evt.AttemptID && w.hasAttemptLocked(evt.AttemptID)
+	active := w.isReasoning && w.roundAttemptID == evt.AttemptID && w.attemptActiveLocked(evt.AttemptID)
 	w.mu.Unlock()
 	if !active {
 		return
@@ -66,7 +66,7 @@ func (w *BaseReasonWorker) handleReasonCompleted(ctx context.Context, evt corewo
 	}
 
 	w.mu.Lock()
-	if !w.isReasoning || w.roundAttemptID != evt.AttemptID {
+	if !w.isReasoning || w.roundAttemptID != evt.AttemptID || !w.attemptActiveLocked(evt.AttemptID) {
 		w.mu.Unlock()
 		return
 	}
@@ -111,7 +111,7 @@ func (w *BaseReasonWorker) handleReasonCompleted(ctx context.Context, evt corewo
 
 func (w *BaseReasonWorker) handleReasonStartFailure(ctx context.Context, attemptID string, res reasonAttemptResult) {
 	w.mu.Lock()
-	if !w.isReasoning || w.roundAttemptID != attemptID {
+	if !w.isReasoning || w.roundAttemptID != attemptID || !w.attemptActiveLocked(attemptID) {
 		w.mu.Unlock()
 		return
 	}
@@ -133,7 +133,7 @@ func (w *BaseReasonWorker) handleReasonStartFailure(ctx context.Context, attempt
 			w.mu.Unlock()
 			err := w.scheduleRateLimitBackoff(res.TraceID, res.StartErr)
 			w.mu.Lock()
-			if !w.isReasoning || w.roundAttemptID != attemptID {
+			if !w.isReasoning || w.roundAttemptID != attemptID || !w.attemptActiveLocked(attemptID) {
 				w.mu.Unlock()
 				return
 			}

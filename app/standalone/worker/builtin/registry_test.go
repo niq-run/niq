@@ -31,9 +31,10 @@ func (stubChannel) Close() error                                        { return
 // to do to receive the shared injections.
 type probeWorker struct{ baseworker.BaseWorker }
 
-func (p *probeWorker) Stop() error               { return nil }
-func (p *probeWorker) Snapshot() ([]byte, error) { return nil, nil }
-func (p *probeWorker) Restore([]byte) error      { return nil }
+func (p *probeWorker) Stop() error                    { return nil }
+func (p *probeWorker) Shutdown(context.Context) error { return nil }
+func (p *probeWorker) Snapshot() ([]byte, error)      { return nil, nil }
+func (p *probeWorker) Restore([]byte) error           { return nil }
 
 // TestRegisterTypeInjectsSharedCapabilities pins the one application point:
 // a builder constructs its worker, and RegisterType hands it the credential

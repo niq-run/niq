@@ -84,9 +84,18 @@ func (w *BaseReasonWorker) prepareAndLaunchReason(ctx context.Context, roundCtx 
 		w.finishCanceledBeforeStart(ctx, traceID)
 		return
 	}
+	w.mu.Lock()
+	if w.stopping || roundCtx.Err() != nil {
+		w.mu.Unlock()
+		cancel()
+		return
+	}
+	w.tasks.Add(1)
+	w.mu.Unlock()
 	w.broadcastReasonStart(traceID)
 	input := w.reasonTaskInput(req, traceID, attemptID)
 	go func() {
+		defer w.tasks.Done()
 		res := executeReasonTask(roundCtx, input)
 		cancel()
 		w.submitInternal(input.submitCtx, coreworker.InternalEvent{

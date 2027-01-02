@@ -296,3 +296,8 @@ func (w *WorkspaceWorker) process(ctx context.Context, evt event.Event) {
 		}
 	}
 }
+
+// Shutdown implements worker.ManagedWorker by delegating to Stop. This worker
+// has no additional tracked outbound tasks yet; reason-family workers
+// override Shutdown with their full drain sequence.
+func (w *WorkspaceWorker) Shutdown(context.Context) error { return w.Stop() }

@@ -60,8 +60,9 @@ none.
 Persisting means `Snapshot()`, which takes the worker's own lock — the lock a
 handler already holds when it changes state. So `NotifyDurableChange` is a
 signal, not an action: non-blocking, coalescing bursts, with
-`StartDurableLoop(ctx)` delivering the installed `SetOnDurableChange` callback
-on a goroutine free to take the lock. `PatchConfig` forwards a merge patch to
+`StartDurableLoop(ctx)` (or `StartDurableLoopTracked(ctx, wg)` for shutdown
+accounting) delivering the installed `SetOnDurableChange` callback on a
+goroutine free to take the lock until ctx is cancelled. `PatchConfig` forwards a merge patch to
 the assembly-injected `SetConfigPatcher` (or returns `ErrConfigUnavailable`): the
 worker asks the control plane to persist, it does not write its own declaration.
 
@@ -76,6 +77,17 @@ the worker's persisted snapshot and call the worker's normal `Restore` method;
 `MarkRestored()` records success. Presence/health/discovery and transient
 live-only events return without triggering it. The gate lives behind a pointer
 in `BaseWorker`, so all copies share it.
+
+## Inbox and graceful shutdown
+
+`OpenInbox` returns an `Inbox` over the injected mailbox: `ServeDeliveries` /
+`ServeInbox` consume deliveries and call `Ack` only after the handler returns.
+`Inbox` exposes `SubmitInternal`, `CloseInbound`, `Drain(ctx)` and `Close` so an
+embedding worker can stop accepting inbound, keep processing and acknowledging
+already accepted deliveries, and wait for the drain before closing. `DetachInbox`
+forgets the activation inbox after a successful shutdown. Reason keeps separate
+work and inbox contexts so cancelling outbound executors does not cancel the
+serve/drain loop prematurely.
 
 ## Activity
 
@@ -124,5 +136,6 @@ w.StartDurableLoop(ctx)
 | `catalog.go` | the discover catalogue: index/full/detail rendering and notes |
 | `readme.go` | `RegisterReadme` and the `{{key}}` param renderer |
 | `schema.go` | `ObjectSchema` / `ArraySchema` / `StringSchema` constructors |
-| `durable.go` | `SetOnDurableChange` / `NotifyDurableChange` / `StartDurableLoop` |
+| `durable.go` | `SetOnDurableChange` / `NotifyDurableChange` / `StartDurableLoop` / `StartDurableLoopTracked` |
+| `inbox.go` | `Inbox` (`SubmitInternal` / `Ack` / `CloseInbound` / `Drain` / `Close`) and `OpenInbox` / `DetachInbox` |
 | `serve.go` | `Serve` / `StartServing` / `Step` for standard workers, `ServeEvents` — the shared custom-worker loop over `busCh` with restore gating and a handler callback — and the lazy-restore gate (`SetRestoreTrigger`, `EnsureRestored` / `EnsureRestoredFor`, `PrepareEvent`, `MarkRestored`, `Restored`, `NeedsRestore`) |

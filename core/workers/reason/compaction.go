@@ -59,6 +59,9 @@ type compaction struct {
 // the failure backoff is in effect. It reports which of the two happened; the
 // caller words its ack/note accordingly. Caller holds w.mu.
 func (w *BaseReasonWorker) beginCompactionLocked(req compactionRequest) (started, refused bool) {
+	if w.stopping {
+		return false, true
+	}
 	if w.compaction != nil {
 		return false, false
 	}
@@ -79,7 +82,11 @@ func (w *BaseReasonWorker) beginCompactionLocked(req compactionRequest) (started
 	task := w.newCompactionTaskLocked(c)
 	w.compaction = c
 	actID := w.activationID
-	go w.runCompactionTask(taskCtx, parent, actID, attemptID, task)
+	w.tasks.Add(1)
+	go func() {
+		defer w.tasks.Done()
+		w.runCompactionTask(taskCtx, parent, actID, attemptID, task)
+	}()
 	return true, false
 }
 
@@ -118,7 +125,7 @@ func (w *BaseReasonWorker) finishCompaction(c *compaction, out compactionOutcome
 func (w *BaseReasonWorker) completeCompaction(ctx context.Context, attemptID string, res compactionTaskResult) {
 	w.mu.Lock()
 	c := w.compaction
-	if c == nil || c.attemptID != attemptID {
+	if c == nil || c.attemptID != attemptID || !w.attemptActiveLocked(attemptID) {
 		w.mu.Unlock()
 		return
 	}

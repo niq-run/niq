@@ -48,6 +48,23 @@ func (in *Inbox) Ack(seq uint64) {
 	}
 }
 
+// CloseInbound stops accepting new external and internal events while keeping
+// already accepted deliveries drainable.
+func (in *Inbox) CloseInbound() {
+	if in != nil && in.mb != nil {
+		in.mb.CloseInbound()
+	}
+}
+
+// Drain waits until inbound is closed and all accepted deliveries have been
+// acknowledged.
+func (in *Inbox) Drain(ctx context.Context) error {
+	if in == nil || in.mb == nil {
+		return nil
+	}
+	return in.mb.Drain(ctx)
+}
+
 // Idle reports whether the activation's mailbox has no queued events and no
 // unacknowledged delivery. An Inbox without a mailbox is idle.
 func (in *Inbox) Idle() bool {
@@ -137,6 +154,18 @@ func (w *BaseWorker) OpenInbox(ctx context.Context) (*Inbox, error) {
 	b.inbox = in
 	b.mu.Unlock()
 	return in, nil
+}
+
+// DetachInbox forgets the activation inbox if it is still the current one. It
+// is called after a successful graceful shutdown has closed the mailbox, so
+// diagnostics and later SubmitInternal calls see no open activation.
+func (w *BaseWorker) DetachInbox(in *Inbox) {
+	b := w.bus()
+	b.mu.Lock()
+	if b.inbox == in {
+		b.inbox = nil
+	}
+	b.mu.Unlock()
 }
 
 // Subscribe changes the current activation's runtime subscription through the
