@@ -43,10 +43,10 @@ func directProgram(ctx builtin.BuildContext) (builtin.Direct, error) {
 		event.NewPublishPattern("*"),
 	}
 	sub := []event.EventPattern{event.NewPattern("worker.health")}
-	build := func(ch corebus.WorkerSideChannel) coreworker.ManagedWorker {
+	build := func(port corebus.WorkerEgressPort) coreworker.ManagedWorker {
 		return programworker.New(programworker.Config{
 			ID:                 id,
-			Bus:                ch,
+			Bus:                port,
 			Backend:            programpkg.Compose(pgbackend.New(abs), quickjsexec.New(quickjsexec.Options{})),
 			DirectoryProbeType: directory.TypeSearch,
 		})
@@ -57,14 +57,10 @@ func directProgram(ctx builtin.BuildContext) (builtin.Direct, error) {
 		Protected:      true,
 		PublishAllow:   pub,
 		SubscribeAllow: sub,
-		Spec: coreworker.SpawnSpec{
-			Manifest: coreworker.WorkerManifest{
-				ID:          id,
-				Type:        "program",
-				Description: "Project programs: filesystem store and in-process QuickJS script execution.",
-			},
-			Connect: directConnect(ctx, id),
-			Build:   build,
-		},
+		Spec: runtimeSpec(ctx, coreworker.WorkerManifest{
+			ID:          id,
+			Type:        "program",
+			Description: "Project programs: filesystem store and in-process QuickJS script execution.",
+		}, false, directConnect(ctx, id), build),
 	}, nil
 }

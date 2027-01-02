@@ -42,10 +42,13 @@ var ErrInboundClosed = errors.New("mailbox: inbound closed")
 type Config struct {
 	// WorkerID is the identity used as the sender of request.rejected replies.
 	WorkerID string
-	// Channel is the legacy direct-transport input used while standalone is
-	// being migrated to deployment-supplied ExternalSource feeds. Required by
-	// the legacy adapter; Close closes it.
+	// Channel is the legacy direct-transport input. Exactly one of Channel or
+	// Source must be set. Close closes it.
 	Channel corebus.WorkerSideChannel
+	// Source is the deployment-supplied external delivery source (for example a
+	// standalone local logical-inbox lease). Exactly one of Channel or Source
+	// must be set.
+	Source worker.ExternalSource
 	// Capacity is the maximum number of external events held by the mailbox,
 	// including the in-flight delivery. Zero means DefaultCapacity.
 	Capacity int
@@ -65,6 +68,8 @@ type Config struct {
 type Mailbox struct {
 	workerID        string
 	ch              corebus.WorkerSideChannel
+	source          worker.ExternalSource
+	recvCtx         context.Context
 	capacity        int
 	internalReserve int
 	now             func() time.Time
@@ -86,13 +91,15 @@ type Mailbox struct {
 	wg          sync.WaitGroup
 	recvCancel  context.CancelFunc
 
-	mu            sync.Mutex
-	closed        bool
-	inboundClosed bool
-	queue         []queuedEvent
-	inFlight      bool
-	inFlightSeq   uint64
-	nextSeq       uint64
+	mu                sync.Mutex
+	closed            bool
+	inboundClosed     bool
+	queue             []queuedEvent
+	inFlight          bool
+	inFlightSeq       uint64
+	inFlightMessageID string
+	pumping           bool
+	nextSeq           uint64
 
 	droppedExpired atomic.Uint64
 	droppedFull    atomic.Uint64
@@ -101,6 +108,7 @@ type Mailbox struct {
 type queuedEvent struct {
 	evt        event.Event
 	internal   *worker.InternalEvent
+	messageID  string
 	receivedAt time.Time
 }
 
@@ -110,8 +118,8 @@ var _ worker.InternalSink = (*Mailbox)(nil)
 // New creates a mailbox over cfg.Channel and starts its receive pump. The
 // mailbox runs until Close is called or the injected channel closes.
 func New(cfg Config) (*Mailbox, error) {
-	if cfg.Channel == nil {
-		return nil, fmt.Errorf("mailbox: channel is required")
+	if (cfg.Channel == nil) == (cfg.Source == nil) {
+		return nil, fmt.Errorf("mailbox: exactly one of channel or source is required")
 	}
 	if cfg.Capacity <= 0 {
 		cfg.Capacity = DefaultCapacity
@@ -130,19 +138,25 @@ func New(cfg Config) (*Mailbox, error) {
 	}
 
 	runCtx, cancel := context.WithCancel(context.Background())
-	rawCh, err := cfg.Channel.Receive(runCtx)
-	if err != nil {
-		cancel()
-		return nil, fmt.Errorf("mailbox: receive: %w", err)
-	}
-	if rawCh == nil {
-		cancel()
-		return nil, fmt.Errorf("mailbox: channel returned a nil receive stream")
+	var rawCh <-chan event.Event
+	if cfg.Channel != nil {
+		var err error
+		rawCh, err = cfg.Channel.Receive(runCtx)
+		if err != nil {
+			cancel()
+			return nil, fmt.Errorf("mailbox: receive: %w", err)
+		}
+		if rawCh == nil {
+			cancel()
+			return nil, fmt.Errorf("mailbox: channel returned a nil receive stream")
+		}
 	}
 
 	m := &Mailbox{
 		workerID:        cfg.WorkerID,
 		ch:              cfg.Channel,
+		source:          cfg.Source,
+		recvCtx:         runCtx,
 		capacity:        cfg.Capacity,
 		internalReserve: cfg.InternalReserve,
 		now:             cfg.Now,
@@ -158,7 +172,11 @@ func New(cfg Config) (*Mailbox, error) {
 		recvCancel:      cancel,
 	}
 	m.wg.Add(2)
-	go m.pump()
+	if cfg.Source != nil {
+		go m.pumpSource()
+	} else {
+		go m.pump()
+	}
 	go m.deliver()
 	return m, nil
 }
@@ -193,14 +211,20 @@ func (m *Mailbox) Idle() bool {
 func (m *Mailbox) Ack(seq uint64) {
 	m.mu.Lock()
 	released := false
+	messageID := ""
 	if m.inFlight && m.inFlightSeq == seq {
+		messageID = m.inFlightMessageID
 		m.inFlight = false
 		m.inFlightSeq = 0
+		m.inFlightMessageID = ""
 		released = true
 		m.notifyLocked()
 	}
 	m.mu.Unlock()
 	if released {
+		if messageID != "" {
+			m.ackSource(messageID)
+		}
 		select {
 		case m.ackWake <- struct{}{}:
 		default:
@@ -242,7 +266,11 @@ func (m *Mailbox) Submit(ctx context.Context, evt worker.InternalEvent) error {
 		if evt.BestEffort {
 			limit = m.capacity
 		}
-		if len(m.queue)+inFlight >= limit {
+		pumping := 0
+		if m.pumping {
+			pumping = 1
+		}
+		if len(m.queue)+inFlight+pumping >= limit {
 			if evt.BestEffort {
 				m.droppedFull.Add(1)
 				m.mu.Unlock()
@@ -326,8 +354,17 @@ func (m *Mailbox) Drain(ctx context.Context) error {
 // closes the delivery stream. It is idempotent.
 func (m *Mailbox) Close() error {
 	m.stop()
-	m.closeChOnce.Do(func() { m.closeErr = m.ch.Close() })
+	if m.ch != nil {
+		m.closeChOnce.Do(func() { m.closeErr = m.ch.Close() })
+	}
 	m.wg.Wait()
+	if m.source != nil {
+		if closer, ok := m.source.(interface{ Close() error }); ok {
+			if err := closer.Close(); err != nil && m.closeErr == nil {
+				m.closeErr = err
+			}
+		}
+	}
 	return m.closeErr
 }
 
@@ -361,6 +398,66 @@ func (m *Mailbox) pump() {
 			}
 			m.accept(evt)
 		}
+	}
+}
+
+func (m *Mailbox) pumpSource() {
+	defer m.wg.Done()
+	for {
+		m.mu.Lock()
+		if m.closed || m.inboundClosed {
+			m.mu.Unlock()
+			return
+		}
+		inFlight := 0
+		if m.inFlight {
+			inFlight = 1
+		}
+		if len(m.queue)+inFlight >= m.capacity {
+			ch := m.stateCh
+			m.mu.Unlock()
+			select {
+			case <-m.stopCh:
+				return
+			case <-m.inboundCh:
+				return
+			case <-ch:
+			}
+			continue
+		}
+		m.pumping = true
+		m.mu.Unlock()
+
+		d, err := m.source.Take(m.recvCtx)
+
+		m.mu.Lock()
+		m.pumping = false
+		if err != nil {
+			m.notifyLocked()
+			m.mu.Unlock()
+			return
+		}
+		if m.closed || m.inboundClosed {
+			m.notifyLocked()
+			m.mu.Unlock()
+			return
+		}
+		now := m.now()
+		if d.Event.ExpiresAt > 0 && now.UnixMilli() > d.Event.ExpiresAt {
+			m.droppedExpired.Add(1)
+			m.notifyLocked()
+			m.mu.Unlock()
+			m.ackSource(d.MessageID)
+			continue
+		}
+		receivedAt := d.ReceivedAt
+		if receivedAt.IsZero() {
+			receivedAt = now
+		}
+		m.queue = append(m.queue, queuedEvent{evt: d.Event, messageID: d.MessageID, receivedAt: receivedAt})
+		m.notifyLocked()
+		m.mu.Unlock()
+		m.signalWake()
 	}
 }
 
@@ -416,6 +513,7 @@ func (m *Mailbox) deliver() {
 		seq := m.nextSeq
 		m.inFlight = true
 		m.inFlightSeq = seq
+		m.inFlightMessageID = item.messageID
 		m.notifyLocked()
 		m.mu.Unlock()
 
@@ -445,7 +543,7 @@ func (m *Mailbox) deliver() {
 // reject answers a dropped request on the worker's behalf. Non-request events
 // are dropped silently.
 func (m *Mailbox) reject(evt event.Event) {
-	if evt.RequestId == "" || evt.WorkerId == "" {
+	if m.ch == nil || evt.RequestId == "" || evt.WorkerId == "" {
 		return
 	}
 	m.mu.Lock()
@@ -468,6 +566,17 @@ func (m *Mailbox) reject(evt event.Event) {
 			m.logf("[mailbox] %s: reject request %s to %s: %v", m.workerID, evt.RequestId, evt.WorkerId, err)
 		}
 	}()
+}
+
+func (m *Mailbox) ackSource(messageID string) {
+	if m.source == nil || messageID == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := m.source.Ack(ctx, messageID); err != nil {
+		m.logf("[mailbox] %s: ack source %s: %v", m.workerID, messageID, err)
+	}
 }
 
 func (m *Mailbox) signalWake() {

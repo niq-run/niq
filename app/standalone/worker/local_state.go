@@ -221,7 +221,8 @@ func placementOfSpec(spec coreworker.WorkerManifest) coreworker.Placement {
 // projection, keeping the durable identity and its grants intact. Used when an
 // archived worker leaves the running swarm; EnsureActive re-projects it.
 func (b *localState) dropRuntimeIdentity(id string) {
-	if b.engine != nil && b.engine.Channel(id) != nil {
+	if b.engine != nil && b.engine.Online(id) {
+		b.engine.DisconnectEndpoint(id)
 		b.engine.Disconnect(id)
 	}
 	if b.registry != nil {

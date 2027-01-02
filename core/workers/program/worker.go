@@ -155,6 +155,7 @@ func (w *Worker) Stop() error {
 	w.cancel()
 	w.cancel = nil
 	w.started = false
+	w.CloseInbox()
 	log.Println("[program] stopped")
 
 	return nil

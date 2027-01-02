@@ -42,8 +42,8 @@ func directHost(ctx builtin.BuildContext) builtin.Direct {
 			contracts[typ] = ps
 		}
 	}
-	build := func(ch corebus.WorkerSideChannel) coreworker.ManagedWorker {
-		return host.New(host.Config{ID: id, Bus: ch, Manifest: ctx.Manifest, Lifecycle: ctx.Lifecycle, Creator: ctx.Creator, Params: nil, SpawnContracts: contracts})
+	build := func(port corebus.WorkerEgressPort) coreworker.ManagedWorker {
+		return host.New(host.Config{ID: id, Bus: port, Manifest: ctx.Manifest, Lifecycle: ctx.Lifecycle, Creator: ctx.Creator, Params: nil, SpawnContracts: contracts})
 	}
 	return builtin.Direct{
 		ID:             id,
@@ -51,14 +51,10 @@ func directHost(ctx builtin.BuildContext) builtin.Direct {
 		Protected:      true,
 		PublishAllow:   pub,
 		SubscribeAllow: sub,
-		Spec: coreworker.SpawnSpec{
-			Manifest: coreworker.WorkerManifest{
-				ID:          id,
-				Type:        "host",
-				Description: "Worker lifecycle control plane: spawn, suspend, resume, restart, destroy, update and archive.",
-			},
-			Connect: directConnect(ctx, id),
-			Build:   build,
-		},
+		Spec: runtimeSpec(ctx, coreworker.WorkerManifest{
+			ID:          id,
+			Type:        "host",
+			Description: "Worker lifecycle control plane: spawn, suspend, resume, restart, destroy, update and archive.",
+		}, false, directConnect(ctx, id), build),
 	}
 }

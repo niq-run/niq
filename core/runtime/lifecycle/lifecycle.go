@@ -90,6 +90,29 @@ func (m *Controller) buildSpec(cfg worker.WorkerManifest) (worker.SpawnSpec, err
 	return spec, nil
 }
 
+func instantiateWorker(spec worker.SpawnSpec) (worker.ManagedWorker, corebus.WorkerSideChannel, error) {
+	if spec.BuildRuntime != nil {
+		w := spec.BuildRuntime()
+		if w == nil {
+			return nil, nil, fmt.Errorf("lifecycle: worker %s builder returned nil", spec.ID())
+		}
+		return w, nil, nil
+	}
+	if spec.Connect == nil || spec.Build == nil {
+		return nil, nil, fmt.Errorf("lifecycle: worker %s has no connect/build closure", spec.ID())
+	}
+	ch, err := spec.Connect()
+	if err != nil {
+		return nil, nil, fmt.Errorf("lifecycle: connect %q: %w", spec.ID(), err)
+	}
+	w := spec.Build(ch)
+	if w == nil {
+		_ = ch.Close()
+		return nil, nil, fmt.Errorf("lifecycle: build %q: nil worker", spec.ID())
+	}
+	return w, ch, nil
+}
+
 func (s *Controller) isProtected(id string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -172,13 +195,14 @@ func (s *Controller) spawn(ctx context.Context, spec worker.SpawnSpec) error {
 	if s.Has(spec.ID()) {
 		return fmt.Errorf("lifecycle: worker %s already exists", spec.ID())
 	}
-	ch, err := spec.Connect()
+	w, ch, err := instantiateWorker(spec)
 	if err != nil {
-		return fmt.Errorf("lifecycle: connect %q: %w", spec.ID(), err)
+		return err
 	}
-	w := spec.Build(ch)
 	if err := w.Start(ctx); err != nil {
-		_ = ch.Close()
+		if ch != nil {
+			_ = ch.Close()
+		}
 		return fmt.Errorf("lifecycle: start %q: %w", spec.ID(), err)
 	}
 
@@ -186,7 +210,9 @@ func (s *Controller) spawn(ctx context.Context, spec worker.SpawnSpec) error {
 	if s.findLocked(spec.ID()) != nil {
 		s.mu.Unlock()
 		_ = w.Shutdown(context.Background())
-		_ = ch.Close()
+		if ch != nil {
+			_ = ch.Close()
+		}
 		return fmt.Errorf("lifecycle: worker %s already exists", spec.ID())
 	}
 	s.entries = append(s.entries, workerEntry{
@@ -230,19 +256,22 @@ func (s *Controller) restoreAndRunLocked(ctx context.Context, spec worker.SpawnS
 	if s.Has(spec.ID()) {
 		return fmt.Errorf("lifecycle: worker %s already exists", spec.ID())
 	}
-	ch, err := spec.Connect()
+	w, ch, err := instantiateWorker(spec)
 	if err != nil {
-		return fmt.Errorf("lifecycle: connect %q: %w", spec.ID(), err)
+		return err
 	}
-	w := spec.Build(ch)
 	if len(snapshot) > 0 {
 		if err := w.Restore(snapshot); err != nil {
-			_ = ch.Close()
+			if ch != nil {
+				_ = ch.Close()
+			}
 			return fmt.Errorf("lifecycle: restore %q: %w", spec.ID(), err)
 		}
 	}
 	if err := w.Start(ctx); err != nil {
-		_ = ch.Close()
+		if ch != nil {
+			_ = ch.Close()
+		}
 		return fmt.Errorf("lifecycle: start %q: %w", spec.ID(), err)
 	}
 
@@ -250,7 +279,9 @@ func (s *Controller) restoreAndRunLocked(ctx context.Context, spec worker.SpawnS
 	if s.findLocked(spec.ID()) != nil {
 		s.mu.Unlock()
 		_ = w.Shutdown(context.Background())
-		_ = ch.Close()
+		if ch != nil {
+			_ = ch.Close()
+		}
 		return fmt.Errorf("lifecycle: worker %s already exists", spec.ID())
 	}
 	s.entries = append(s.entries, workerEntry{
@@ -367,19 +398,22 @@ func (s *Controller) Resume(ctx context.Context, id string) error {
 	snapshot := e.snapshot
 	s.mu.Unlock()
 
-	ch, err := spec.Connect()
+	w, ch, err := instantiateWorker(spec)
 	if err != nil {
 		return fmt.Errorf("lifecycle: reconnect %q: %w", id, err)
 	}
-	w := spec.Build(ch)
 	if snapshot != nil {
 		if err := w.Restore(snapshot); err != nil {
-			_ = ch.Close()
+			if ch != nil {
+				_ = ch.Close()
+			}
 			return fmt.Errorf("lifecycle: restore %q: %w", id, err)
 		}
 	}
 	if err := w.Start(ctx); err != nil {
-		_ = ch.Close()
+		if ch != nil {
+			_ = ch.Close()
+		}
 		return fmt.Errorf("lifecycle: start %q: %w", id, err)
 	}
 

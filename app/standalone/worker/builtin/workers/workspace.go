@@ -62,7 +62,7 @@ func buildWorkspaceSpec(ctx builtin.BuildContext, cfg coreworker.WorkerManifest)
 	// its tools to joiners. Tool calls arrive directed; the workspace consumes
 	// no other broadcasts.
 	connect := specConnect(ctx, id, "workspace")
-	build := func(ch corebus.WorkerSideChannel) coreworker.ManagedWorker {
+	build := func(port corebus.WorkerEgressPort) coreworker.ManagedWorker {
 		// The default mount ({project}/workspace) is seeded from a template but
 		// never created on disk, so project-owned mounts are created before the
 		// backend uses them as a bash cwd — otherwise commands fail with a
@@ -84,7 +84,7 @@ func buildWorkspaceSpec(ctx builtin.BuildContext, cfg coreworker.WorkerManifest)
 		}
 		return workspace.New(workspace.Config{
 			ID:         id,
-			Bus:        ch,
+			Bus:        port,
 			Backend:    wsbackend.NewEmbeddedBackend(mounts),
 			Approver:   approver,
 			MCPServers: mcpServers,
@@ -103,11 +103,7 @@ func buildWorkspaceSpec(ctx builtin.BuildContext, cfg coreworker.WorkerManifest)
 		})
 	}
 	cfg.Type = "workspace"
-	return coreworker.SpawnSpec{
-		Manifest: cfg,
-		Connect:  connect,
-		Build:    build,
-	}, nil
+	return runtimeSpec(ctx, cfg, false, connect, build), nil
 }
 
 // approverParam resolves a workspace's approval role from its params. The key

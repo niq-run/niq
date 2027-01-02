@@ -1353,11 +1353,11 @@ func (s *Server) ask(ctx context.Context, target string, evt event.Event, want .
 	return reply, nil
 }
 
-// workerOnline reports whether a worker currently holds a bus channel, and
+// workerOnline reports whether a worker currently has a live bus endpoint, and
 // its registered type — callers gate on the family they need (reason for
 // provider.*, workspace for mount.*).
 func (s *Server) workerOnline(id string) (online bool, wtype string) {
-	if s.engine.Channel(id) == nil {
+	if !s.engine.Online(id) {
 		return false, ""
 	}
 	if idt, ok := s.registry.Lookup(id); ok {
@@ -1760,7 +1760,7 @@ const lifecycleTimeout = 30 * time.Second
 // callHost sends a lifecycle event to the host worker and waits for its
 // terminal reply. It returns the reply payload for callers that need it.
 func (s *Server) callHost(ctx context.Context, evtType event.EventType, payload map[string]any) (map[string]any, error) {
-	if s.engine == nil || s.engine.Channel(hostWorkerID) == nil {
+	if s.engine == nil || !s.engine.Online(hostWorkerID) {
 		return nil, fmt.Errorf("the host worker is offline; the declaration is persisted — retry once it is back")
 	}
 	ctx, cancel := context.WithTimeout(ctx, lifecycleTimeout)
@@ -2010,7 +2010,7 @@ func (s *Server) handleCancelRequest(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "request has no target worker", http.StatusBadRequest)
 		return
 	}
-	if s.engine == nil || s.engine.Channel(target) == nil {
+	if s.engine == nil || !s.engine.Online(target) {
 		http.Error(w, "worker "+target+" is offline", http.StatusServiceUnavailable)
 		return
 	}
@@ -2080,7 +2080,7 @@ func (s *Server) handleWorkerEvent(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "event type is required", http.StatusBadRequest)
 		return
 	}
-	if s.engine.Channel(id) == nil {
+	if !s.engine.Online(id) {
 		http.Error(w, "worker "+id+" is offline", http.StatusServiceUnavailable)
 		return
 	}
@@ -2341,7 +2341,7 @@ func (s *Server) handleApprovalDecision(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "unknown approval "+id, http.StatusNotFound)
 		return
 	}
-	if s.engine.Channel(entry.WorkerID) == nil {
+	if !s.engine.Online(entry.WorkerID) {
 		http.Error(w, "worker "+entry.WorkerID+" is offline", http.StatusServiceUnavailable)
 		return
 	}

@@ -189,6 +189,7 @@ func (w *BaseWorker) StopServing() error {
 		return nil
 	}
 	b.closed = true
+	in := b.inbox
 	if b.cancel != nil {
 		b.cancel()
 		b.cancel = nil
@@ -201,6 +202,9 @@ func (w *BaseWorker) StopServing() error {
 	b.subs = make(map[*subscription]struct{})
 	b.mu.Unlock()
 
+	if in != nil {
+		_ = in.Close()
+	}
 	for _, s := range subs {
 		s.Close()
 	}

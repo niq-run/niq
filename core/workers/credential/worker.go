@@ -279,6 +279,7 @@ func (w *Worker) Stop() error {
 	if cancel != nil {
 		cancel()
 	}
+	w.CloseInbox()
 	for _, c := range flowCancels {
 		c()
 	}

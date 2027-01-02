@@ -117,12 +117,16 @@ type SpawnSpec struct {
 	LazyRestore bool
 
 	// Connect creates and connects a fresh direct-transport worker-side
-	// channel. Transitional direct-connection seam: standalone adaptation
-	// replaces this with the deployment's WorkerEgressPort + activation inbox
-	// opener; distributed assembly does not use connection-style wiring.
+	// channel. Legacy direct-connection seam; ignored when BuildRuntime is set.
 	Connect func() (corebus.WorkerSideChannel, error)
-	// Build constructs a worker instance bound to the given channel.
+	// Build constructs a worker instance bound to the given channel. Legacy
+	// direct-connection seam; ignored when BuildRuntime is set.
 	Build func(ch corebus.WorkerSideChannel) ManagedWorker
+	// BuildRuntime constructs a worker already wired to the deployment's own
+	// transport-neutral egress port and activation mailbox opener (for example
+	// standalone's internal inbound dispatcher). When set, Connect/Build are not
+	// called and the lifecycle entry has no transport channel to close.
+	BuildRuntime func() ManagedWorker
 }
 
 // ID returns the worker's unique identifier.

@@ -24,6 +24,7 @@ import (
 	projworker "github.com/niq-run/niq/app/standalone/worker"
 	projbuiltin "github.com/niq-run/niq/app/standalone/worker/builtin"
 	projworkers "github.com/niq-run/niq/app/standalone/worker/builtin/workers"
+	projinbox "github.com/niq-run/niq/app/standalone/worker/inbox"
 	projprocess "github.com/niq-run/niq/app/standalone/worker/process"
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
@@ -31,7 +32,6 @@ import (
 	"github.com/niq-run/niq/core/runtime/eventbus"
 	eventbusapi "github.com/niq-run/niq/core/runtime/eventbus/api"
 	"github.com/niq-run/niq/core/runtime/transport/httptrans"
-	"github.com/niq-run/niq/core/runtime/transport/inprocess"
 	"github.com/niq-run/niq/core/workers/credential"
 	"github.com/niq-run/niq/core/workers/user"
 )
@@ -237,6 +237,7 @@ func runAssembly(opts assemblyOptions) error {
 		evtStore = eventbus.NewMemoryEventStore()
 	}
 	engine := eventbus.NewEngine(registry, evtStore)
+	inboxDispatcher := projinbox.New(engine)
 
 	// A temporary identity lives only as long as its connection. Revoking it on
 	// worker.gone is what makes a session-scoped (ephemeral) worker one-shot;
@@ -265,18 +266,6 @@ func runAssembly(opts assemblyOptions) error {
 	// EventLog: stream every routed event to SSE subscribers.
 	eventLog := eventbusapi.NewEventLog(engine, evtStore)
 	engine.OnEvent(eventLog.Hook())
-
-	// In-process listener (host-managed workers).
-	listener := inprocess.NewInProcListener()
-	go func() {
-		for {
-			ch, err := listener.Accept(ctx)
-			if err != nil {
-				return
-			}
-			eventbus.Attach(ctx, engine, ch.WorkerID(), ch)
-		}
-	}()
 
 	// Runtime state layout for in-process workers.
 	stateStore, err := store.NewState(opts.StateDir)
@@ -340,7 +329,7 @@ func runAssembly(opts assemblyOptions) error {
 		Secrets:     creds,
 	})
 
-	credWorker, err := joinCredentialWorker(ctx, creds, listener, busControl)
+	credWorker, err := joinCredentialWorker(ctx, creds, inboxDispatcher, busControl)
 	if err != nil {
 		return fmt.Errorf("project: join credential worker: %w", err)
 	}
@@ -349,7 +338,7 @@ func runAssembly(opts assemblyOptions) error {
 	buildCtx := projbuiltin.BuildContext{
 		ProjectID:          opts.ContextInfo.Project,
 		Bus:                busControl,
-		Listener:           listener,
+		Inbox:              inboxDispatcher,
 		Manager:            cp.Manager(),
 		Manifest:           cp.Manifest(),
 		Lifecycle:          cp.LifecycleController(),
@@ -450,7 +439,7 @@ func runAssembly(opts assemblyOptions) error {
 		if opts.UploadDir != "" {
 			app.SetUploadDir(opts.UploadDir)
 		}
-		uiWorker, err := joinWebUIWorker(ctx, app, busControl, listener, cp)
+		uiWorker, err := joinWebUIWorker(ctx, app, busControl, inboxDispatcher, cp)
 		if err != nil {
 			return fmt.Errorf("project: join webui worker: %w", err)
 		}
@@ -543,7 +532,7 @@ func bindServer(reqAddr string, start func(addr string) (string, error)) (string
 // builder, grants declared in code. It needs the shared secret store's write
 // capability; consumers reach it over the bus and read secret entries through
 // their own read-only views.
-func joinCredentialWorker(ctx context.Context, creds *credspkg.Store, listener *inprocess.InProcListener, bus corebus.IdentityController) (*credential.Worker, error) {
+func joinCredentialWorker(ctx context.Context, creds *credspkg.Store, inboxDispatcher *projinbox.Dispatcher, bus corebus.IdentityController) (*credential.Worker, error) {
 	id := projbuiltin.DefaultCredentialWorkerID
 	identity := corebus.Identity{
 		WorkerID: id,
@@ -559,18 +548,14 @@ func joinCredentialWorker(ctx context.Context, creds *credspkg.Store, listener *
 	if err := projbuiltin.RefreshIdentity(bus, identity); err != nil {
 		return nil, fmt.Errorf("refresh identity: %w", err)
 	}
-	ch := inprocess.NewWorkerSide(id, listener)
-	if err := ch.Connect(ctx, "inproc://credential"); err != nil {
-		return nil, fmt.Errorf("connect: %w", err)
-	}
 	w := credential.New(credential.Config{
 		ID:           id,
-		Bus:          ch,
+		Bus:          inboxDispatcher.EgressPort(id),
 		Secrets:      creds,
 		Resolve:      creds.Resolve,
 		UserWorkerID: projbuiltin.DefaultUserWorkerID,
 	})
-	w.SetMailboxOpener(projbuiltin.MailboxOpener(ch))
+	w.SetMailboxOpener(projbuiltin.InternalMailboxOpener(inboxDispatcher))
 	if err := w.Start(ctx); err != nil {
 		return nil, err
 	}
@@ -588,7 +573,7 @@ func joinWebUIWorker(
 	ctx context.Context,
 	app *api.Server,
 	bus corebus.IdentityController,
-	listener *inprocess.InProcListener,
+	inboxDispatcher *projinbox.Dispatcher,
 	cp *projworker.ControlPlane,
 ) (*user.Worker, error) {
 	id := projbuiltin.DefaultUserWorkerID
@@ -624,13 +609,6 @@ func joinWebUIWorker(
 		}
 	}
 
-	// The in-process listener accepts the bus side and attaches it, for this
-	// worker exactly as for every other in-process worker.
-	ch := inprocess.NewWorkerSide(id, listener)
-	if err := ch.Connect(ctx, "inproc://webui"); err != nil {
-		return nil, fmt.Errorf("connect: %w", err)
-	}
-
 	var w *user.Worker
 	// Persist the worker's durable elicitations (approval decisions) through the
 	// control plane, which owns runtime state for the project. It is a signal,
@@ -653,12 +631,12 @@ func joinWebUIWorker(
 		ID:          id,
 		Type:        projbuiltin.TypeUser,
 		Description: "User interface worker: WebUI input, approvals, and conversation.",
-		Bus:         ch,
+		Bus:         inboxDispatcher.EgressPort(id),
 		// The human answers elicitations here: the worker declares the capability
 		// in its watch contract and parks requests for the app to render.
 		OnDurableChange: save,
 	})
-	w.SetMailboxOpener(projbuiltin.MailboxOpener(ch))
+	w.SetMailboxOpener(projbuiltin.InternalMailboxOpener(inboxDispatcher))
 	// The app is the surface of this worker: every bus write it makes goes
 	// through the worker's handle.
 	app.SetWorker(w)

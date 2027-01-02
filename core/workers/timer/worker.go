@@ -287,6 +287,7 @@ func (w *Worker) Stop() error {
 	w.cancelRun()
 	w.cancelRun = nil
 	w.started = false
+	w.CloseInbox()
 	return nil
 }
 

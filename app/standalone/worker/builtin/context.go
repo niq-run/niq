@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/niq-run/niq/app/standalone/credentials"
+	"github.com/niq-run/niq/app/standalone/worker/inbox"
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
 	llm "github.com/niq-run/niq/core/itfs/llm"
@@ -32,8 +33,12 @@ type BuildContext struct {
 	// Bus is the bus identity control plane: a worker's connect path registers
 	// its identity through it.
 	Bus corebus.IdentityController
-	// Listener is the in-process transport the worker's channel attaches to.
+	// Listener is the legacy in-process transport used by the legacy fallback
+	// path in tests; production in-process workers use Inbox instead.
 	Listener *inprocess.InProcListener
+	// Inbox is the standalone internal inbound dispatcher. When non-nil,
+	// in-process workers are built on the new transport-neutral runtime path.
+	Inbox *inbox.Dispatcher
 	// Manager is the instance manager, for a builder that persists state at
 	// runtime (`Checkpoint`).
 	Manager *lifecycle.Controller

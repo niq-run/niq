@@ -22,8 +22,8 @@ func directDirectory(ctx builtin.BuildContext) builtin.Direct {
 		event.NewPattern("worker.ready"),
 		event.NewPattern("worker.gone"),
 	}
-	build := func(ch corebus.WorkerSideChannel) coreworker.ManagedWorker {
-		return directory.New(directory.Config{ID: id, Bus: ch, Params: nil})
+	build := func(port corebus.WorkerEgressPort) coreworker.ManagedWorker {
+		return directory.New(directory.Config{ID: id, Bus: port, Params: nil})
 	}
 	return builtin.Direct{
 		ID:             id,
@@ -31,14 +31,10 @@ func directDirectory(ctx builtin.BuildContext) builtin.Direct {
 		Protected:      true,
 		PublishAllow:   pub,
 		SubscribeAllow: sub,
-		Spec: coreworker.SpawnSpec{
-			Manifest: coreworker.WorkerManifest{
-				ID:          id,
-				Type:        "directory",
-				Description: "Read-only fleet roster: search workers by id, type, description and announced contract.",
-			},
-			Connect: directConnect(ctx, id),
-			Build:   build,
-		},
+		Spec: runtimeSpec(ctx, coreworker.WorkerManifest{
+			ID:          id,
+			Type:        "directory",
+			Description: "Read-only fleet roster: search workers by id, type, description and announced contract.",
+		}, false, directConnect(ctx, id), build),
 	}
 }

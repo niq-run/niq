@@ -22,10 +22,10 @@ func directTimer(ctx builtin.BuildContext) builtin.Direct {
 		event.NewPublishPattern("worker.ready"),
 	}
 	sub := []event.EventPattern{event.NewPattern("worker.health")}
-	build := func(ch corebus.WorkerSideChannel) coreworker.ManagedWorker {
+	build := func(port corebus.WorkerEgressPort) coreworker.ManagedWorker {
 		return timer.New(timer.Config{
 			ID:              id,
-			Bus:             ch,
+			Bus:             port,
 			Params:          nil,
 			OnDurableChange: ctx.DurableSink(id),
 		})
@@ -36,14 +36,10 @@ func directTimer(ctx builtin.BuildContext) builtin.Direct {
 		Protected:      true,
 		PublishAllow:   pub,
 		SubscribeAllow: sub,
-		Spec: coreworker.SpawnSpec{
-			Manifest: coreworker.WorkerManifest{
-				ID:          id,
-				Type:        "timer",
-				Description: "Timers and reminders: one-shot timeouts, delayed and absolute reminders, repeating timers, list and cancel.",
-			},
-			Connect: directConnect(ctx, id),
-			Build:   build,
-		},
+		Spec: runtimeSpec(ctx, coreworker.WorkerManifest{
+			ID:          id,
+			Type:        "timer",
+			Description: "Timers and reminders: one-shot timeouts, delayed and absolute reminders, repeating timers, list and cancel.",
+		}, false, directConnect(ctx, id), build),
 	}
 }

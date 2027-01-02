@@ -2,9 +2,11 @@ package builtin
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"time"
 
+	"github.com/niq-run/niq/app/standalone/worker/inbox"
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	coreworker "github.com/niq-run/niq/core/itfs/worker"
 	"github.com/niq-run/niq/core/kit/baseworker"
@@ -62,6 +64,51 @@ func (ctx BuildContext) ParamsPatch(id string) func(map[string]any) error {
 	return ctx.ConfigPatch(id)
 }
 
+// EgressPort returns the internal egress port for workerID when the internal
+// dispatcher is configured.
+func (ctx BuildContext) EgressPort(workerID string) corebus.WorkerEgressPort {
+	if ctx.Inbox == nil {
+		return nil
+	}
+	return ctx.Inbox.EgressPort(workerID)
+}
+
+// InternalMailboxOpener returns the mailbox opener for the standalone internal
+// runtime: each OpenInbox opens a fresh logical-inbox lease for that worker
+// activation and feeds the mailbox from it as ExternalSource.
+func InternalMailboxOpener(dispatcher *inbox.Dispatcher) baseworker.MailboxOpener {
+	return func(_ context.Context, workerID string) (baseworker.Mailbox, error) {
+		if dispatcher == nil {
+			return nil, fmt.Errorf("standalone: internal inbox dispatcher is not configured")
+		}
+		lease, err := dispatcher.OpenLease(workerID)
+		if err != nil {
+			return nil, err
+		}
+		mb, err := mailbox.New(mailbox.Config{
+			WorkerID: workerID,
+			Source:   lease,
+		})
+		if err != nil {
+			_ = lease.Close()
+			return nil, err
+		}
+		return mb, nil
+	}
+}
+
+func (ctx BuildContext) InternalMailboxOpener() baseworker.MailboxOpener {
+	return InternalMailboxOpener(ctx.Inbox)
+}
+
+func injectInternalMailbox(ctx BuildContext, w coreworker.ManagedWorker) {
+	if x, ok := w.(interface {
+		SetMailboxOpener(baseworker.MailboxOpener)
+	}); ok {
+		x.SetMailboxOpener(ctx.InternalMailboxOpener())
+	}
+}
+
 // inject applies the capabilities every in-process worker shares, after its
 // builder has constructed it: the credential handle, the activity sink and the
 // durable-change sink. The mechanism lives in baseworker (SetCredentials /
@@ -73,16 +120,11 @@ func (ctx BuildContext) ParamsPatch(id string) func(map[string]any) error {
 // embedding one is covered; a type that builds something else keeps wiring what
 // it needs explicitly.
 func (ctx BuildContext) inject(spec coreworker.SpawnSpec) coreworker.SpawnSpec {
-	build := spec.Build
-	if build == nil {
-		return spec
-	}
 	id := spec.Manifest.ID
 	creds := ctx.Resolver()
 	active := ctx.ActivitySink(id)
 	durable := ctx.DurableSink(id)
-	spec.Build = func(ch corebus.WorkerSideChannel) coreworker.ManagedWorker {
-		w := build(ch)
+	apply := func(w coreworker.ManagedWorker) coreworker.ManagedWorker {
 		if w == nil {
 			return nil
 		}
@@ -95,15 +137,31 @@ func (ctx BuildContext) inject(spec coreworker.SpawnSpec) coreworker.SpawnSpec {
 		if x, ok := w.(interface{ SetOnDurableChange(func()) }); ok {
 			x.SetOnDurableChange(durable)
 		}
-		injectMailbox(w, ch)
 		return w
+	}
+	if build := spec.Build; build != nil {
+		spec.Build = func(ch corebus.WorkerSideChannel) coreworker.ManagedWorker {
+			w := apply(build(ch))
+			if w != nil {
+				injectMailbox(w, ch)
+			}
+			return w
+		}
+	}
+	if build := spec.BuildRuntime; build != nil {
+		spec.BuildRuntime = func() coreworker.ManagedWorker {
+			w := apply(build())
+			if w != nil {
+				injectInternalMailbox(ctx, w)
+			}
+			return w
+		}
 	}
 	return spec
 }
 
-// MailboxOpener returns the standalone runtime's mailbox factory. The kit
-// layer only knows the baseworker.Mailbox interface; the app layer supplies
-// the concrete core/runtime/mailbox implementation.
+// MailboxOpener returns the legacy direct-channel mailbox factory used while
+// external-process transport is being migrated in a later step.
 func MailboxOpener(ch corebus.WorkerSideChannel) baseworker.MailboxOpener {
 	return func(_ context.Context, workerID string) (baseworker.Mailbox, error) {
 		return mailbox.New(mailbox.Config{
@@ -124,16 +182,23 @@ func injectMailbox(w coreworker.ManagedWorker, ch corebus.WorkerSideChannel) {
 // WithMailbox injects the standalone mailbox opener into specs built outside
 // the declarative registry (the direct infrastructure builtins).
 func (ctx BuildContext) WithMailbox(spec coreworker.SpawnSpec) coreworker.SpawnSpec {
-	build := spec.Build
-	if build == nil {
-		return spec
-	}
-	spec.Build = func(ch corebus.WorkerSideChannel) coreworker.ManagedWorker {
-		w := build(ch)
-		if w != nil {
-			injectMailbox(w, ch)
+	if build := spec.BuildRuntime; build != nil {
+		spec.BuildRuntime = func() coreworker.ManagedWorker {
+			w := build()
+			if w != nil {
+				injectInternalMailbox(ctx, w)
+			}
+			return w
 		}
-		return w
+	}
+	if build := spec.Build; build != nil {
+		spec.Build = func(ch corebus.WorkerSideChannel) coreworker.ManagedWorker {
+			w := build(ch)
+			if w != nil {
+				injectMailbox(w, ch)
+			}
+			return w
+		}
 	}
 	return spec
 }

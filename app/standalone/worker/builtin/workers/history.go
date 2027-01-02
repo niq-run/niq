@@ -18,10 +18,10 @@ func directHistory(ctx builtin.BuildContext) builtin.Direct {
 		event.NewPublishPattern("worker.ready"),
 	}
 	sub := []event.EventPattern{event.NewPattern("worker.health")}
-	build := func(ch corebus.WorkerSideChannel) coreworker.ManagedWorker {
+	build := func(port corebus.WorkerEgressPort) coreworker.ManagedWorker {
 		return history.New(history.Config{
 			ID:    id,
-			Bus:   ch,
+			Bus:   port,
 			Store: ctx.EventStore,
 		})
 	}
@@ -31,14 +31,10 @@ func directHistory(ctx builtin.BuildContext) builtin.Direct {
 		Protected:      true,
 		PublishAllow:   pub,
 		SubscribeAllow: sub,
-		Spec: coreworker.SpawnSpec{
-			Manifest: coreworker.WorkerManifest{
-				ID:          id,
-				Type:        "history",
-				Description: "Project event history: query and read persisted events from the bus store.",
-			},
-			Connect: directConnect(ctx, id),
-			Build:   build,
-		},
+		Spec: runtimeSpec(ctx, coreworker.WorkerManifest{
+			ID:          id,
+			Type:        "history",
+			Description: "Project event history: query and read persisted events from the bus store.",
+		}, false, directConnect(ctx, id), build),
 	}
 }

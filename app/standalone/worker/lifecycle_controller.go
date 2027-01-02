@@ -245,7 +245,8 @@ func (b *lifecycleController) Destroy(ctx context.Context, id string) error {
 			return err
 		}
 	}
-	if b.engine != nil && b.engine.Channel(id) != nil {
+	if b.engine != nil && b.engine.Online(id) {
+		b.engine.DisconnectEndpoint(id)
 		b.engine.Disconnect(id)
 	}
 	if b.credentials != nil {

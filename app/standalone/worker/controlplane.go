@@ -161,8 +161,8 @@ func (c *ControlPlane) RegisterBuiltins(specs []builtin.Direct) error {
 		if d.Spec.Manifest.ID != d.ID || d.Spec.Manifest.Type != d.Type {
 			return fmt.Errorf("builtin %s: spec config is %s/%s, want %s/%s", d.ID, d.Spec.Manifest.ID, d.Spec.Manifest.Type, d.ID, d.Type)
 		}
-		if d.Spec.Connect == nil || d.Spec.Build == nil {
-			return fmt.Errorf("builtin %s: spec needs Connect and Build", d.ID)
+		if d.Spec.BuildRuntime == nil && (d.Spec.Connect == nil || d.Spec.Build == nil) {
+			return fmt.Errorf("builtin %s: spec needs BuildRuntime or Connect+Build", d.ID)
 		}
 		if seen[d.ID] {
 			return fmt.Errorf("builtin %s declared twice", d.ID)

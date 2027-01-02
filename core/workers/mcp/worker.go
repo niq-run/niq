@@ -369,6 +369,7 @@ func (w *Worker) Stop() error {
 	if cancel != nil {
 		cancel()
 	}
+	w.CloseInbox()
 	w.stopAllEventSubscriptions("worker stopped")
 	w.rejectPendingElicitations()
 	for _, c := range clients {

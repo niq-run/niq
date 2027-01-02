@@ -137,6 +137,7 @@ func (w *DirectoryWorker) Stop() error {
 	w.cancel()
 	w.cancel = nil
 	w.started = false
+	w.CloseInbox()
 	return nil
 }
 

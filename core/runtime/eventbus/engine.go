@@ -26,11 +26,12 @@ import (
 // Engine has no goroutines. It is a data structure with methods, called
 // by the Attach/watch goroutines or by control-plane code.
 type Engine struct {
-	mu       sync.RWMutex
-	channels map[string]corebus.BusSideChannel
-	registry IdentityTable
-	store    event.AppendStore   // optional, nil to disable persistence
-	onEvent  []func(event.Event) // optional hooks, called for every routed event
+	mu        sync.RWMutex
+	channels  map[string]corebus.BusSideChannel
+	endpoints map[string]func(context.Context, event.Event) error
+	registry  IdentityTable
+	store     event.AppendStore   // optional, nil to disable persistence
+	onEvent   []func(event.Event) // optional hooks, called for every routed event
 
 	// persistStats tracks persistence outcomes for live observability.
 	// persistTotal counts every non-transient event handed to the store;
@@ -73,9 +74,10 @@ func (e *Engine) PersistStats() (total, dropped uint64) {
 // store may be nil; if nil, events are not persisted.
 func NewEngine(registry IdentityTable, store event.AppendStore) *Engine {
 	return &Engine{
-		channels: make(map[string]corebus.BusSideChannel),
-		registry: registry,
-		store:    store,
+		channels:  make(map[string]corebus.BusSideChannel),
+		endpoints: make(map[string]func(context.Context, event.Event) error),
+		registry:  registry,
+		store:     store,
 		// transientReqs and delegations are small id maps; allocate eagerly so the
 		// note helpers need no lazy-init under their locks.
 		transientReqs: make(map[string]time.Time),
@@ -113,6 +115,37 @@ func (e *Engine) Connect(workerID string, ch corebus.BusSideChannel) error {
 	e.channels[workerID] = ch
 	log.Printf("[eventbus] worker %s connected", workerID)
 	return nil
+}
+
+// ConnectEndpoint registers a deployment-owned in-process delivery endpoint
+// for a worker identity. Unlike Connect it is not a transport channel: the
+// endpoint is a logical inbox delivery hook used by the standalone dispatcher.
+func (e *Engine) ConnectEndpoint(workerID string, deliver func(context.Context, event.Event) error) error {
+	if deliver == nil {
+		return fmt.Errorf("eventbus: endpoint for %s is nil", workerID)
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if _, ok := e.registry.Lookup(workerID); !ok {
+		return fmt.Errorf("eventbus: cannot connect %s: identity not registered", workerID)
+	}
+	e.endpoints[workerID] = deliver
+	log.Printf("[eventbus] worker %s internal endpoint connected", workerID)
+	return nil
+}
+
+// DisconnectEndpoint removes a worker's internal delivery endpoint and
+// broadcasts worker.gone. It is a no-op when no endpoint is registered.
+func (e *Engine) DisconnectEndpoint(workerID string) {
+	e.mu.Lock()
+	if _, ok := e.endpoints[workerID]; !ok {
+		e.mu.Unlock()
+		return
+	}
+	delete(e.endpoints, workerID)
+	e.mu.Unlock()
+	log.Printf("[eventbus] worker %s internal endpoint closed, disconnected", workerID)
+	e.broadcastGone(context.Background(), workerID)
 }
 
 // Disconnect marks a worker as offline, removes its channel, and broadcasts a
@@ -264,14 +297,14 @@ func (e *Engine) handleSend(ctx context.Context, req corebus.Request, from strin
 					fmt.Sprintf("worker %s does not accept calls from %s", target, from))
 				continue
 			}
-			ch, ok := e.channels[target]
+			ok, err := e.deliverLocked(ctx, target, evt)
 			if !ok {
 				log.Printf("[eventbus] send: target %s not online (from %s)", target, from)
 				e.replyUndelivered(ctx, from, target, evt, event.TypeRequestFailed,
 					fmt.Sprintf("target is not online: %s", target))
 				continue
 			}
-			if err := ch.Send(ctx, evt); err != nil {
+			if err != nil {
 				log.Printf("[eventbus] send: deliver to %s failed: %v", target, err)
 				e.replyUndelivered(ctx, from, target, evt, event.TypeRequestFailed,
 					fmt.Sprintf("delivery to %s failed: %v", target, err))
@@ -319,12 +352,12 @@ func (e *Engine) replyUndelivered(ctx context.Context, from, target string, evt 
 	reply.TraceID = evt.TraceID
 	reply.TargetWorkerID = from
 
-	ch, ok := e.channels[from]
+	ok, err := e.deliverLocked(ctx, from, reply)
 	if !ok {
 		log.Printf("[eventbus] cannot report %s for %s: sender %s is offline", typ, evt.RequestId, from)
 		return
 	}
-	if err := ch.Send(ctx, reply); err != nil {
+	if err != nil {
 		log.Printf("[eventbus] report %s for %s to %s failed: %v", typ, evt.RequestId, from, err)
 		return
 	}
@@ -369,9 +402,22 @@ func (e *Engine) broadcastLocked(ctx context.Context, evt event.Event, from stri
 	// Snapshot for the log before any recipient can touch the payload: see
 	// auditCopy.
 	audit := auditCopy(evt)
-	// Find all targets: online workers whose SubscribeAllow matches.
+	// Find all targets: online workers (legacy channels or internal endpoints)
+	// whose SubscribeAllow matches.
+	var candidates []string
+	seen := make(map[string]struct{}, len(e.channels)+len(e.endpoints))
+	for workerID := range e.channels {
+		seen[workerID] = struct{}{}
+		candidates = append(candidates, workerID)
+	}
+	for workerID := range e.endpoints {
+		if _, ok := seen[workerID]; ok {
+			continue
+		}
+		candidates = append(candidates, workerID)
+	}
 	var targets []string
-	for workerID, ch := range e.channels {
+	for _, workerID := range candidates {
 		if evt.ExcludeWorkerID == workerID {
 			continue
 		}
@@ -383,7 +429,7 @@ func (e *Engine) broadcastLocked(ctx context.Context, evt event.Event, from stri
 			continue
 		}
 		targets = append(targets, workerID)
-		if err := ch.Send(ctx, evt); err != nil {
+		if _, err := e.deliverLocked(ctx, workerID, evt); err != nil {
 			log.Printf("[eventbus] broadcast: deliver to %s failed: %v", workerID, err)
 		}
 	}
@@ -592,6 +638,29 @@ func isReplyType(t event.EventType) bool {
 		t == event.TypeRequestCanceled
 }
 
+// deliverLocked sends evt to one online target. Caller holds e.mu.RLock.
+func (e *Engine) deliverLocked(ctx context.Context, target string, evt event.Event) (bool, error) {
+	if ch, ok := e.channels[target]; ok {
+		return true, ch.Send(ctx, evt)
+	}
+	if ep, ok := e.endpoints[target]; ok {
+		return true, ep(ctx, evt)
+	}
+	return false, nil
+}
+
+// Online reports whether workerID currently has either a legacy transport
+// channel or an internal delivery endpoint.
+func (e *Engine) Online(workerID string) bool {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	if _, ok := e.channels[workerID]; ok {
+		return true
+	}
+	_, ok := e.endpoints[workerID]
+	return ok
+}
+
 // Channel returns the BusSideChannel for a connected worker, or nil.
 // Used by control-plane code for direct access (e.g., health checks).
 func (e *Engine) Channel(workerID string) corebus.BusSideChannel {
@@ -604,8 +673,16 @@ func (e *Engine) Channel(workerID string) corebus.BusSideChannel {
 func (e *Engine) OnlineWorkers() []string {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
-	ids := make([]string, 0, len(e.channels))
+	ids := make([]string, 0, len(e.channels)+len(e.endpoints))
+	seen := make(map[string]struct{}, len(e.channels)+len(e.endpoints))
 	for id := range e.channels {
+		seen[id] = struct{}{}
+		ids = append(ids, id)
+	}
+	for id := range e.endpoints {
+		if _, ok := seen[id]; ok {
+			continue
+		}
 		ids = append(ids, id)
 	}
 	return ids

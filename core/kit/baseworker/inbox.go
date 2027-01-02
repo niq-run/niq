@@ -148,6 +148,19 @@ func (w *BaseWorker) OpenInbox(ctx context.Context) (*Inbox, error) {
 	return in, nil
 }
 
+// CloseInbox closes the current activation inbox, if any. Workers that own a
+// custom event loop call it from Stop so the mailbox/source/lease is released
+// synchronously instead of waiting for the context watcher goroutine.
+func (w *BaseWorker) CloseInbox() {
+	b := w.bus()
+	b.mu.Lock()
+	in := b.inbox
+	b.mu.Unlock()
+	if in != nil {
+		_ = in.Close()
+	}
+}
+
 // DetachInbox forgets the activation inbox if it is still the current one. It
 // is called after a successful graceful shutdown has closed the mailbox, so
 // diagnostics and later SelfSink calls see no open activation.

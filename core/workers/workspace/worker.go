@@ -173,6 +173,7 @@ func (w *WorkspaceWorker) Stop() error {
 	if cancel != nil {
 		cancel()
 	}
+	w.CloseInbox()
 	// Terminate stdio MCP child processes off the lock: Close waits for each
 	// process to exit (briefly) and may signal its process group.
 	w.stopMCPClients()
