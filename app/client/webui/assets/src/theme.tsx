@@ -425,6 +425,9 @@ type SchemeVariant = {
   css?: string
   // Switchable texture layer (see ColorScheme.textureCss).
   textureCss?: string
+  // Optional separate dark/light textures for paired schemes.
+  darkTextureCss?: string
+  lightTextureCss?: string
   // Adjustable variable schema (see ColorScheme.varsSchema).
   varsSchema?: ThemeVarSchema
 }
@@ -672,13 +675,64 @@ function piltoverTextureCss(): string {
 `
 }
 
+// Heart Tundra texture (default niq theme): two broad niq-blue washes, a
+// single set of low-curvature wave lines and a quiet dot matrix. Deliberately
+// few, low-complexity layers keep the gradient smooth on 8-bit displays and
+// avoid visible banding; all tones stay in the niq-blue family.
+function heartTundraTextureCss(): string {
+  return `
+/* Heart Tundra texture: soft niq-blue wash, gentle waves and fine dots. */
+.app-shell::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: -1;
+  opacity: var(--niq-bg-layer-opacity, 1);
+  background:
+    radial-gradient(ellipse 72% 58% at 24% 16%, rgba(60, 120, 180, 0.15), transparent 74%),
+    radial-gradient(ellipse 86% 68% at 78% 90%, rgba(30, 70, 120, 0.17), transparent 76%),
+    repeating-radial-gradient(ellipse 155% 115% at 50% 136%, transparent 0 59px, rgba(112, 164, 224, 0.06) 59px 60px, transparent 60px 120px),
+    radial-gradient(circle at 0 0, rgba(148, 190, 236, 0.16) 0 1px, transparent 1.4px);
+  background-size: auto, auto, auto, 30px 34px;
+  background-position: 0 0, 0 0, 0 0, 15px 17px;
+}
+`
+}
+
+function heartTundraLightTextureCss(): string {
+  return `
+/* Heart Tundra Light texture: pale niq-blue wash, gentle waves and fine dots. */
+.app-shell::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: -1;
+  opacity: var(--niq-bg-layer-opacity, 1);
+  background:
+    radial-gradient(ellipse 72% 58% at 24% 16%, rgba(60, 120, 180, 0.10), transparent 74%),
+    radial-gradient(ellipse 86% 68% at 78% 90%, rgba(60, 120, 180, 0.08), transparent 76%),
+    repeating-radial-gradient(ellipse 155% 115% at 50% 136%, transparent 0 59px, rgba(60, 120, 180, 0.06) 59px 60px, transparent 60px 120px),
+    radial-gradient(circle at 0 0, rgba(60, 120, 180, 0.14) 0 1px, transparent 1.4px);
+  background-size: auto, auto, auto, 30px 34px;
+  background-position: 0 0, 0 0, 0 0, 15px 17px;
+}
+`
+}
+
 const SCHEME_VARIANTS: SchemeVariant[] = [
   {
+    // The default niq pair carries the Heart Tundra texture: a cold arctic
+    // night with aurora haze and frozen moss, subtle enough to sit under every
+    // surface without competing with text.
     key: 'blue',
     darkAccent: [60, 120, 180],
     lightAccent: [60, 120, 180],
     darkSurface: DARK_BASE_SURFACE,
     lightSurface: LIGHT_BASE_SURFACE,
+    darkTextureCss: heartTundraTextureCss(),
+    lightTextureCss: heartTundraLightTextureCss(),
   },
   {
     // Classic — the high-contrast pair (dark + light): near-black canvas with
@@ -1285,6 +1339,9 @@ function builtinScheme(variant: SchemeVariant, dark: boolean): ColorScheme {
   const labelKey = dark
     ? (variant.darkLabelKey ?? 'theme.scheme.' + variant.key)
     : (variant.lightLabelKey ?? 'theme.scheme.' + variant.key)
+  const textureCss = dark
+    ? (variant.darkTextureCss ?? variant.textureCss)
+    : (variant.lightTextureCss ?? variant.textureCss)
   return {
     id: `${dark ? 'dark' : 'light'}-${variant.key}`,
     name: labelKey,
@@ -1292,7 +1349,7 @@ function builtinScheme(variant: SchemeVariant, dark: boolean): ColorScheme {
     dark,
     colors: accentPalette({ ...base, ...surface, ...extra }, rgb, dark, sidebarRgb),
     ...(variant.css ? { css: variant.css } : null),
-    ...(variant.textureCss ? { textureCss: variant.textureCss } : null),
+    ...(textureCss ? { textureCss } : null),
     ...(variant.varsSchema ? { varsSchema: variant.varsSchema } : null),
   }
 }
@@ -1330,6 +1387,7 @@ interface StoredSchemes {
 }
 
 export type BackgroundScope = 'app' | 'talk'
+export type BackgroundKind = 'image' | 'texture'
 
 export interface ThemeBackground {
   // Master switch: temporarily disable this scheme's background while keeping
@@ -1337,6 +1395,10 @@ export interface ThemeBackground {
   enabled: boolean
   // Storage URL for an uploaded background image (or an external image URL).
   image: string
+  // Which background source is active for this scheme. Absent on older saved
+  // configs: inferred at runtime (an uploaded image wins, otherwise a scheme
+  // texture if textures are enabled).
+  kind?: BackgroundKind
   // 'app' paints the whole viewport behind the UI; 'talk' paints only the
   // conversation area.
   scope: BackgroundScope
@@ -1541,9 +1603,11 @@ function orderSchemes<T extends { id: string }>(items: T[], order: string[]): T[
 // the runtime state. Unknown or malformed pieces fall back to defaults.
 function parseBackground(raw: any): ThemeBackground {
   const src = raw && typeof raw === 'object' ? raw : {}
+  const kind: BackgroundKind | undefined = src.kind === 'texture' ? 'texture' : src.kind === 'image' ? 'image' : undefined
   return {
     enabled: src.enabled !== false,
     image: typeof src.image === 'string' ? normalizeBackgroundImageUrl(src.image) : '',
+    ...(kind ? { kind } : null),
     scope: src.scope === 'talk' ? 'talk' : 'app',
     // Legacy content_opacity is read as image opacity for old saved configs.
     imageOpacity: clampOpacity(src.image_opacity ?? src.imageOpacity ?? src.content_opacity ?? src.contentOpacity, DEFAULT_THEME_BACKGROUND.imageOpacity),
@@ -1746,9 +1810,10 @@ interface ThemeCtx {
   confirmScheme: (id: string) => void
   // Save a custom scheme and immediately select/apply it. Returns the scheme.
   saveCustomScheme: (input: { name?: string; dark: boolean; colors: Palette; css?: string }) => ColorScheme
-  // Background image configuration of the active color scheme (each scheme
-  // carries its own image, scope, opacity and enabled switch).
+  // Background configuration of the active color scheme (each scheme carries
+  // its own image/texture choice, image, scope, opacity and enabled switch).
   background: ThemeBackground
+  backgroundKind: BackgroundKind
   setBackground: (patch: Partial<ThemeBackground>) => void
   uploadBackground: (file: File) => Promise<string>
   // Content-block surfaces after the per-scheme content opacity is applied
@@ -1792,6 +1857,7 @@ const ThemeContext = createContext<ThemeCtx>({
   confirmScheme: () => {},
   saveCustomScheme: () => fallbackScheme,
   background: DEFAULT_THEME_BACKGROUND,
+  backgroundKind: 'image',
   setBackground: () => {},
   uploadBackground: async () => '',
   contentBg: darkPalette.bg,
@@ -1905,7 +1971,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       scheme_order: schemeState.order,
       scheme_backgrounds: Object.fromEntries(
         Object.entries(backgrounds)
-          .filter(([, bg]) => bg.image || bg.enabled === false || bg.scope !== 'app'
+          .filter(([, bg]) => bg.image || !!bg.kind || bg.enabled === false || bg.scope !== 'app'
             || bg.imageOpacity !== DEFAULT_THEME_BACKGROUND.imageOpacity
             || bg.sidebarOpacity !== DEFAULT_THEME_BACKGROUND.sidebarOpacity
             || bg.contentOpacity !== DEFAULT_THEME_BACKGROUND.contentOpacity
@@ -1914,6 +1980,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
           .map(([id, bg]) => [id, {
             enabled: bg.enabled !== false,
             image: bg.image,
+            ...(bg.kind ? { kind: bg.kind } : null),
             scope: bg.scope,
             image_opacity: bg.imageOpacity,
             sidebar_opacity: bg.sidebarOpacity,
@@ -1978,10 +2045,22 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   const background = backgrounds[activeScheme.id]
     ?? (previewScheme?.id === '__theme-drawer-preview__' ? backgrounds[selectedScheme.id] : undefined)
     ?? DEFAULT_THEME_BACKGROUND
-  const contentImageOn = background.enabled !== false && !!background.image
-  const contentBg = contentImageOn ? withAlphaColor(colors.bg, background.contentOpacity) : colors.bg
-  const contentInputBg = contentImageOn ? withAlphaColor(colors.inputBg, background.contentOpacity) : colors.inputBg
-  const inputBg = contentImageOn ? withAlphaColor(colors.inputBg, background.inputOpacity) : colors.inputBg
+  const schemeHasTexture = !!activeScheme.textureCss
+  const backgroundKind: BackgroundKind = background.kind === 'texture'
+    ? (schemeHasTexture ? 'texture' : 'image')
+    : background.kind === 'image'
+      ? 'image'
+      : background.image
+        ? 'image'
+        : (schemeHasTexture && schemeState.textureEnabled ? 'texture' : 'image')
+  // Surface transparency follows the background settings even when no image
+  // is set: the scheme's colour + optional texture still sit behind the app
+  // surfaces and should show through message blocks, the composer and the
+  // sidebar/fullscreen layers at the configured opacity.
+  const backgroundOn = background.enabled !== false
+  const contentBg = backgroundOn ? withAlphaColor(colors.bg, background.contentOpacity) : colors.bg
+  const contentInputBg = backgroundOn ? withAlphaColor(colors.inputBg, background.contentOpacity) : colors.inputBg
+  const inputBg = backgroundOn ? withAlphaColor(colors.inputBg, background.inputOpacity) : colors.inputBg
 
 
   const setPreviewScheme = useCallback((scheme: ColorScheme | null) => {
@@ -2140,10 +2219,23 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     return url
   }, [activeScheme.id])
 
+  // The texture layer belongs to the background of every full-app surface,
+  // including the fullscreen reader (which portals to document.body, outside
+  // .app-shell). Re-scope the texture selector so both hosts paint the same
+  // frozen wilds behind their content.
+  const textureCss = backgroundKind === 'texture' && background.enabled !== false && schemeState.textureEnabled && activeScheme.textureCss
+    ? activeScheme.textureCss.replace(/\.app-shell::before/g, '.app-shell::before, [data-fullscreen-reader]::before')
+    : ''
+  // When there is no background image, the image-opacity slider still fades
+  // the scheme texture layer (and when an image is present it fades both).
+  useEffect(() => {
+    document.documentElement.style.setProperty('--niq-bg-layer-opacity', String(Math.min(1, Math.max(0.05, background.imageOpacity))))
+  }, [background.imageOpacity])
+
   const activeCss = [
     themeVarCss(varsSchema, activeVars),
     activeScheme.css,
-    schemeState.textureEnabled ? activeScheme.textureCss : '',
+    textureCss,
   ].filter(Boolean).join('\n')
 
   return (
@@ -2155,7 +2247,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       textureEnabled: schemeState.textureEnabled, setTextureEnabled,
       selectedByGroup, activeScheme, previewScheme,
       setPreviewScheme, confirmScheme, saveCustomScheme,
-      background, setBackground, uploadBackground, contentBg, contentInputBg, inputBg,
+      background, backgroundKind, setBackground, uploadBackground, contentBg, contentInputBg, inputBg,
     }}>
       {/* A scheme's own extra CSS and switchable texture, only while it is in
           force (a hover preview swaps it too). One style element, keyed by

@@ -243,9 +243,9 @@ export default async function run({ check, log }) {
     const targetCY = afterC ? (await page.js(`(() => { const t = getComputedStyle(document.querySelector('[data-worker-highlight="hover"]')).transform; return new DOMMatrixReadOnly(t).m42 })()`)) : 0
     const intermediateC = hoverSamples.some((s) => s.y > beforeMoveY + 1 && s.y < targetCY - 1 && s.o > 0.2)
     check(intermediateC, 'the hover band slides between hovered rows (not just pops)', { beforeMoveY, targetCY, samples: hoverSamples.slice(0, 16) })
-    // Hovering a workspace group header uses the same sliding hover band:
-    // the band glides onto the header's full height, while the sticky header
-    // keeps an opaque hover-colour background so rows beneath cannot bleed.
+    // Hovering a workspace group header uses the same sliding hover band as
+    // worker items: the header is a transparent normal-flow row, so its fill
+    // is the shared band rather than a special opaque background.
     const groupPoint = await page.js(`(() => {
       const el = document.querySelector('[data-worker-list] [data-group-id]')
       if (!el) return null
@@ -271,8 +271,8 @@ export default async function run({ check, log }) {
     const onGroup = await bandInfo(page)
     log('group hover:', JSON.stringify({ group: onGroup && onGroup.group, hover: onGroup && onGroup.hover, samples: groupSamples.slice(0, 10) }))
     check(!!onGroup && aligned(onGroup.hover, onGroup.group) && onGroup.hover.opacity === '1'
-      && onGroup.group.bg !== 'rgba(0, 0, 0, 0)' && onGroup.group.bg === onGroup.hover.background,
-      'hovering a workspace group header shows the sliding band behind an opaque header', onGroup && { group: onGroup.group, hover: onGroup.hover })
+      && onGroup.group.bg === 'rgba(0, 0, 0, 0)',
+      'hovering a workspace group header shows the same sliding band behind its transparent row', onGroup && { group: onGroup.group, hover: onGroup.hover })
     const groupTargetY = onGroup ? (await page.js(`(() => { const t = getComputedStyle(document.querySelector('[data-worker-highlight="hover"]')).transform; return new DOMMatrixReadOnly(t).m42 })()`)) : 0
     check(groupSamples.some((x) => x.y > groupTargetY + 1 && x.y < beforeGroupY - 1), 'the hover band slides from the worker row onto the workspace group header', { beforeGroupY, groupTargetY, samples: groupSamples.slice(0, 12) })
 

@@ -43,13 +43,13 @@ export default function ViewHeader({ title, count, after, right, center, leading
 }) {
   const { colors, background } = useTheme()
   const macChrome = isMacOS()
-  // The header keeps its own original canvas background (not transparent over
-  // a background image); when an app-wide background image is on, its alpha
+  // The header keeps its own original canvas background, but when an app-wide
+  // background is on (image or just the scheme colour + texture), its alpha
   // follows the sidebar's independent background transparency so the two
-  // surfaces reveal the image together.
+  // surfaces reveal the background together.
   const headerBg = withAlphaColor(
     colors.bg,
-    background.enabled !== false && background.image && background.scope === 'app' ? background.sidebarOpacity : 1,
+    background.enabled !== false && background.scope === 'app' ? background.sidebarOpacity : 1,
   )
   // Every page header gets the "show sidebar" button from the shared context
   // whenever the desktop sidebar is hidden; a caller can still override the

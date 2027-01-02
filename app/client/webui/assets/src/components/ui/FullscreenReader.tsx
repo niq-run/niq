@@ -130,7 +130,7 @@ export default function FullscreenReader({
   profileKind?: 'narrow' | 'wide'
   children: (content: { className: string; style: CSSProperties }) => ReactNode
 }) {
-  const { colors, background } = useTheme()
+  const { colors, background, backgroundKind } = useTheme()
   const closeRef = useRef(onClose)
   closeRef.current = onClose
   useEffect(() => pushEscape(() => closeRef.current()), [])
@@ -193,19 +193,24 @@ export default function FullscreenReader({
         overflow: 'hidden',
       }}
     >
-      {background.enabled !== false && background.image && (
+      {background.enabled !== false && (
         // The reader covers the whole app, so the conversation behind it is
         // not visible through a translucent canvas. Re-paint the scheme's
         // background image inside the reader and apply the fullscreen-message
         // transparency as a bg-coloured scrim over it; at the default 100%
-        // opacity the scrim is opaque and the reader looks unchanged.
+        // opacity the scrim is opaque and the reader looks unchanged. With no
+        // image, the same scrim dims the scheme's texture layer (painted by
+        // the active scheme CSS on this reader's ::before), so the
+        // fullscreen transparency slider still reveals texture + base colour.
         <div aria-hidden="true" style={{ position: 'absolute', inset: 0, zIndex: 0, pointerEvents: 'none' }}>
-          <div style={{
-            position: 'absolute', inset: 0,
-            backgroundImage: `url("${background.image.replace(/"/g, '\\"')}")`,
-            backgroundSize: 'cover', backgroundPosition: 'center center', backgroundRepeat: 'no-repeat',
-            opacity: Math.min(1, Math.max(0.05, background.imageOpacity)),
-          }} />
+          {backgroundKind === 'image' && background.image && (
+            <div style={{
+              position: 'absolute', inset: 0,
+              backgroundImage: `url("${background.image.replace(/"/g, '\\"')}")`,
+              backgroundSize: 'cover', backgroundPosition: 'center center', backgroundRepeat: 'no-repeat',
+              opacity: Math.min(1, Math.max(0.05, background.imageOpacity)),
+            }} />
+          )}
           <div style={{ position: 'absolute', inset: 0, background: withAlphaColor(colors.bg, background.fullscreenOpacity) }} />
         </div>
       )}

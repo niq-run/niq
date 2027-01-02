@@ -10,6 +10,9 @@ export interface SegmentedOption<T extends string> {
   value: T
   label: ReactNode
   title?: string
+  // Individual segments may be unavailable (the rest of the control still
+  // works), e.g. a texture tab on a scheme without a texture.
+  disabled?: boolean
 }
 
 export type SegmentedSize = 'xs' | 'sm' | 'md' | 'lg'
@@ -69,6 +72,7 @@ export default function SegmentedControl<T extends string>({ value, options, onC
     >
       {options.map((o, i) => {
         const on = o.value === value
+        const off = disabled || !!o.disabled
         // The end segments follow the frame's corner, so the accent ring on a
         // chosen end piece curves with it instead of squaring off inside it.
         const radius = wrap || options.length === 1
@@ -82,11 +86,11 @@ export default function SegmentedControl<T extends string>({ value, options, onC
           <span
             key={o.value}
             role="tab"
-            className={disabled ? undefined : 'seg-tint'}
+            className={off ? undefined : 'seg-tint'}
             aria-selected={on}
-            aria-disabled={disabled || undefined}
+            aria-disabled={off || undefined}
             title={o.title}
-            onClick={disabled ? undefined : () => onChange(o.value)}
+            onClick={off ? undefined : () => onChange(o.value)}
             style={{
               display: 'inline-flex',
               alignItems: 'center',
@@ -104,7 +108,8 @@ export default function SegmentedControl<T extends string>({ value, options, onC
               zIndex: on ? 1 : 0,
               background: on ? (tone === 'solid' ? colors.accent : colors.selectedBg) : colors.trackBg,
               boxSizing: 'border-box',
-              cursor: disabled ? 'default' : 'pointer',
+              cursor: off ? 'default' : 'pointer',
+              opacity: o.disabled && !disabled ? 0.45 : 1,
               userSelect: 'none',
               whiteSpace: 'nowrap',
               overflow: 'hidden',

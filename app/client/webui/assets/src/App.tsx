@@ -685,7 +685,7 @@ function useTalkRoster(workers: WorkerInfo[]): WorkerInfo[] {
 }
 
 export default function App() {
-  const { dark, mode: themeMode, setMode: setThemeMode, colors, background, activeScheme, schemes, hiddenSchemes, selectedByGroup, confirmScheme, setPreviewScheme } = useTheme()
+  const { dark, mode: themeMode, setMode: setThemeMode, colors, background, backgroundKind, activeScheme, schemes, hiddenSchemes, selectedByGroup, confirmScheme, setPreviewScheme } = useTheme()
   const { t } = useI18n()
   const isMobile = useIsMobile()
   // Keep the fixed shell (and the composer at its bottom edge) above the
@@ -3690,13 +3690,14 @@ export default function App() {
   }
 
   // ── Render ──
-  const bgUrl = (background.enabled !== false && background.image) ? `url("${background.image.replace(/"/g, '\\"')}")` : ''
+  const bgUrl = (backgroundKind === 'image' && background.enabled !== false && background.image) ? `url("${background.image.replace(/"/g, '\\"')}")` : ''
   const appBackground = !!bgUrl && background.scope === 'app'
   // The talk-only scope paints behind the conversation column only, and is
   // limited to the actual talk view (not management panels / other views).
   const talkBackground = !!bgUrl && background.scope === 'talk' && view === 'talk' && !panel
   const imageOpacity = Math.min(1, Math.max(0.05, background.imageOpacity))
-  const headerBg = withAlphaColor(colors.bg, appBackground ? background.sidebarOpacity : 1)
+  const appSurfaceTranslucent = background.enabled !== false && background.scope === 'app'
+  const headerBg = withAlphaColor(colors.bg, appSurfaceTranslucent ? background.sidebarOpacity : 1)
   const bgLayerStyle: React.CSSProperties = {
     position: 'absolute', inset: 0, zIndex: 0, pointerEvents: 'none',
     backgroundImage: bgUrl, backgroundSize: 'cover', backgroundPosition: 'center center', backgroundRepeat: 'no-repeat',

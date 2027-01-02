@@ -5,6 +5,7 @@ export interface ChoicePillOption<T extends string> {
   value: T
   label: ReactNode
   title?: string
+  disabled?: boolean
 }
 
 export type ChoicePillSize = 'sm' | 'lg'

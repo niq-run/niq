@@ -408,7 +408,7 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
   const {
     dark, mode: themeMode, setMode: setThemeMode, colors,
     schemes, hiddenSchemes, selectedByGroup, activeScheme, previewScheme, setPreviewScheme, confirmScheme, background,
-    setBackground, textureEnabled, setTextureEnabled,
+    setBackground,
   } = useTheme()
   const { lang, setLang, t } = useI18n()
   const projectScope = useProjectScope()
@@ -2010,10 +2010,10 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
   // to half.
   const iconScale = Math.max(0.5, 1 - iconProgress)
   const iconOpacity = Math.max(0, 1 - 2 * iconProgress)
-  // Sidebar background transparency only applies when an app-wide background
-  // image sits behind the sidebar; talk-only backgrounds stay behind the main
-  // column and leave the sidebar opaque.
-  const sidebarBg = background.enabled !== false && background.image && background.scope === 'app'
+  // Sidebar background transparency applies whenever the app-wide background
+  // (image or the scheme colour + texture) sits behind it; talk-only
+  // backgrounds stay behind the main column and leave the sidebar opaque.
+  const sidebarBg = background.enabled !== false && background.scope === 'app'
     ? withAlphaColor(colors.inputBg, background.sidebarOpacity)
     : colors.inputBg
 
@@ -2369,9 +2369,9 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
     cursor: 'pointer', userSelect: 'none', display: 'flex', alignItems: 'center', gap: 8,
     padding: '6px 12px', fontSize: fontSizes.sm, color: colors.text, lineHeight: 1.4,
   }
-  // Only themes that declare a texture or adjustable variables get a Theme
-  // options entry; the rest keep the original three-row actions block.
-  const activeHasThemeOptions = !!(activeScheme.textureCss || (activeScheme.varsSchema && activeScheme.varsSchema.length > 0))
+  // Only themes that declare adjustable variables get a Theme options entry;
+  // background textures now live inside the background settings drawer.
+  const activeHasThemeOptions = !!(activeScheme.varsSchema && activeScheme.varsSchema.length > 0)
 
   // The swapped project nav is bottom-anchored above the footer. Its collapsed
   // geometry is intentionally fixed: swap divider 17 + 8/8 margins, section
@@ -3109,16 +3109,10 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
           display: 'flex', flexDirection: 'column', alignItems: 'stretch',
           ...(secondLineBranch ? { gap: 4 } : null),
           padding: `${workerItemPadY}px ${contentPadX}px`,
-          // Sticks to the top of the worker list while its group scrolls, then
-          // is pushed out by the next group's header (the group wrapper bounds
-          // it) — the same behaviour as a folded run's chip. Opaque: rows pass
-          // underneath it.
-          position: 'sticky', top: 0, zIndex: 1,
-          // Sticky headers must stay opaque so rows scrolling underneath never
-          // bleed through. While hovered, paint the same band colour directly on
-          // the header instead of turning it transparent over the shared band.
-          background: hovered ? colors.bgLight : colors.inputBg,
-          transition: 'background-color 180ms cubic-bezier(0.2, 0, 0, 1)',
+          // Ordinary flow like the worker rows: no sticky opaque fill, so the
+          // sidebar's translucent background/texture stays continuous across
+          // group headers and the shared sliding hover band paints them too.
+          background: 'transparent',
           // A caption, not a row label: smaller and dimmer than the items it
           // introduces, while the shared padding keeps the row height identical.
           color: colors.textDimmed,
@@ -3374,11 +3368,9 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
         style={{
           display: 'flex', alignItems: 'center', gap: 6,
           padding: `${workerItemPadY}px ${contentPadX}px`,
-          position: 'sticky', top: 0, zIndex: 1,
-          // Stay opaque while hovered (same band colour) so rows scrolling
-          // under the sticky header cannot show through.
-          background: hovered ? colors.bgLight : colors.inputBg,
-          transition: 'background-color 180ms cubic-bezier(0.2, 0, 0, 1)',
+          // Same normal-flow transparent row surface as the workspace headers
+          // and worker items; the shared sliding hover band paints behind it.
+          background: 'transparent',
           color: colors.textDimmed,
           fontSize: fontSizes.sm, lineHeight: optLine,
           userSelect: 'none', minWidth: 0, cursor: 'pointer',
@@ -4082,45 +4074,6 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
                           >
                             <span style={{ color: colors.textDimmed, flexShrink: 0 }}>{'‹'}</span>
                             <span style={{ flex: 1 }}>{t('theme.options.title')}</span>
-                          </div>
-                          <div style={{ padding: '8px 12px 2px', fontSize: fontSizes.xs, color: colors.textDimmed }}>
-                            {t('theme.options.texture')}
-                          </div>
-                          <div
-                            className="btn-hover"
-                            role="switch"
-                            aria-checked={!!activeScheme.textureCss && textureEnabled}
-                            aria-disabled={!activeScheme.textureCss || undefined}
-                            aria-label={t('theme.texture.label')}
-                            title={activeScheme.textureCss ? undefined : t('theme.texture.unavailable')}
-                            onClick={(e) => {
-                              e.stopPropagation()
-                              if (!activeScheme.textureCss) return
-                              setTextureEnabled(!textureEnabled)
-                            }}
-                            style={{
-                              ...schemeSubmenuRow,
-                              opacity: activeScheme.textureCss ? 1 : 0.45,
-                              padding: '6px 12px',
-                            }}
-                          >
-                            <span style={{ flex: 1 }}>{t('theme.texture.label')}</span>
-                            <span
-                              aria-hidden="true"
-                              style={{
-                                position: 'relative', width: 34, height: 20, borderRadius: 10, flexShrink: 0,
-                                cursor: activeScheme.textureCss ? 'pointer' : 'default',
-                                background: activeScheme.textureCss && textureEnabled ? colors.sidebarAccent : colors.border,
-                                transition: 'background 0.15s ease',
-                              }}
-                            >
-                              <span style={{
-                                position: 'absolute', top: 3, left: activeScheme.textureCss && textureEnabled ? 17 : 3,
-                                width: 14, height: 14, borderRadius: '50%',
-                                background: activeScheme.textureCss && textureEnabled ? colors.onAccent : colors.bg,
-                                transition: 'left 0.15s ease',
-                              }} />
-                            </span>
                           </div>
                           <ThemeVarsControls />
                         </div>
