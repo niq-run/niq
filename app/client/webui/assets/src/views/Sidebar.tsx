@@ -3114,10 +3114,11 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
           // it) — the same behaviour as a folded run's chip. Opaque: rows pass
           // underneath it.
           position: 'sticky', top: 0, zIndex: 1,
-          // Transparent while hovered so the sliding hover band behind the
-          // list paints the group header like every worker row; opaque
-          // otherwise so scrolling rows stay hidden underneath the sticky bar.
-          background: hovered ? 'transparent' : colors.inputBg,
+          // Sticky headers must stay opaque so rows scrolling underneath never
+          // bleed through. While hovered, paint the same band colour directly on
+          // the header instead of turning it transparent over the shared band.
+          background: hovered ? colors.bgLight : colors.inputBg,
+          transition: 'background-color 180ms cubic-bezier(0.2, 0, 0, 1)',
           // A caption, not a row label: smaller and dimmer than the items it
           // introduces, while the shared padding keeps the row height identical.
           color: colors.textDimmed,
@@ -3374,9 +3375,10 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
           display: 'flex', alignItems: 'center', gap: 6,
           padding: `${workerItemPadY}px ${contentPadX}px`,
           position: 'sticky', top: 0, zIndex: 1,
-          // Transparent while hovered so the shared sliding band paints this
-          // header like the other rows; opaque otherwise for the sticky bar.
-          background: hovered ? 'transparent' : colors.inputBg,
+          // Stay opaque while hovered (same band colour) so rows scrolling
+          // under the sticky header cannot show through.
+          background: hovered ? colors.bgLight : colors.inputBg,
+          transition: 'background-color 180ms cubic-bezier(0.2, 0, 0, 1)',
           color: colors.textDimmed,
           fontSize: fontSizes.sm, lineHeight: optLine,
           userSelect: 'none', minWidth: 0, cursor: 'pointer',
