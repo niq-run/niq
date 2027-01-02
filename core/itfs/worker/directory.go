@@ -2,7 +2,17 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"time"
+)
+
+var (
+	// ErrNoRuntime reports that no live runtime is registered for placement.
+	ErrNoRuntime = errors.New("directory: no runtime available")
+	// ErrNoOwner reports that the worker has no active owner lease.
+	ErrNoOwner = errors.New("directory: worker has no owner")
+	// ErrEpochMismatch reports that an owner mutation named a stale epoch.
+	ErrEpochMismatch = errors.New("directory: owner epoch mismatch")
 )
 
 // Owner is the active ownership lease of a worker: which runtime holds its

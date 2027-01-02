@@ -6,7 +6,7 @@ import (
 	"log"
 	"time"
 
-	"github.com/niq-run/niq/app/standalone/worker/runtimegateway"
+	"github.com/niq-run/niq/app/standalone/worker/workergateway"
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	coreworker "github.com/niq-run/niq/core/itfs/worker"
 	"github.com/niq-run/niq/core/kit/baseworker"
@@ -64,24 +64,24 @@ func (ctx BuildContext) ParamsPatch(id string) func(map[string]any) error {
 	return ctx.ConfigPatch(id)
 }
 
-// EventSender returns the event-facing outbound capability for workerID when
-// the WorkerRuntimeGateway is configured.
+// EventSender returns the worker-facing outbound capability for workerID. The
+// assembly injects the Outbox factory; WorkerGateway no longer owns routing.
 func (ctx BuildContext) EventSender(workerID string) corebus.EventSender {
-	if ctx.WorkerRuntime == nil {
+	if ctx.Outbox == nil {
 		return nil
 	}
-	return ctx.WorkerRuntime.EventSender(workerID)
+	return ctx.Outbox(workerID)
 }
 
 // InternalMailboxOpener returns the mailbox opener for the standalone internal
 // runtime: each OpenInbox opens a fresh logical-inbox lease for that worker
 // activation and feeds the mailbox from it as ExternalSource.
-func InternalMailboxOpener(gateway *runtimegateway.Gateway) baseworker.MailboxOpener {
-	return func(_ context.Context, workerID string) (baseworker.Mailbox, error) {
+func InternalMailboxOpener(gateway *workergateway.WorkerGateway) baseworker.MailboxOpener {
+	return func(ctx context.Context, workerID string) (baseworker.Mailbox, error) {
 		if gateway == nil {
-			return nil, fmt.Errorf("standalone: WorkerRuntimeGateway is not configured")
+			return nil, fmt.Errorf("standalone: WorkerGateway is not configured")
 		}
-		lease, err := gateway.OpenLease(workerID)
+		lease, err := gateway.OpenLease(ctx, workerID)
 		if err != nil {
 			return nil, err
 		}
@@ -163,7 +163,7 @@ func (ctx BuildContext) inject(spec coreworker.SpawnSpec) coreworker.SpawnSpec {
 // MailboxOpener returns the legacy direct-channel mailbox factory used while
 // external-process transport is being migrated in a later step.
 func MailboxOpener(ch corebus.WorkerSideChannel) baseworker.MailboxOpener {
-	return func(_ context.Context, workerID string) (baseworker.Mailbox, error) {
+	return func(ctx context.Context, workerID string) (baseworker.Mailbox, error) {
 		return mailbox.New(mailbox.Config{
 			WorkerID: workerID,
 			Channel:  ch,

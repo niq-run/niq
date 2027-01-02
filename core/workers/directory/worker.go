@@ -28,10 +28,27 @@ import (
 	"github.com/niq-run/niq/core/kit/baseworker"
 )
 
+// Record is one worker entry in a roster source.
+type Record struct {
+	WorkerID    string
+	Type        string
+	Description string
+	State       string
+}
+
+// RosterSource is a read-only roster backend. When configured, DirectoryWorker
+// serves search from it instead of accumulating its own map from worker.ready/
+// worker.gone events. In standalone this is backed by the local DirectoryRegistry.
+type RosterSource interface {
+	Roster() []Record
+}
+
 // Config holds the construction inputs for a directory worker.
 type Config struct {
 	ID     string
 	Events corebus.EventSender
+	// Roster, when non-nil, is the authoritative read-only roster source.
+	Roster RosterSource
 	// Params is the declaration's raw construction params, read only for the
 	// readme customization (params.readme / readme_append and {{key}} placeholders).
 	Params map[string]any
@@ -49,6 +66,7 @@ type workerRecord struct {
 type DirectoryWorker struct {
 	baseworker.BaseWorker
 	params        map[string]any // declaration params, for the readme customization
+	roster        RosterSource
 	started       bool
 	cancel        context.CancelFunc
 	mu            sync.Mutex
@@ -77,6 +95,7 @@ func New(cfg Config) *DirectoryWorker {
 	w := &DirectoryWorker{
 		BaseWorker: baseworker.NewBaseWorker(id, cfg.Events),
 		params:     cfg.Params,
+		roster:     cfg.Roster,
 		workers:    make(map[string]workerRecord),
 	}
 	w.SetPresence(baseworker.Presence{
@@ -104,11 +123,16 @@ func (w *DirectoryWorker) Start(ctx context.Context) error {
 
 	// Health is a request: give it an id before the watch loop starts, so a
 	// reply can be matched. The id is the event id (UUIDv7), unique per start.
-	probe := event.New(event.TypeWorkerHealth, w.ID(), map[string]any{})
-	probe.RequestId = probe.ID
-	probe.ExcludeWorkerID = w.ID()
-	probe.Transient = true // presence: live-only, not durable history
-	w.healthProbeID = probe.ID
+	// With a roster source the registry is authoritative, so no self-healing
+	// health probe is needed to populate the local map.
+	var probe event.Event
+	if w.roster == nil {
+		probe = event.New(event.TypeWorkerHealth, w.ID(), map[string]any{})
+		probe.RequestId = probe.ID
+		probe.ExcludeWorkerID = w.ID()
+		probe.Transient = true // presence: live-only, not durable history
+		w.healthProbeID = probe.ID
+	}
 
 	inbox, err := w.OpenInbox(runCtx)
 	if err != nil {
@@ -118,8 +142,10 @@ func (w *DirectoryWorker) Start(ctx context.Context) error {
 	go w.watch(runCtx, inbox)
 	w.AnnounceReady()
 	w.rememberSelf()
-	if err := w.Events.Broadcast(context.Background(), probe); err != nil {
-		log.Printf("[directory %s] health probe failed: %v", w.ID(), err)
+	if w.roster == nil {
+		if err := w.Events.Broadcast(context.Background(), probe); err != nil {
+			log.Printf("[directory %s] health probe failed: %v", w.ID(), err)
+		}
 	}
 
 	w.started = true
@@ -250,9 +276,9 @@ func (w *DirectoryWorker) registerExtensions() {
 // directoryReadme is the agent-facing usage guide returned by worker.readme.
 const directoryReadme = `# directory — fleet roster
 
-This worker is a read-only observer of the bus. It learns every worker from its
-worker.ready broadcasts and the request.completed answers to its health probe, and forgets it on
-worker.gone; it has no lifecycle authority.
+This worker is a read-only roster view. In standalone it reads the local Directory
+registry; without a roster backend it falls back to learning from worker.ready and
+worker.gone broadcasts. It has no lifecycle authority.
 
 ## Tools
 
@@ -281,10 +307,30 @@ worker.gone; it has no lifecycle authority.
 
 // readmeText is the guide plus the number of workers currently in the roster.
 func (w *DirectoryWorker) readmeText() string {
-	w.dirMu.Lock()
-	n := len(w.workers)
-	w.dirMu.Unlock()
+	n := len(w.rosterSnapshot())
 	return fmt.Sprintf("%s\n\n## Current\n\n- workers known: %d\n", directoryReadme, n)
+}
+
+// rosterSnapshot returns the current roster view. A configured RosterSource is
+// authoritative (standalone DirectoryRegistry); otherwise the worker falls back
+// to presence learned from worker.ready/gone on the bus.
+func (w *DirectoryWorker) rosterSnapshot() map[string]workerRecord {
+	if w.roster != nil {
+		out := make(map[string]workerRecord)
+		for _, rec := range w.roster.Roster() {
+			if rec.State == "active" || rec.State == "running" {
+				out[rec.WorkerID] = workerRecord{Type: rec.Type, Description: rec.Description}
+			}
+		}
+		return out
+	}
+	w.dirMu.Lock()
+	defer w.dirMu.Unlock()
+	out := make(map[string]workerRecord, len(w.workers))
+	for id, rec := range w.workers {
+		out[id] = rec
+	}
+	return out
 }
 
 // handleSearch answers both "who is here" and "which one do I mean". With no
@@ -297,15 +343,14 @@ func (w *DirectoryWorker) handleSearch(evt event.Event, tc baseworker.ToolCall) 
 	allowType := typeFilter(tc.Args)
 
 	if query == "" {
-		w.dirMu.Lock()
-		roster := make([]searchHit, 0, len(w.workers))
-		for id, rec := range w.workers {
+		snapshot := w.rosterSnapshot()
+		roster := make([]searchHit, 0, len(snapshot))
+		for id, rec := range snapshot {
 			if !allowType(rec.Type) {
 				continue
 			}
 			roster = append(roster, searchHit{WorkerID: id, Type: rec.Type})
 		}
-		w.dirMu.Unlock()
 		sort.Slice(roster, func(i, j int) bool { return roster[i].WorkerID < roster[j].WorkerID })
 
 		w.ReplyCompleted(evt.WorkerId, tc.CallID, map[string]any{
@@ -326,9 +371,9 @@ func (w *DirectoryWorker) handleSearch(evt event.Event, tc baseworker.ToolCall) 
 		limit = 100
 	}
 
-	w.dirMu.Lock()
+	snapshot := w.rosterSnapshot()
 	hits := make([]searchHit, 0)
-	for id, rec := range w.workers {
+	for id, rec := range snapshot {
 		if !allowType(rec.Type) {
 			continue
 		}
@@ -336,7 +381,6 @@ func (w *DirectoryWorker) handleSearch(evt event.Event, tc baseworker.ToolCall) 
 			hits = append(hits, hit)
 		}
 	}
-	w.dirMu.Unlock()
 
 	total := len(hits)
 	sort.Slice(hits, func(i, j int) bool {

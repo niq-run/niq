@@ -4,7 +4,8 @@ import (
 	"time"
 
 	"github.com/niq-run/niq/app/standalone/credentials"
-	"github.com/niq-run/niq/app/standalone/worker/runtimegateway"
+	"github.com/niq-run/niq/app/standalone/worker/directoryregistry"
+	"github.com/niq-run/niq/app/standalone/worker/workergateway"
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
 	llm "github.com/niq-run/niq/core/itfs/llm"
@@ -36,9 +37,16 @@ type BuildContext struct {
 	// Listener is the legacy in-process transport used by the legacy fallback
 	// path in tests; production in-process workers use Inbox instead.
 	Listener *inprocess.InProcListener
-	// WorkerRuntime is the standalone WorkerRuntimeGateway. When non-nil,
-	// in-process workers are built on the new transport-neutral runtime path.
-	WorkerRuntime *runtimegateway.Gateway
+	// WorkerRuntime is the standalone WorkerGateway. When non-nil, in-process
+	// workers are built on the new transport-neutral runtime path.
+	WorkerRuntime *workergateway.WorkerGateway
+	// Directory is the local activation/lease registry. DirectoryWorker reads its
+	// active roster view from this single authority.
+	Directory *directoryregistry.Registry
+	// Outbox returns the worker-facing outbound event capability bound to a
+	// worker id. The assembly wires it over the authenticated router; workers
+	// never receive a router or connection handle.
+	Outbox func(workerID string) corebus.EventSender
 	// Manager is the instance manager, for a builder that persists state at
 	// runtime (`Checkpoint`).
 	Manager *lifecycle.Controller

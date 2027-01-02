@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/niq-run/niq/app/standalone/credentials"
 	"github.com/niq-run/niq/app/standalone/worker/builtin"
+	"github.com/niq-run/niq/app/standalone/worker/directoryregistry"
 	"github.com/niq-run/niq/app/standalone/worker/process"
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	coreworker "github.com/niq-run/niq/core/itfs/worker"
@@ -32,6 +33,8 @@ type localConfig struct {
 	Supervisor *process.Supervisor
 	// Registry holds live identities, including process-worker projections.
 	Registry eventbus.IdentityTable
+	// Directory is the local activation/lease registry and roster backend.
+	Directory *directoryregistry.Registry
 	// Bus is the durable identity control plane. Required.
 	Bus corebus.IdentityController
 	// Credentials is the gateway credential module client used to revoke a
@@ -58,6 +61,7 @@ type localState struct {
 	manifests   ManifestStore
 	supervisor  *process.Supervisor
 	registry    eventbus.IdentityTable
+	directory   *directoryregistry.Registry
 	bus         corebus.IdentityController
 	credentials WorkerCredentialManager
 	engine      *eventbus.Router
@@ -107,6 +111,7 @@ func newLocalState(cfg localConfig) *localState {
 		manifests:   cfg.Manifests,
 		supervisor:  cfg.Supervisor,
 		registry:    cfg.Registry,
+		directory:   cfg.Directory,
 		bus:         cfg.Bus,
 		credentials: cfg.Credentials,
 		engine:      cfg.Router,
@@ -159,9 +164,24 @@ func (b *localState) addBuiltin(info coreworker.WorkerInfo, hosted bool) {
 	}
 	b.builtins[info.ID] = builtinEntry{info: info, hosted: hosted}
 	b.builtinsMu.Unlock()
+	b.syncDirectoryProfile(info)
 	if info.Protected {
 		b.markProtected([]string{info.ID})
 	}
+}
+
+// syncDirectoryProfile keeps the roster metadata projection in the local
+// Directory up to date. Activation state is intentionally left to the owner
+// lease (EnsureOwner/ReleaseOwner), never to declaration state.
+func (b *localState) syncDirectoryProfile(info coreworker.WorkerInfo) {
+	if b.directory == nil || info.ID == "" {
+		return
+	}
+	b.directory.SetProfile(directoryregistry.Profile{
+		WorkerID:    info.ID,
+		Type:        info.Type,
+		Description: info.Description,
+	})
 }
 
 func (b *localState) builtin(id string) (builtinEntry, bool) {

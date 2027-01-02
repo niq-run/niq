@@ -4,7 +4,6 @@ package directory
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"sort"
 	"sync"
@@ -15,11 +14,11 @@ import (
 
 var (
 	// ErrNoRuntime reports that no live runtime is registered for placement.
-	ErrNoRuntime = errors.New("directory: no runtime available")
+	ErrNoRuntime = coreworker.ErrNoRuntime
 	// ErrNoOwner reports that the worker has no active owner lease.
-	ErrNoOwner = errors.New("directory: worker has no owner")
+	ErrNoOwner = coreworker.ErrNoOwner
 	// ErrEpochMismatch reports that an owner mutation named a stale epoch.
-	ErrEpochMismatch = errors.New("directory: owner epoch mismatch")
+	ErrEpochMismatch = coreworker.ErrEpochMismatch
 )
 
 // Memory is an in-memory coreworker.Directory implementation. It is the

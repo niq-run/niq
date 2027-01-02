@@ -24,8 +24,10 @@ import (
 	projworker "github.com/niq-run/niq/app/standalone/worker"
 	projbuiltin "github.com/niq-run/niq/app/standalone/worker/builtin"
 	projworkers "github.com/niq-run/niq/app/standalone/worker/builtin/workers"
+	projdirreg "github.com/niq-run/niq/app/standalone/worker/directoryregistry"
+	projoutbox "github.com/niq-run/niq/app/standalone/worker/outbox"
 	projprocess "github.com/niq-run/niq/app/standalone/worker/process"
-	projrtg "github.com/niq-run/niq/app/standalone/worker/runtimegateway"
+	projwg "github.com/niq-run/niq/app/standalone/worker/workergateway"
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
 	"github.com/niq-run/niq/core/itfs/worker"
@@ -237,8 +239,22 @@ func runAssembly(opts assemblyOptions) error {
 		evtStore = eventbus.NewMemoryStore()
 	}
 	engine := eventbus.NewRouter(registry, evtStore)
-	workerRuntime := projrtg.New(engine, engine.BroadcastGone)
+	// Runtime attention: manifest.Subscribe narrows identity.SubscribeAllow in
+	// RouteTable. Read live so config updates take effect without restart.
+	engine.SetAttentionResolver(func(workerID string) []event.EventPattern {
+		m, ok, err := manifests.Get(workerID)
+		if err != nil || !ok || m == nil {
+			return nil
+		}
+		return m.Subscribe
+	})
+	activationDir := projdirreg.New(projdirreg.Config{})
+	workerRuntime := projwg.New(projwg.Config{
+		Directory: activationDir,
+		OnGone:    engine.BroadcastGone,
+	})
 	engine.AddSink(workerRuntime)
+	outboxes := projoutbox.New(engine)
 
 	// A temporary identity lives only as long as its connection. Revoking it on
 	// worker.gone is what makes a session-scoped (ephemeral) worker one-shot;
@@ -323,6 +339,7 @@ func runAssembly(opts assemblyOptions) error {
 		Manifests:   manifests,
 		StateStore:  stateStore,
 		Registry:    registry,
+		Directory:   activationDir,
 		Bus:         busControl,
 		Credentials: credMgr,
 		Router:      engine,
@@ -330,7 +347,7 @@ func runAssembly(opts assemblyOptions) error {
 		Secrets:     creds,
 	})
 
-	credWorker, err := joinCredentialWorker(ctx, creds, workerRuntime, busControl)
+	credWorker, err := joinCredentialWorker(ctx, creds, workerRuntime, outboxes, busControl)
 	if err != nil {
 		return fmt.Errorf("project: join credential worker: %w", err)
 	}
@@ -340,6 +357,8 @@ func runAssembly(opts assemblyOptions) error {
 		ProjectID:          opts.ContextInfo.Project,
 		Bus:                busControl,
 		WorkerRuntime:      workerRuntime,
+		Directory:          activationDir,
+		Outbox:             outboxes.For,
 		Manager:            cp.Manager(),
 		Manifest:           cp.Manifest(),
 		Lifecycle:          cp.LifecycleController(),
@@ -440,7 +459,7 @@ func runAssembly(opts assemblyOptions) error {
 		if opts.UploadDir != "" {
 			app.SetUploadDir(opts.UploadDir)
 		}
-		uiWorker, err := joinWebUIWorker(ctx, app, busControl, workerRuntime, cp)
+		uiWorker, err := joinWebUIWorker(ctx, app, busControl, workerRuntime, outboxes, cp)
 		if err != nil {
 			return fmt.Errorf("project: join webui worker: %w", err)
 		}
@@ -533,7 +552,7 @@ func bindServer(reqAddr string, start func(addr string) (string, error)) (string
 // builder, grants declared in code. It needs the shared secret store's write
 // capability; consumers reach it over the bus and read secret entries through
 // their own read-only views.
-func joinCredentialWorker(ctx context.Context, creds *credspkg.Store, workerRuntime *projrtg.Gateway, bus corebus.IdentityController) (*credential.Worker, error) {
+func joinCredentialWorker(ctx context.Context, creds *credspkg.Store, workerRuntime *projwg.WorkerGateway, outboxes projoutbox.Factory, bus corebus.IdentityController) (*credential.Worker, error) {
 	id := projbuiltin.DefaultCredentialWorkerID
 	identity := corebus.Identity{
 		WorkerID: id,
@@ -551,7 +570,7 @@ func joinCredentialWorker(ctx context.Context, creds *credspkg.Store, workerRunt
 	}
 	w := credential.New(credential.Config{
 		ID:           id,
-		Events:       workerRuntime.EventSender(id),
+		Events:       outboxes.For(id),
 		Secrets:      creds,
 		Resolve:      creds.Resolve,
 		UserWorkerID: projbuiltin.DefaultUserWorkerID,
@@ -574,7 +593,8 @@ func joinWebUIWorker(
 	ctx context.Context,
 	app *api.Server,
 	bus corebus.IdentityController,
-	workerRuntime *projrtg.Gateway,
+	workerRuntime *projwg.WorkerGateway,
+	outboxes projoutbox.Factory,
 	cp *projworker.ControlPlane,
 ) (*user.Worker, error) {
 	id := projbuiltin.DefaultUserWorkerID
@@ -632,7 +652,7 @@ func joinWebUIWorker(
 		ID:          id,
 		Type:        projbuiltin.TypeUser,
 		Description: "User interface worker: WebUI input, approvals, and conversation.",
-		Events:      workerRuntime.EventSender(id),
+		Events:      outboxes.For(id),
 		// The human answers elicitations here: the worker declares the capability
 		// in its watch contract and parks requests for the app to render.
 		OnDurableChange: save,

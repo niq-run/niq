@@ -73,7 +73,9 @@ func (b *manifestController) createLocked(spec coreworker.WorkerManifest) (corew
 	if err := b.manifests.Add(&m); err != nil {
 		return coreworker.WorkerInfo{}, err
 	}
-	return b.infoFor(&m), nil
+	info := b.infoFor(&m)
+	b.syncDirectoryProfile(info)
+	return info, nil
 }
 
 // validateWorkerID accepts any name that can serve as a bus identity and an
@@ -242,8 +244,10 @@ func (b *manifestController) Update(_ context.Context, id string, patch corework
 	if err := b.manifests.Update(&next); err != nil {
 		return coreworker.WorkerInfo{}, err
 	}
+	info := b.infoFor(&next)
+	b.syncDirectoryProfile(info)
 	b.logf("[worker %s] updated %s", b.projectID, id)
-	return b.infoFor(&next), nil
+	return info, nil
 }
 
 // validateSubscribe checks every runtime subscription is covered by the
@@ -357,6 +361,9 @@ func (b *manifestController) Archive(_ context.Context, id string, archived bool
 			return err
 		}
 		b.dropRuntimeIdentity(id)
+		if b.directory != nil {
+			b.directory.DeleteProfile(id)
+		}
 		b.logf("[worker %s] archived %s", b.projectID, id)
 		return nil
 	}
@@ -368,6 +375,9 @@ func (b *manifestController) Archive(_ context.Context, id string, archived bool
 	}
 	if err := b.manifests.Archive(id, false); err != nil {
 		return err
+	}
+	if m, err := b.manifest(id); err == nil {
+		b.syncDirectoryProfile(b.infoFor(m))
 	}
 	b.logf("[worker %s] unarchived %s", b.projectID, id)
 	return nil
@@ -393,6 +403,9 @@ func (b *manifestController) deleteLocked(id string) error {
 	}
 	if err := b.manifests.Delete(id); err != nil {
 		return err
+	}
+	if b.directory != nil {
+		b.directory.DeleteProfile(id)
 	}
 	if b.engine != nil && b.engine.Online(id) {
 		b.engine.Disconnect(id)

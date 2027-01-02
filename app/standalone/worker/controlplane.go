@@ -17,6 +17,7 @@ import (
 	"github.com/niq-run/niq/app/standalone/credentials"
 	"github.com/niq-run/niq/app/standalone/worker/builtin"
 	"github.com/niq-run/niq/app/standalone/worker/builtin/workers"
+	"github.com/niq-run/niq/app/standalone/worker/directoryregistry"
 	"github.com/niq-run/niq/app/standalone/worker/process"
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	coreworker "github.com/niq-run/niq/core/itfs/worker"
@@ -32,6 +33,7 @@ type Config struct {
 	Manifests   ManifestStore
 	StateStore  lifecycle.WorkerStore
 	Registry    eventbus.IdentityTable
+	Directory   *directoryregistry.Registry
 	Bus         corebus.IdentityController
 	Credentials WorkerCredentialManager
 	Router      *eventbus.Router
@@ -96,6 +98,7 @@ func New(cfg Config) *ControlPlane {
 		Manifests:   cfg.Manifests,
 		Supervisor:  cfg.Supervisor,
 		Registry:    cfg.Registry,
+		Directory:   cfg.Directory,
 		Credentials: cfg.Credentials,
 		Bus:         cfg.Bus,
 		Router:      cfg.Router,
@@ -306,6 +309,9 @@ func (c *ControlPlane) Recover(ctx context.Context) error {
 	manifests, err := c.manifests.List(false)
 	if err != nil {
 		return fmt.Errorf("recover: list manifests: %w", err)
+	}
+	for _, m := range manifests {
+		c.local.syncDirectoryProfile(coreworker.WorkerInfo{ID: m.ID, Type: m.Type, Description: m.Description})
 	}
 	inProc := make([]coreworker.WorkerManifest, 0, len(direct)+len(manifests))
 	// Direct infrastructure starts first so the declarative workers can call

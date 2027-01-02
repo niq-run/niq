@@ -1,31 +1,19 @@
-package runtimegateway
+package workergateway
 
 import (
 	"context"
 	"errors"
-	"sync"
 	"testing"
 	"time"
 
-	corebus "github.com/niq-run/niq/core/itfs/bus"
+	"github.com/niq-run/niq/app/standalone/worker/directoryregistry"
 	"github.com/niq-run/niq/core/itfs/event"
 	coreworker "github.com/niq-run/niq/core/itfs/worker"
 )
 
-type fakeBusHost struct {
-	mu       sync.Mutex
-	requests []capturedRequest
-}
-
-type capturedRequest struct {
-	from string
-	req  corebus.Request
-}
-
-func (f *fakeBusHost) HandleRequest(_ context.Context, req corebus.Request, from string) {
-	f.mu.Lock()
-	f.requests = append(f.requests, capturedRequest{from: from, req: req})
-	f.mu.Unlock()
+func newTestGateway(onGone func(string)) (*WorkerGateway, *directoryregistry.Registry) {
+	dir := directoryregistry.New(directoryregistry.Config{})
+	return New(Config{Directory: dir, OnGone: onGone}), dir
 }
 
 func take(t *testing.T, l *Lease) coreworker.ExternalDelivery {
@@ -39,46 +27,19 @@ func take(t *testing.T, l *Lease) coreworker.ExternalDelivery {
 	return d
 }
 
-func TestEventSenderDelegatesToRouter(t *testing.T) {
-	host := &fakeBusHost{}
-	g := New(host, nil)
-	p := g.EventSender("w1")
-	if p == nil {
-		t.Fatal("nil event sender")
-	}
-	evt := event.New("x", "w1", nil)
-	if err := p.Send(context.Background(), evt, "w2"); err != nil {
-		t.Fatalf("Send: %v", err)
-	}
-	if err := p.Broadcast(context.Background(), evt); err != nil {
-		t.Fatalf("Broadcast: %v", err)
-	}
-	if err := p.Send(context.Background(), evt); err == nil {
-		t.Fatal("Send without target succeeded")
-	}
-	host.mu.Lock()
-	defer host.mu.Unlock()
-	if len(host.requests) != 2 {
-		t.Fatalf("requests = %d, want 2", len(host.requests))
-	}
-	if host.requests[0].from != "w1" || host.requests[0].req.Type != corebus.RequestSend || len(host.requests[0].req.Targets) != 1 {
-		t.Fatalf("send request = %+v", host.requests[0])
-	}
-	if host.requests[1].req.Type != corebus.RequestBroadcast {
-		t.Fatalf("broadcast request = %+v", host.requests[1])
-	}
-}
-
 func TestLeaseFIFOAndAck(t *testing.T) {
-	host := &fakeBusHost{}
 	gone := 0
-	g := New(host, func(string) { gone++ })
-	l, err := g.OpenLease("w1")
+	g, dir := newTestGateway(func(string) { gone++ })
+	l, err := g.OpenLease(context.Background(), "w1")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if l.Epoch() != 1 {
 		t.Fatalf("epoch = %d, want 1", l.Epoch())
+	}
+	owner, ok, _ := dir.Lookup(context.Background(), "w1")
+	if !ok || owner.Epoch != 1 {
+		t.Fatalf("directory owner = %+v ok=%v, want epoch 1", owner, ok)
 	}
 	if !g.Online("w1") {
 		t.Fatal("worker not online with active lease")
@@ -105,8 +66,8 @@ func TestLeaseFIFOAndAck(t *testing.T) {
 	if err := l.Ack(context.Background(), second.MessageID); err != nil {
 		t.Fatal(err)
 	}
-	if g.Pending("w1") != 0 {
-		t.Fatalf("pending after ack = %d, want 0", g.Pending("w1"))
+	if g.Pending("w1") != 0 || !g.QueueIdle("w1") {
+		t.Fatalf("pending after ack = %d", g.Pending("w1"))
 	}
 	if err := l.Close(); err != nil {
 		t.Fatal(err)
@@ -117,16 +78,18 @@ func TestLeaseFIFOAndAck(t *testing.T) {
 	if g.Online("w1") {
 		t.Fatal("worker still online after lease close")
 	}
+	if _, ok, _ := dir.Lookup(context.Background(), "w1"); ok {
+		t.Fatal("directory still has owner after lease close")
+	}
 	if err := g.Deliver(context.Background(), "w1", event.New("late", "a", nil)); !errors.Is(err, ErrInactive) {
 		t.Fatalf("deliver after close = %v, want ErrInactive", err)
 	}
 }
 
 func TestLeaseReplacementFencesOldAndRequeuesInFlight(t *testing.T) {
-	host := &fakeBusHost{}
 	gone := 0
-	g := New(host, func(string) { gone++ })
-	old, err := g.OpenLease("w1")
+	g, _ := newTestGateway(func(string) { gone++ })
+	old, err := g.OpenLease(context.Background(), "w1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +99,7 @@ func TestLeaseReplacementFencesOldAndRequeuesInFlight(t *testing.T) {
 		}
 	}
 	first := take(t, old)
-	fresh, err := g.OpenLease("w1")
+	fresh, err := g.OpenLease(context.Background(), "w1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,10 +129,9 @@ func TestLeaseReplacementFencesOldAndRequeuesInFlight(t *testing.T) {
 }
 
 func TestQueueCapacity(t *testing.T) {
-	host := &fakeBusHost{}
-	g := New(host, nil)
-	g.capacity = 1
-	l, err := g.OpenLease("w1")
+	dir := directoryregistry.New(directoryregistry.Config{})
+	g := New(Config{Directory: dir, Capacity: 1})
+	l, err := g.OpenLease(context.Background(), "w1")
 	if err != nil {
 		t.Fatal(err)
 	}

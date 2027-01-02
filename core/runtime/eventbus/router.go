@@ -11,7 +11,6 @@ import (
 
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
-	"github.com/niq-run/niq/core/kit/helper"
 )
 
 // Router is the EventBus routing core — the "ball".
@@ -31,6 +30,7 @@ type Router struct {
 	channels map[string]corebus.BusSideChannel // legacy direct/external transport only
 	sinks    []corebus.EventSink               // routed events handed to downstream consumers
 	registry IdentityTable
+	routes   *RouteTable
 	store    event.AppendStore   // optional, nil to disable persistence
 	onEvent  []func(event.Event) // optional hooks, called for every routed event
 
@@ -77,6 +77,7 @@ func NewRouter(registry IdentityTable, store event.AppendStore) *Router {
 	return &Router{
 		channels: make(map[string]corebus.BusSideChannel),
 		registry: registry,
+		routes:   NewRouteTable(registry, nil),
 		store:    store,
 		// transientReqs and delegations are small id maps; allocate eagerly so the
 		// note helpers need no lazy-init under their locks.
@@ -95,6 +96,15 @@ func (e *Router) AddSink(sink corebus.EventSink) {
 	}
 	e.mu.Lock()
 	e.sinks = append(e.sinks, sink)
+	e.mu.Unlock()
+}
+
+// SetAttentionResolver installs the runtime subscription source (typically the
+// worker manifest's Subscribe attention list). Effective broadcast matching is
+// identity.SubscribeAllow ∩ attention. The resolver is read live on each route.
+func (e *Router) SetAttentionResolver(fn func(workerID string) []event.EventPattern) {
+	e.mu.Lock()
+	e.routes.SetAttentionResolver(fn)
 	e.mu.Unlock()
 }
 
@@ -221,7 +231,8 @@ func (e *Router) broadcastGone(ctx context.Context, workerID string) {
 	// not a publish by the worker — the bus must be able to announce departure
 	// even when the worker's PublishAllow would not grant worker.gone.
 	e.mu.RLock()
-	e.broadcastLocked(ctx, evt, workerID)
+	targets := e.routes.MatchBroadcast(evt, e.broadcastCandidatesLocked())
+	e.broadcastLocked(ctx, evt, workerID, targets)
 	e.mu.RUnlock()
 }
 
@@ -305,20 +316,19 @@ func (e *Router) handleSend(ctx context.Context, req corebus.Request, from strin
 			evt.TargetWorkerID = req.Targets[0]
 		}
 
+		decision := e.routes.DecideSend(from, evt, req.Targets)
+		for _, rej := range decision.Rejected {
+			switch rej.Reason {
+			case RouteRejectPublishDenied:
+				log.Printf("[eventbus] send: %s denied publish %s to %s (delegator %q)", from, evt.Type, rej.Target, evt.DelegatorID)
+				e.replyUndelivered(ctx, from, rej.Target, evt, event.TypeRequestRejected, rej.Message)
+			case RouteRejectAcceptFrom:
+				log.Printf("[eventbus] send: %s rejected by %s (accept_from)", from, rej.Target)
+				e.replyUndelivered(ctx, from, rej.Target, evt, event.TypeRequestRejected, rej.Message)
+			}
+		}
 		delivered := 0
-		for _, target := range req.Targets {
-			if !e.publishSendAllowedDelegated(from, evt, target) {
-				log.Printf("[eventbus] send: %s denied publish %s to %s (delegator %q)", from, evt.Type, target, evt.DelegatorID)
-				e.replyUndelivered(ctx, from, target, evt, event.TypeRequestRejected,
-					fmt.Sprintf("publish denied: %s may not send %s to %s", from, evt.Type, target))
-				continue
-			}
-			if !e.acceptsFrom(target, from) {
-				log.Printf("[eventbus] send: %s rejected by %s (accept_from)", from, target)
-				e.replyUndelivered(ctx, from, target, evt, event.TypeRequestRejected,
-					fmt.Sprintf("worker %s does not accept calls from %s", target, from))
-				continue
-			}
+		for _, target := range decision.Targets {
 			ok, err := e.deliverLocked(ctx, target, evt)
 			if !ok {
 				log.Printf("[eventbus] send: target %s not online (from %s)", target, from)
@@ -403,29 +413,24 @@ func (e *Router) handleBroadcast(ctx context.Context, req corebus.Request, from 
 			continue
 		}
 		evt.WorkerId = from
-		if !e.publishBroadcastAllowedDelegated(from, evt) {
-			log.Printf("[eventbus] broadcast: %s denied publish %s (delegator %q)", from, evt.Type, evt.DelegatorID)
-			continue
-		}
 		// Preserve the trace_id the sender stamped on the event when the request
 		// carries none (the in-process transport never sets req.TraceID).
 		if req.TraceID != "" {
 			evt.TraceID = req.TraceID
 		}
-
-		e.broadcastLocked(ctx, evt, from)
+		decision := e.routes.DecideBroadcast(from, evt, e.broadcastCandidatesLocked())
+		if !decision.PublishAllowed {
+			log.Printf("[eventbus] broadcast: %s denied publish %s (delegator %q)", from, evt.Type, evt.DelegatorID)
+			continue
+		}
+		e.broadcastLocked(ctx, evt, from, decision.Targets)
 	}
 }
 
-// broadcastLocked delivers a broadcast to every matching online subscriber. It
-// must be called with e.mu held (RLock). The publisher ACL has already been
-// checked by the caller.
-func (e *Router) broadcastLocked(ctx context.Context, evt event.Event, from string) {
-	// Snapshot for the log before any recipient can touch the payload: see
-	// auditCopy.
-	audit := auditCopy(evt)
-	// Find all targets: legacy channels plus workers reported online by an
-	// attached sink (WorkerRuntimeGateway).
+// broadcastCandidatesLocked collects currently reachable worker ids: legacy
+// channels plus workers reported online by attached sinks (WorkerGateway).
+// Caller holds e.mu (RLock).
+func (e *Router) broadcastCandidatesLocked() []string {
 	var candidates []string
 	seen := make(map[string]struct{}, len(e.channels))
 	for workerID := range e.channels {
@@ -443,19 +448,17 @@ func (e *Router) broadcastLocked(ctx context.Context, evt event.Event, from stri
 			}
 		}
 	}
-	var targets []string
-	for _, workerID := range candidates {
-		if evt.ExcludeWorkerID == workerID {
-			continue
-		}
-		identity, ok := e.registry.Lookup(workerID)
-		if !ok {
-			continue
-		}
-		if !patternMatchesAny(evt, identity.SubscribeAllow) {
-			continue
-		}
-		targets = append(targets, workerID)
+	return candidates
+}
+
+// broadcastLocked delivers a resolved broadcast target list. It must be called
+// with e.mu held (RLock). Publisher ACL and subscription matching are decided
+// by RouteTable before this method runs.
+func (e *Router) broadcastLocked(ctx context.Context, evt event.Event, from string, targets []string) {
+	// Snapshot for the log before any recipient can touch the payload: see
+	// auditCopy.
+	audit := auditCopy(evt)
+	for _, workerID := range targets {
 		if _, err := e.deliverLocked(ctx, workerID, evt); err != nil {
 			log.Printf("[eventbus] broadcast: deliver to %s failed: %v", workerID, err)
 		}
@@ -735,99 +738,4 @@ func (e *Router) OnlineWorkers() []string {
 // Lookup returns the identity for a worker ID, or false if not found.
 func (e *Router) Lookup(workerID string) (corebus.Identity, bool) {
 	return e.registry.Lookup(workerID)
-}
-
-// acceptsFrom enforces a target's inbound allowlist. An identity with no
-// AcceptFrom accepts anyone the sender-side publish ACL already admits.
-func (e *Router) acceptsFrom(target, from string) bool {
-	id, ok := e.registry.Lookup(target)
-	if !ok || len(id.AcceptFrom) == 0 {
-		return true
-	}
-	for _, allowed := range id.AcceptFrom {
-		if allowed == from {
-			return true
-		}
-	}
-	return false
-}
-
-// publishSendAllowed reports whether from may directed-send an event of typ to
-// the given target worker, per its PublishAllow grants.
-func (e *Router) publishSendAllowed(from string, typ event.EventType, target string) bool {
-	id, ok := e.registry.Lookup(from)
-	if !ok {
-		return false
-	}
-	for _, p := range id.PublishAllow {
-		if helper.PublishPatternSendAllowed(p, typ, target) {
-			return true
-		}
-	}
-	return false
-}
-
-// publishBroadcastAllowed reports whether from may broadcast an event of typ,
-// per its PublishAllow grants.
-func (e *Router) publishBroadcastAllowed(from string, typ event.EventType) bool {
-	id, ok := e.registry.Lookup(from)
-	if !ok {
-		return false
-	}
-	for _, p := range id.PublishAllow {
-		if helper.PublishPatternBroadcastAllowed(p, typ) {
-			return true
-		}
-	}
-	return false
-}
-
-// publishSendAllowedDelegated applies the delegation rule to a directed send.
-// The sender must be allowed to send the event on its own; when the event names
-// a delegator (DelegatorID) other than the sender, the delegator must be allowed
-// to send it too. Because a send passes only when BOTH grants allow it, a
-// delegation is the INTERSECTION of the two — it can only shrink a worker's
-// reach, never widen it. An empty / self delegator is today's behavior and is
-// exempt (a worker acts for itself with its own grant).
-func (e *Router) publishSendAllowedDelegated(from string, evt event.Event, target string) bool {
-	if !e.publishSendAllowed(from, evt.Type, target) {
-		return false
-	}
-	// A reply is the responder's own action: its ACL is the responder's grant
-	// (checked above), never the delegator's intersection. Imposing the
-	// delegator's grant on an answer could deny the very result the delegator
-	// awaits; the inherited DelegatorID on a reply is attribution only.
-	if isReplyType(evt.Type) {
-		return true
-	}
-	if evt.DelegatorID == "" || evt.DelegatorID == from {
-		return true
-	}
-	return e.publishSendAllowed(evt.DelegatorID, evt.Type, target)
-}
-
-// publishBroadcastAllowedDelegated is the delegation rule for a broadcast: the
-// sender and (when present) the delegator must both be allowed to broadcast the
-// type — again an intersection, never a widening.
-func (e *Router) publishBroadcastAllowedDelegated(from string, evt event.Event) bool {
-	if !e.publishBroadcastAllowed(from, evt.Type) {
-		return false
-	}
-	if evt.DelegatorID == "" || evt.DelegatorID == from {
-		return true
-	}
-	return e.publishBroadcastAllowed(evt.DelegatorID, evt.Type)
-}
-
-// patternMatchesAny reports whether a routed event matches any of a worker's
-// subscription patterns. Matching delegates to event.EventPattern.Matches — the
-// single source of truth for subscription matching — so the bus and workers
-// agree on both type and source matching.
-func patternMatchesAny(evt event.Event, patterns []event.EventPattern) bool {
-	for _, p := range patterns {
-		if helper.EventPatternMatches(p, evt) {
-			return true
-		}
-	}
-	return false
 }
