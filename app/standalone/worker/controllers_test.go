@@ -164,7 +164,7 @@ func newTestRig(t *testing.T, protect ...string) *testRig {
 	dir := t.TempDir()
 
 	registry := eventbus.NewLayeredRegistry(eventbus.NewMemoryIdentityRegistry())
-	engine := eventbus.NewEngine(registry, eventbus.NewMemoryEventStore())
+	engine := eventbus.NewRouter(registry, eventbus.NewMemoryStore())
 	listener := inprocess.NewInProcListener()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
@@ -192,7 +192,7 @@ func newTestRig(t *testing.T, protect ...string) *testRig {
 		Manifests:  manifests,
 		Registry:   registry,
 		Bus:        bus,
-		Engine:     engine,
+		Router:     engine,
 		Supervisor: sup,
 		Protect:    protect,
 		Logf:       func(string, ...any) {},

@@ -14,14 +14,14 @@ func runtimeSpec(
 	manifest coreworker.WorkerManifest,
 	lazy bool,
 	connect func() (corebus.WorkerSideChannel, error),
-	build func(corebus.WorkerEgressPort) coreworker.ManagedWorker,
+	build func(corebus.EventSender) coreworker.ManagedWorker,
 ) coreworker.SpawnSpec {
-	if ctx.Inbox != nil {
+	if ctx.WorkerRuntime != nil {
 		id := manifest.ID
 		return coreworker.SpawnSpec{
 			Manifest:     manifest,
 			LazyRestore:  lazy,
-			BuildRuntime: func() coreworker.ManagedWorker { return build(ctx.EgressPort(id)) },
+			BuildRuntime: func() coreworker.ManagedWorker { return build(ctx.EventSender(id)) },
 		}
 	}
 	return coreworker.SpawnSpec{

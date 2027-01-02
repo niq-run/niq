@@ -92,6 +92,8 @@ state.
   `RegisterRuntime`, `HeartbeatRuntime` and `Runtimes`. `EnsureOwner` means
   "ensure exactly one valid owner exists" (selecting a runtime if needed), not
   "the caller acquires ownership".
+- `EventSender` (in `core/itfs/bus`) is the worker-facing outbound event
+  capability; workers do not see the bus/router.
 - `Mailbox` / `Delivery`: the activation-local receive endpoint — bounded FIFO,
   window=1 (`Ack` releases the next), expiry filtering and local flow control.
   Worker/runtime calls `Take(ctx)` to claim a delivery and `Ack(seq)` after the

@@ -14,7 +14,7 @@ func TestReadmeTextDescribesWorkspace(t *testing.T) {
 	primary := t.TempDir()
 	b := backend.NewEmbeddedBackend([]string{primary})
 	ch := &stubChannel{}
-	w := New(Config{ID: "ws-readme", Bus: ch, Backend: b, Approver: "user"})
+	w := New(Config{ID: "ws-readme", Events: ch, Backend: b, Approver: "user"})
 	w.buildHandlers()
 
 	text := w.readmeText()
@@ -38,7 +38,7 @@ func TestReadmeTextDescribesWorkspace(t *testing.T) {
 func TestReadmeIsServed(t *testing.T) {
 	b := backend.NewEmbeddedBackend([]string{t.TempDir()})
 	ch := &stubChannel{}
-	w := New(Config{ID: "ws-readme", Bus: ch, Backend: b})
+	w := New(Config{ID: "ws-readme", Events: ch, Backend: b})
 	w.buildHandlers()
 
 	evt := event.New(event.TypeWorkerReadme, "peer", nil)

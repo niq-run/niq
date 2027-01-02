@@ -46,7 +46,7 @@ func TestBroadcastExcludesWorker(t *testing.T) {
 		}
 	}
 
-	engine := NewEngine(registry, nil)
+	engine := NewRouter(registry, nil)
 	ca := &recvChannel{id: "a", worker: "a"}
 	cb := &recvChannel{id: "b", worker: "b"}
 	cc := &recvChannel{id: "c", worker: "c"}
@@ -91,7 +91,7 @@ func TestDisconnectBroadcastsGone(t *testing.T) {
 		}
 	}
 
-	engine := NewEngine(registry, nil)
+	engine := NewRouter(registry, nil)
 	ca := &recvChannel{id: "a", worker: "a"}
 	cb := &recvChannel{id: "b", worker: "b"}
 	if err := engine.Connect("a", ca); err != nil {

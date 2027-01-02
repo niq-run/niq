@@ -66,8 +66,8 @@ func (p *presenceState) snapshot() Presence {
 // a worker able to grant itself subscriptions could bypass bus-level
 // distribution authorization.
 type BaseWorker struct {
-	id  string
-	Bus corebus.WorkerEgressPort
+	id     string
+	Events corebus.EventSender
 
 	// presence is the announcement config (type / description / publishes).
 	// Behind a pointer for the same reason as extensions: copies share one
@@ -127,10 +127,10 @@ type BaseWorker struct {
 
 // NewBaseWorker creates a BaseWorker with the given id and worker-side
 // channel to the event bus.
-func NewBaseWorker(id string, port corebus.WorkerEgressPort) BaseWorker {
+func NewBaseWorker(id string, port corebus.EventSender) BaseWorker {
 	return BaseWorker{
 		id:         id,
-		Bus:        port,
+		Events:     port,
 		presence:   &presenceState{},
 		extensions: &extensionRegistry{regs: make(map[string]registeredExtension)},
 		notes:      &capabilityNotes{notes: make(map[event.EventType]CapabilityNoteFunc)},
@@ -150,13 +150,13 @@ func NewBaseWorker(id string, port corebus.WorkerEgressPort) BaseWorker {
 func (w *BaseWorker) ID() string { return w.id }
 
 // LegacyChannel returns the concrete direct-connection channel when the
-// injected WorkerEgressPort also implements WorkerSideChannel. It is a temporary
+// injected EventSender also implements WorkerSideChannel. It is a temporary
 // compatibility bridge used by the existing standalone/direct transport and
 // its tests until the standalone adapter switches to ExternalSource.
 //
-// Deprecated: new worker code must use Bus (WorkerEgressPort).
+// Deprecated: new worker code must use Bus (EventSender).
 func (w *BaseWorker) LegacyChannel() corebus.WorkerSideChannel {
-	ch, _ := w.Bus.(corebus.WorkerSideChannel)
+	ch, _ := w.Events.(corebus.WorkerSideChannel)
 	return ch
 }
 
@@ -327,7 +327,7 @@ func (w *BaseWorker) writeCompleted(callerID, callID string, payload map[string]
 		log.Printf("[baseworker] reply EMIT type=request.completed worker=%s caller=%s request_id=%s payload_keys=%d",
 			w.ID(), callerID, callID, len(payload))
 	}
-	_ = w.Bus.Send(context.Background(), ev, callerID)
+	_ = w.Events.Send(context.Background(), ev, callerID)
 }
 
 // jsonValue keeps a reply value as-is when it is JSON-encodable, and otherwise
@@ -361,7 +361,7 @@ func (w *BaseWorker) ReplyCanceled(callerID, callID string, payload map[string]a
 	evt.TraceID = traceID
 	log.Printf("[baseworker] reply EMIT type=request.canceled worker=%s caller=%s request_id=%s payload_keys=%d",
 		w.ID(), callerID, callID, len(payload))
-	_ = w.Bus.Send(context.Background(), evt, callerID)
+	_ = w.Events.Send(context.Background(), evt, callerID)
 }
 
 // ReplyFailed answers a request caller with a request.failed error message,
@@ -374,7 +374,7 @@ func (w *BaseWorker) ReplyFailed(callerID, callID, errMsg, traceID string) {
 	evt.TraceID = traceID
 	log.Printf("[baseworker] reply EMIT type=request.failed worker=%s caller=%s request_id=%s err_len=%d",
 		w.ID(), callerID, callID, len(errMsg))
-	_ = w.Bus.Send(context.Background(), evt, callerID)
+	_ = w.Events.Send(context.Background(), evt, callerID)
 }
 
 // ReplyRejected answers a request caller with a request.rejected event,
@@ -389,7 +389,7 @@ func (w *BaseWorker) ReplyRejected(callerID, callID, reason, traceID string) {
 	evt.TraceID = traceID
 	log.Printf("[baseworker] reply EMIT type=request.rejected worker=%s caller=%s request_id=%s reason_len=%d",
 		w.ID(), callerID, callID, len(reason))
-	_ = w.Bus.Send(context.Background(), evt, callerID)
+	_ = w.Events.Send(context.Background(), evt, callerID)
 }
 
 // ReplyUnknownTool replies to a tool-invocation whose name no handler matched.

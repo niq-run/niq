@@ -5,7 +5,7 @@
 // authenticates the operator and serves the bundle, then proxies here. It
 // serves no SPA and performs no auth.
 //
-// The other half is BusHandle (bus.go): the app speaks to the human over HTTP
+// The other half is UserWorker (bus.go): the app speaks to the human over HTTP
 // and to the bus through the project's user worker, which the assembly
 // installs before that worker starts serving.
 package api
@@ -119,14 +119,14 @@ type Server struct {
 	// bus is the user worker's handle, installed through SetWorker before that
 	// worker starts. Every bus WRITE goes through it.
 	busMu sync.RWMutex
-	bus   BusHandle
+	bus   UserWorker
 
 	server   *http.Server
 	listener net.Listener
 	addr     string // resolved listen address (host:port), empty until Bind
 	devMode  bool   // when true, static assets are proxied to Vite dev server
 	eventLog *eventbusapi.EventLog
-	engine   *eventbus.Engine
+	engine   *eventbus.Router
 	registry eventbus.IdentityTable
 	catalog  workerCatalog
 	// busControl is the durable identity control plane. ACL edits are a direct
@@ -164,18 +164,18 @@ type Server struct {
 
 // New creates a WebUI Server.
 // devMode enables Vite-proxy mode (frontend runs on :5173, APIs stay on addr).
-func New(el *eventbusapi.EventLog, engine *eventbus.Engine, catalog workerCatalog, registry eventbus.IdentityTable, addr string, devMode bool) *Server {
+func New(el *eventbusapi.EventLog, engine *eventbus.Router, catalog workerCatalog, registry eventbus.IdentityTable, addr string, devMode bool) *Server {
 	s := &Server{eventLog: el, engine: engine, catalog: catalog, registry: registry, devMode: devMode}
 	rosterCfg := projworker.RosterConfig{Registry: registry, Manifests: catalog}
 	if engine != nil {
-		rosterCfg.Engine = engine
+		rosterCfg.Router = engine
 	}
 	s.roster = projworker.NewWorkerRosterController(rosterCfg)
 	mux := http.NewServeMux()
 
 	// ── API routes ──
 
-	// SSE: real-time event stream (from EventLog, which gets all events via Engine.OnEvent).
+	// SSE: real-time event stream (from EventLog, which gets all events via Router.OnEvent).
 	mux.HandleFunc("GET /api/stream", s.serveSSE)
 
 	// Input: publish user input to the bus as HIW.

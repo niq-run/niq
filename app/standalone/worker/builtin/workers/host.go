@@ -42,8 +42,8 @@ func directHost(ctx builtin.BuildContext) builtin.Direct {
 			contracts[typ] = ps
 		}
 	}
-	build := func(port corebus.WorkerEgressPort) coreworker.ManagedWorker {
-		return host.New(host.Config{ID: id, Bus: port, Manifest: ctx.Manifest, Lifecycle: ctx.Lifecycle, Creator: ctx.Creator, Params: nil, SpawnContracts: contracts})
+	build := func(port corebus.EventSender) coreworker.ManagedWorker {
+		return host.New(host.Config{ID: id, Events: port, Manifest: ctx.Manifest, Lifecycle: ctx.Lifecycle, Creator: ctx.Creator, Params: nil, SpawnContracts: contracts})
 	}
 	return builtin.Direct{
 		ID:             id,

@@ -9,8 +9,8 @@ event flow here without being a worker on the bus. The standalone app
 
 ## The shape
 
-`EventLog` binds the `*eventbus.Engine` (real-time source) and an
-`event.EventStore` (history). `NewEventLog(engine, store)` builds it; `Hook()`
+`EventLog` binds the `*eventbus.Router` (real-time source) and an
+`event.Store` (history). `NewEventLog(engine, store)` builds it; `Hook()`
 returns the `func(event.Event)` callback the engine invokes for every routed
 event, and the log fans each one out to matching subscribers.
 

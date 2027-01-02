@@ -43,7 +43,7 @@ func TestDelegationShrinksToDelegator(t *testing.T) {
 		}
 	}
 
-	engine := NewEngine(registry, nil)
+	engine := NewRouter(registry, nil)
 	cn := &recvChannel{id: "niq", worker: "niq"}
 	cw := &recvChannel{id: "workspace", worker: "workspace"}
 	for _, c := range []*recvChannel{cn, cw} {
@@ -125,7 +125,7 @@ func TestReplyInheritsDelegation(t *testing.T) {
 		t.Fatalf("register workspace: %v", err)
 	}
 
-	engine := NewEngine(registry, nil)
+	engine := NewRouter(registry, nil)
 	cw := &recvChannel{id: "workspace", worker: "workspace"}
 	cp := &recvChannel{id: "program", worker: "program"}
 	for _, c := range []*recvChannel{cw, cp} {
@@ -193,8 +193,8 @@ func TestReplyDelegationFallsBackToStore(t *testing.T) {
 		t.Fatalf("register workspace: %v", err)
 	}
 
-	store := NewMemoryEventStore()
-	engine := NewEngine(registry, store)
+	store := NewMemoryStore()
+	engine := NewRouter(registry, store)
 	cw := &recvChannel{id: "workspace", worker: "workspace"}
 	cp := &recvChannel{id: "program", worker: "program"}
 	for _, c := range []*recvChannel{cw, cp} {
@@ -259,7 +259,7 @@ func TestDelegationBroadcastShrinks(t *testing.T) {
 		t.Fatalf("register workspace: %v", err)
 	}
 
-	engine := NewEngine(registry, nil)
+	engine := NewRouter(registry, nil)
 	cw := &recvChannel{id: "workspace", worker: "workspace"}
 	if err := engine.Connect("workspace", cw); err != nil {
 		t.Fatalf("connect workspace: %v", err)

@@ -98,7 +98,7 @@ func (p *compactStub) ListModels(context.Context) ([]llm.ModelInfo, error) { ret
 func startCompactWorker(t *testing.T, prov llm.LLMProvider) (*BaseReasonWorker, *selfLoopChannel, context.CancelFunc) {
 	t.Helper()
 	ch := &selfLoopChannel{mockChannel: newMockChannel()}
-	w := NewWorker(Config{ID: "r1", Provider: prov, Bus: ch}).BaseReasonWorker
+	w := NewWorker(Config{ID: "r1", Provider: prov, Events: ch}).BaseReasonWorker
 	ctx, cancel := context.WithCancel(context.Background())
 	withTestMailbox(w)
 	if err := w.Start(ctx); err != nil {
@@ -114,7 +114,7 @@ func startCompactWorker(t *testing.T, prov llm.LLMProvider) (*BaseReasonWorker, 
 // newCompactWorker builds an unstarted generic reason worker, for tests that
 // dispatch events synchronously through process().
 func newCompactWorker(prov llm.LLMProvider) *BaseReasonWorker {
-	return NewWorker(Config{ID: "r1", Provider: prov, Bus: newTestChannel()}).BaseReasonWorker
+	return NewWorker(Config{ID: "r1", Provider: prov, Events: newTestChannel()}).BaseReasonWorker
 }
 
 // seedHistory appends n plain user messages: enough for a fold with a tiny
@@ -623,7 +623,7 @@ func isSummarizeRequest(req *llm.CompletionRequest) bool {
 func newReasonBase(t *testing.T, prov llm.LLMProvider, tailTokens int, seed []llm.Message) *BaseReasonWorker {
 	t.Helper()
 	w := NewBaseReasonWorker(Config{
-		ID: "r1", Provider: prov, Bus: newMockChannel(),
+		ID: "r1", Provider: prov, Events: newMockChannel(),
 		TailTokens: tailTokens, SeedMessages: seed,
 	})
 	return w
@@ -897,7 +897,7 @@ func TestCompactionManualRequestIDUsesManualReason(t *testing.T) {
 		{Role: llm.RoleUser, Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "step2"}}},
 	}
 	ch := newTestChannel()
-	w := NewWorker(Config{ID: "r1", Provider: prov, Bus: ch, TailTokens: 1, SeedMessages: seed}).BaseReasonWorker
+	w := NewWorker(Config{ID: "r1", Provider: prov, Events: ch, TailTokens: 1, SeedMessages: seed}).BaseReasonWorker
 
 	evt := event.New(TypeContextCompress, "user", map[string]any{"reason": string(ReasonManual)})
 	evt.RequestId = "ui-command-1"

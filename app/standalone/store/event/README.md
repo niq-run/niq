@@ -1,7 +1,7 @@
 # store/event — the SQLite event store
 
 `store/event` (package `eventstore`) is the durable implementation of
-`event.AppendStore`: the core contract that extends `event.EventStore` with
+`event.AppendStore`: the core contract that extends `event.Store` with
 `Append`. It is the one place that knows the SQLite schema, the indexes and the
 query semantics behind `List`, `Get` and `Append`. The bus writes events
 through it while routing; history and replay read them back.

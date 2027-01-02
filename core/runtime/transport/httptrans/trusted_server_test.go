@@ -24,7 +24,7 @@ func newTrustedServerHarness(t *testing.T) *Server {
 			t.Fatal(err)
 		}
 	}
-	return NewTrustedServer(eventbus.NewEngine(reg, nil), reg, ":0")
+	return NewTrustedServer(eventbus.NewRouter(reg, nil), reg, ":0")
 }
 
 func TestTrustedServerRequiresLoopbackAndWorkerID(t *testing.T) {

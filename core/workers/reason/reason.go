@@ -45,7 +45,7 @@ func (w *BaseReasonWorker) broadcastResponse(msg llm.Message, traceID string, to
 	payload["meta"] = meta
 	evt := event.New(TypeReasonResponse, w.ID(), payload)
 	evt.TraceID = traceID
-	_ = w.Bus.Broadcast(context.Background(), evt)
+	_ = w.Events.Broadcast(context.Background(), evt)
 	log.Printf("[reason %s] published reason.response, text_count=%d", w.ID(), len(texts))
 }
 
@@ -141,7 +141,7 @@ func (w *BaseReasonWorker) broadcastReasonStart(traceID string) {
 		"worker_id": w.ID(),
 	})
 	evt.TraceID = traceID
-	_ = w.Bus.Broadcast(context.Background(), evt)
+	_ = w.Events.Broadcast(context.Background(), evt)
 }
 
 // StopReason values for broadcastReasonEnd.
@@ -192,7 +192,7 @@ func (w *BaseReasonWorker) broadcastReasonEndMeta(traceID string, stopReason Sto
 	}
 	evt := event.New(TypeReasonEnd, w.ID(), payload)
 	evt.TraceID = traceID
-	_ = w.Bus.Broadcast(context.Background(), evt)
+	_ = w.Events.Broadcast(context.Background(), evt)
 }
 
 func (w *BaseReasonWorker) broadcastThinking(blocks []llm.ContentBlock, traceID string, timing roundTiming) {
@@ -216,7 +216,7 @@ func (w *BaseReasonWorker) broadcastThinking(blocks []llm.ContentBlock, traceID 
 	}
 	evt := event.New(TypeReasonThinking, w.ID(), payload)
 	evt.TraceID = traceID
-	_ = w.Bus.Broadcast(context.Background(), evt)
+	_ = w.Events.Broadcast(context.Background(), evt)
 }
 
 func (w *BaseReasonWorker) broadcastThinkingDelta(text, traceID string) {
@@ -225,7 +225,7 @@ func (w *BaseReasonWorker) broadcastThinkingDelta(text, traceID string) {
 	})
 	evt.TraceID = traceID
 	evt.Transient = true // live-streaming only, not durable history
-	_ = w.Bus.Broadcast(context.Background(), evt)
+	_ = w.Events.Broadcast(context.Background(), evt)
 }
 
 func (w *BaseReasonWorker) broadcastTextDelta(text, traceID string) {
@@ -234,7 +234,7 @@ func (w *BaseReasonWorker) broadcastTextDelta(text, traceID string) {
 	})
 	evt.TraceID = traceID
 	evt.Transient = true // live-streaming only, not durable history
-	_ = w.Bus.Broadcast(context.Background(), evt)
+	_ = w.Events.Broadcast(context.Background(), evt)
 }
 
 // broadcastErrorAndEnd is the single terminal-failure exit: it records the
@@ -250,7 +250,7 @@ func (w *BaseReasonWorker) broadcastErrorAndEnd(ctx context.Context, traceID str
 		"meta":        map[string]any{"retryable": retryable},
 	})
 	errEvt.TraceID = traceID
-	_ = w.Bus.Broadcast(context.Background(), errEvt)
+	_ = w.Events.Broadcast(context.Background(), errEvt)
 	w.broadcastReasonEndMeta(traceID, StopReasonError, nil, map[string]any{"retryable": retryable})
 	w.endRoundLocked(ctx, true, attemptFailed, retryable)
 }

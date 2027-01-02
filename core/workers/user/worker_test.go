@@ -76,7 +76,7 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 func TestElicitationInboxAcksAnswersPersistsAndSurvivesRestart(t *testing.T) {
 	ch := newFakeChannel()
 	durable := make(chan struct{}, 8)
-	w := New(Config{ID: "user", Type: "user", Bus: ch, OnDurableChange: func() { durable <- struct{}{} }})
+	w := New(Config{ID: "user", Type: "user", Events: ch, OnDurableChange: func() { durable <- struct{}{} }})
 	if got := w.PresenceInfo().Type; got != "user" {
 		t.Fatalf("presence type = %q, want user", got)
 	}
@@ -180,7 +180,7 @@ func TestElicitationInboxAcksAnswersPersistsAndSurvivesRestart(t *testing.T) {
 	if err != nil || len(blob) == 0 {
 		t.Fatalf("Snapshot = %v, %v", blob, err)
 	}
-	restored := New(Config{ID: "user", Type: "user", Bus: newFakeChannel()})
+	restored := New(Config{ID: "user", Type: "user", Events: newFakeChannel()})
 	if err := restored.Restore(blob); err != nil {
 		t.Fatalf("Restore: %v", err)
 	}
@@ -197,7 +197,7 @@ func TestElicitationInboxAcksAnswersPersistsAndSurvivesRestart(t *testing.T) {
 // required to travel in responses beyond the explicit reference content.
 func TestCredentialElicitationsAreEphemeral(t *testing.T) {
 	ch := newFakeChannel()
-	w := New(Config{ID: "user", Type: "user", Bus: ch})
+	w := New(Config{ID: "user", Type: "user", Events: ch})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	withTestMailbox(w)
@@ -258,7 +258,7 @@ func TestCredentialElicitationsAreEphemeral(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Snapshot: %v", err)
 	}
-	restored := New(Config{ID: "user", Type: "user", Bus: newFakeChannel()})
+	restored := New(Config{ID: "user", Type: "user", Events: newFakeChannel()})
 	if err := restored.Restore(blob); err != nil {
 		t.Fatalf("Restore: %v", err)
 	}
@@ -301,7 +301,7 @@ func TestRestoreLegacyApprovalSnapshot(t *testing.T) {
 		"pending":[{"id":"evt-p","request_id":"evt-p","worker_id":"ws","action":"mount.add","path":"/tmp/p","timestamp":1700000000000,"payload":{"action":"mount.add","origin":"niq","path":"/tmp/p"}}],
 		"decided":[{"id":"evt-d","request_id":"evt-d","worker_id":"ws","action":"mount.add","path":"/tmp/d","timestamp":1700000000001,"payload":{"origin":"niq"},"decision":{"approved":true,"note":"ok","timestamp":1700000000002}}]
 	}`)
-	w := New(Config{ID: "user", Type: "user", Bus: newFakeChannel()})
+	w := New(Config{ID: "user", Type: "user", Events: newFakeChannel()})
 	if err := w.Restore(old); err != nil {
 		t.Fatalf("Restore legacy: %v", err)
 	}

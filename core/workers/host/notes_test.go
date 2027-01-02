@@ -40,7 +40,7 @@ func note(t *testing.T, w *HostWorker, ch *recordingChannel, cap string, params 
 // returns the reason spawn guide as the capability's note.
 func TestNotesSpawnReason(t *testing.T) {
 	ch := &recordingChannel{}
-	w := New(Config{ID: "host", Bus: ch})
+	w := New(Config{ID: "host", Events: ch})
 
 	got := note(t, w, ch, "spawn", map[string]any{"worker": "reason"})
 	for _, want := range []string{
@@ -63,7 +63,7 @@ func TestNotesSpawnReason(t *testing.T) {
 // an explicit note.
 func TestNotesSpawnGeneral(t *testing.T) {
 	ch := &recordingChannel{}
-	w := New(Config{ID: "host", Bus: ch})
+	w := New(Config{ID: "host", Events: ch})
 
 	general := note(t, w, ch, "spawn", nil)
 	for _, want := range []string{"# spawn", "Type-specific guides", "workspace"} {
@@ -83,7 +83,7 @@ func TestNotesSpawnGeneral(t *testing.T) {
 // pages would be noise).
 func TestNotesLifecycleShared(t *testing.T) {
 	ch := &recordingChannel{}
-	w := New(Config{ID: "host", Bus: ch})
+	w := New(Config{ID: "host", Events: ch})
 
 	for _, evt := range []string{"suspend", "resume", "restart", "destroy"} {
 		guide := note(t, w, ch, evt, nil)
@@ -99,7 +99,7 @@ func TestNotesLifecycleShared(t *testing.T) {
 // an agent can read the contract before calling them.
 func TestNotesCoverUpdateArchive(t *testing.T) {
 	ch := &recordingChannel{}
-	w := New(Config{ID: "host", Bus: ch, Manifest: &fakeBackend{}, Lifecycle: &fakeBackend{}})
+	w := New(Config{ID: "host", Events: ch, Manifest: &fakeBackend{}, Lifecycle: &fakeBackend{}})
 	for cap, want := range map[string]string{
 		"update":  "params",
 		"archive": "archived",
@@ -115,7 +115,7 @@ func TestNotesCoverUpdateArchive(t *testing.T) {
 // without carrying schemas.
 func TestDiscoverIndexListsTools(t *testing.T) {
 	ch := &recordingChannel{}
-	w := New(Config{ID: "host", Bus: ch})
+	w := New(Config{ID: "host", Events: ch})
 
 	evt := event.New(event.TypeWorkerDiscover, "peer", map[string]any{})
 	evt.RequestId = "req-index"

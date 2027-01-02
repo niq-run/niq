@@ -17,7 +17,7 @@ import (
 // TestRegistrationIncludesDiscoveryAndManagement: a worker always offers
 // progressive discovery plus runtime server management. There is no mode.
 func TestRegistrationIncludesDiscoveryAndManagement(t *testing.T) {
-	w := New(WorkerConfig{ID: "mcp", Bus: channel{}})
+	w := New(WorkerConfig{ID: "mcp", Events: channel{}})
 	have := map[string]bool{}
 	for _, e := range w.Extensions() {
 		have[string(e.Event)] = true
@@ -44,7 +44,7 @@ func TestRegistrationIncludesDiscoveryAndManagement(t *testing.T) {
 // so the worker's state blob is always empty and a stale one is inert.
 func TestSnapshotIsEmpty(t *testing.T) {
 	w := New(WorkerConfig{
-		ID: "mcp", Bus: channel{},
+		ID: "mcp", Events: channel{},
 		Servers: []ServerConfig{{Name: "a", URL: "https://a"}},
 	})
 	if snap, err := w.Snapshot(); err != nil || snap != nil {
@@ -61,7 +61,7 @@ func TestSnapshotIsEmpty(t *testing.T) {
 // TestReadmeStatesAllowedTools verifies the readme reports the worker-level
 // fallback allowlist (per-server lists live on each server).
 func TestReadmeStatesAllowedTools(t *testing.T) {
-	w := New(WorkerConfig{ID: "mcp", Bus: channel{},
+	w := New(WorkerConfig{ID: "mcp", Events: channel{},
 		AllowedTools: []string{"search", "fetch_content"}})
 	text := w.readmeText()
 	if !strings.Contains(text, "default allowed tools") || !strings.Contains(text, "search, fetch_content") {
@@ -71,7 +71,7 @@ func TestReadmeStatesAllowedTools(t *testing.T) {
 		t.Fatalf("readme still describes a retired mode:\n%s", text)
 	}
 
-	all := New(WorkerConfig{ID: "mcp", Bus: channel{}})
+	all := New(WorkerConfig{ID: "mcp", Events: channel{}})
 	if got := all.readmeText(); strings.Contains(got, "default allowed tools") {
 		t.Fatalf("readme without an allowlist = %q, want no line", got)
 	}
@@ -81,7 +81,7 @@ func TestReadmeStatesAllowedTools(t *testing.T) {
 // tool surface (and callability), and that the worker-level list is only a
 // fallback for servers that declare none.
 func TestFilterAllowedTools(t *testing.T) {
-	w := New(WorkerConfig{ID: "mcp", Bus: channel{}, AllowedTools: []string{"global"}})
+	w := New(WorkerConfig{ID: "mcp", Events: channel{}, AllowedTools: []string{"global"}})
 	w.mu.Lock()
 	w.clients["srv"] = newServerClient(ServerConfig{Name: "srv", URL: "https://srv", AllowedTools: []string{"a", "c"}}, nil, clientHooks{})
 	w.clients["other"] = newServerClient(ServerConfig{Name: "other", URL: "https://other"}, nil, clientHooks{})
@@ -107,7 +107,7 @@ func TestFilterAllowedTools(t *testing.T) {
 		t.Fatal("fallback toolAllowed mismatch")
 	}
 
-	all := New(WorkerConfig{ID: "mcp", Bus: channel{}})
+	all := New(WorkerConfig{ID: "mcp", Events: channel{}})
 	all.mu.Lock()
 	all.clients["srv"] = newServerClient(ServerConfig{Name: "srv", URL: "https://srv"}, nil, clientHooks{})
 	all.mu.Unlock()
@@ -119,7 +119,7 @@ func TestFilterAllowedTools(t *testing.T) {
 // TestSetToolsOnlyCaches: the tool list is data for tool.list/call, not a set
 // of per-tool bus extensions (the ready surface is gone).
 func TestSetToolsOnlyCaches(t *testing.T) {
-	w := New(WorkerConfig{ID: "mcp", Bus: channel{}})
+	w := New(WorkerConfig{ID: "mcp", Events: channel{}})
 	w.mu.Lock()
 	w.setTools("srv", []toolInfo{{Name: "doThing", Description: "does a thing"}})
 	w.mu.Unlock()
@@ -142,7 +142,7 @@ func TestToolListIsCompactAndDescCarriesSchemas(t *testing.T) {
 
 	ch := newReplyStream()
 	w := New(WorkerConfig{
-		ID: "mcp", Bus: ch,
+		ID: "mcp", Events: ch,
 		Servers: []ServerConfig{{Name: "test", URL: ts.URL}},
 	})
 	withTestMailbox(w)
@@ -197,7 +197,7 @@ func TestToolListIsCached(t *testing.T) {
 
 	ch := newReplyStream()
 	w := New(WorkerConfig{
-		ID: "mcp", Bus: ch,
+		ID: "mcp", Events: ch,
 		Servers: []ServerConfig{{Name: "test", URL: ts.URL}},
 	})
 	withTestMailbox(w)
@@ -247,7 +247,7 @@ func TestToolListChangedRefreshesCache(t *testing.T) {
 	defer ts.Close()
 
 	w := New(WorkerConfig{
-		ID: "mcp", Bus: &replyStreamProbe{},
+		ID: "mcp", Events: &replyStreamProbe{},
 		Servers: []ServerConfig{{Name: "test", URL: ts.URL}},
 	})
 	withTestMailbox(w)
@@ -278,7 +278,7 @@ func TestServerListReportsNegotiatedProtocol(t *testing.T) {
 
 	ch := newReplyStream()
 	w := New(WorkerConfig{
-		ID: "mcp", Bus: ch,
+		ID: "mcp", Events: ch,
 		Servers: []ServerConfig{{Name: "test", URL: ts.URL}},
 	})
 	withTestMailbox(w)
@@ -332,7 +332,7 @@ func TestToolDescRejectsUnknownTool(t *testing.T) {
 
 	ch := newReplyStream()
 	w := New(WorkerConfig{
-		ID: "mcp", Bus: ch,
+		ID: "mcp", Events: ch,
 		Servers: []ServerConfig{{Name: "test", URL: ts.URL, AllowedTools: []string{"echo"}}},
 	})
 	withTestMailbox(w)
@@ -378,7 +378,7 @@ func TestToolDescBatch(t *testing.T) {
 
 	ch := newReplyStream()
 	w := New(WorkerConfig{
-		ID: "mcp", Bus: ch,
+		ID: "mcp", Events: ch,
 		// "missing" is allowed but does not exist on the server, so the batch
 		// exercises the unknown-tool path separately from the not-allowed one.
 		Servers: []ServerConfig{{Name: "test", URL: ts.URL,
@@ -424,7 +424,7 @@ func TestToolDescBatch(t *testing.T) {
 
 func TestNewSeedsStaticServers(t *testing.T) {
 	w := New(WorkerConfig{
-		ID: "mcp", Bus: channel{},
+		ID: "mcp", Events: channel{},
 		Servers: []ServerConfig{{Name: "a", URL: "https://a"}},
 	})
 	if _, ok := w.clients["a"]; !ok {
@@ -439,7 +439,7 @@ func TestUpdatePersistsDeclaration(t *testing.T) {
 	var patch map[string]any
 	fail := true
 	w := New(WorkerConfig{
-		ID: "mcp", Bus: channel{},
+		ID: "mcp", Events: channel{},
 		Servers: []ServerConfig{{Name: "gh", URL: "https://old"}},
 		PatchConfig: func(p map[string]any) error {
 			if fail {
@@ -476,7 +476,7 @@ func TestUpdatePersistsDeclaration(t *testing.T) {
 func TestPersistServersWritesParamsAsGiven(t *testing.T) {
 	var got map[string]any
 	w := New(WorkerConfig{
-		ID: "mcp", Bus: channel{},
+		ID: "mcp", Events: channel{},
 		PatchConfig: func(patch map[string]any) error {
 			got = patch
 			return nil
@@ -507,7 +507,7 @@ func TestPersistServersWritesParamsAsGiven(t *testing.T) {
 	}
 
 	// A host with no declaration store degrades to in-memory only.
-	plain := New(WorkerConfig{ID: "mcp", Bus: channel{}})
+	plain := New(WorkerConfig{ID: "mcp", Events: channel{}})
 	if err := plain.persistServers(); err != nil {
 		t.Fatalf("no store must not be an error: %v", err)
 	}
@@ -518,7 +518,7 @@ func TestPersistServersWritesParamsAsGiven(t *testing.T) {
 func TestRemovePersistsDeclaration(t *testing.T) {
 	var patches []map[string]any
 	w := New(WorkerConfig{
-		ID: "mcp", Bus: channel{},
+		ID: "mcp", Events: channel{},
 		Servers: []ServerConfig{
 			{Name: "a", URL: "https://a"},
 			{Name: "b", URL: "https://b"},
@@ -642,7 +642,7 @@ func TestToolCallDoesNotBlockTheEventLoop(t *testing.T) {
 
 	ch := newReplyStream()
 	w := New(WorkerConfig{
-		ID: "mcp", Bus: ch,
+		ID: "mcp", Events: ch,
 		Servers: []ServerConfig{{Name: "test", URL: ts.URL}},
 	})
 	// Start so the handlers run on the worker's run context and Stop tears the

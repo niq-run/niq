@@ -22,13 +22,13 @@ import (
 //	GET /api/workers  — list online workers
 type Server struct {
 	log    *EventLog
-	engine *eventbus.Engine
+	engine *eventbus.Router
 	addr   string
 	mux    *stdhttp.ServeMux
 }
 
 // NewServer creates an HTTP server for the bus event API.
-func NewServer(log *EventLog, engine *eventbus.Engine, addr string) *Server {
+func NewServer(log *EventLog, engine *eventbus.Router, addr string) *Server {
 	s := &Server{
 		log:    log,
 		engine: engine,

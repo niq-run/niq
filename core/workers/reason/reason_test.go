@@ -810,7 +810,7 @@ func TestSoftBudgetInjectsReminder(t *testing.T) {
 		chatMessage: llm.Message{Role: llm.RoleAssistant, StopReason: "stop",
 			Usage:   &llm.Usage{InputTokens: 900, OutputTokens: 10},
 			Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "ok"}}}}
-	w := NewBaseReasonWorker(Config{ID: "r1", Provider: prov, Bus: newTestChannel(),
+	w := NewBaseReasonWorker(Config{ID: "r1", Provider: prov, Events: newTestChannel(),
 		Providers: windowSources(prov, 1000), ProviderName: "p", ProviderModel: "m",
 		BudgetSoft: 0.85, BudgetHard: 0.97})
 
@@ -852,7 +852,7 @@ func TestStaleRoundUsageIgnoredAfterTranscriptRewrite(t *testing.T) {
 			Usage:   &llm.Usage{InputTokens: 900, OutputTokens: 10},
 			Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "ok"}}}}
 	ch := newTestChannel()
-	w := NewBaseReasonWorker(Config{ID: "r1", Provider: prov, Bus: ch,
+	w := NewBaseReasonWorker(Config{ID: "r1", Provider: prov, Events: ch,
 		Providers: windowSources(prov, 1000), ProviderName: "p", ProviderModel: "m",
 		BudgetSoft: 0.85, BudgetHard: 0.97})
 	w.tailTokens = 1
@@ -895,7 +895,7 @@ func TestStaleRoundUsageIgnoredAfterTranscriptRewrite(t *testing.T) {
 func TestHardBudgetSkipsDuplicateRequestWhileCompactionRunning(t *testing.T) {
 	prov := &summarizeProvider{summarized: "unused"}
 	ch := newTestChannel()
-	w := NewBaseReasonWorker(Config{ID: "r1", Provider: prov, Bus: ch,
+	w := NewBaseReasonWorker(Config{ID: "r1", Provider: prov, Events: ch,
 		Providers: windowSources(prov, 1000), ProviderName: "p", ProviderModel: "m",
 		BudgetSoft: 0.85, BudgetHard: 0.97})
 
@@ -918,7 +918,7 @@ func TestHardBudgetSkipsDuplicateRequestWhileCompactionRunning(t *testing.T) {
 // handleContextBudget. The assistant→tool pairing is never broken.
 func TestSoftBudgetReminderStaysAfterToolResult(t *testing.T) {
 	prov := &summarizeProvider{summarized: "unused"}
-	w := NewBaseReasonWorker(Config{ID: "r1", Provider: prov, Bus: newTestChannel(),
+	w := NewBaseReasonWorker(Config{ID: "r1", Provider: prov, Events: newTestChannel(),
 		Providers: windowSources(prov, 1000), ProviderName: "p", ProviderModel: "m",
 		BudgetSoft: 0.85, BudgetHard: 0.97})
 
@@ -973,7 +973,7 @@ func TestHardBudgetEmitsMetaRequest(t *testing.T) {
 	prov := &summarizeProvider{summarized: "hard-budget",
 		chatMessage: llm.Message{Role: llm.RoleAssistant, StopReason: "stop"}}
 	ch := newTestChannel()
-	w := NewBaseReasonWorker(Config{ID: "r1", Provider: prov, Bus: ch,
+	w := NewBaseReasonWorker(Config{ID: "r1", Provider: prov, Events: ch,
 		Providers: windowSources(prov, 1000), ProviderName: "p", ProviderModel: "m",
 		BudgetSoft: 0.85, BudgetHard: 0.97, TailTokens: 2})
 
@@ -1444,7 +1444,7 @@ func TestModelSupportsImages(t *testing.T) {
 			if tc.infos != nil {
 				sources = &fakeBinding{infos: tc.infos, provs: map[string]llm.LLMProvider{}, name: "a", model: "m1"}
 			}
-			w := NewBaseReasonWorker(Config{ID: "r1", Providers: sources, Bus: newTestChannel()})
+			w := NewBaseReasonWorker(Config{ID: "r1", Providers: sources, Events: newTestChannel()})
 			if w.providerName == "" {
 				w.providerName = "a"
 			}
@@ -1471,7 +1471,7 @@ func TestRoundStampsModel(t *testing.T) {
 	w := NewBaseReasonWorker(Config{
 		ID:            "r1",
 		Provider:      prov,
-		Bus:           ch,
+		Events:        ch,
 		Providers:     windowSources(prov, 100000),
 		ProviderName:  "p",
 		ProviderModel: "m",
@@ -1636,7 +1636,7 @@ func estimatedPrompt(t *testing.T, w *BaseReasonWorker) (prompt, transcriptToken
 // compressed first, and one that could not fit even after shrinking the
 // transcript is reported instead of looped.
 func TestContextPreflightDecisions(t *testing.T) {
-	w := NewBaseReasonWorker(Config{ID: "r1", Bus: newTestChannel()})
+	w := NewBaseReasonWorker(Config{ID: "r1", Events: newTestChannel()})
 
 	w.mu.Lock()
 	// Fits comfortably.
@@ -1671,7 +1671,7 @@ func TestContextPreflightDecisions(t *testing.T) {
 
 	// Over the line, and the non-transcript part alone (system prompt, tools,
 	// minimal output) already exceeds it: compression would be a no-op.
-	fresh := NewBaseReasonWorker(Config{ID: "r2", Bus: newTestChannel()})
+	fresh := NewBaseReasonWorker(Config{ID: "r2", Events: newTestChannel()})
 	seedTranscript(fresh, 1, 100)
 	fresh.mu.Lock()
 	defer fresh.mu.Unlock()
@@ -1688,7 +1688,7 @@ func TestContextPreflightDecisions(t *testing.T) {
 // refused. This is the small-window case (a big system prompt in an 8k window)
 // where refusing used to break a perfectly sendable request.
 func TestPreflightClampsOutputCap(t *testing.T) {
-	w := NewBaseReasonWorker(Config{ID: "r1", Bus: newTestChannel(), Provider: &staticProvider{}})
+	w := NewBaseReasonWorker(Config{ID: "r1", Events: newTestChannel(), Provider: &staticProvider{}})
 	prompt, _ := estimatedPrompt(t, w)
 	w.mu.Lock()
 	// The line leaves ~1500 tokens after the prompt: no room for the full
@@ -1718,7 +1718,7 @@ func TestPreflightClampsOutputCap(t *testing.T) {
 // measures it against the window now in force and requests compression first.
 func TestPreflightCompressesBeforeSending(t *testing.T) {
 	ch := newTestChannel()
-	w := NewBaseReasonWorker(Config{ID: "r1", Bus: ch, Provider: &staticProvider{}})
+	w := NewBaseReasonWorker(Config{ID: "r1", Events: ch, Provider: &staticProvider{}})
 	seedTranscript(w, 12, 20000) // ~60000 tokens, well over the small tail
 
 	prompt, transcriptTokens := estimatedPrompt(t, w)
@@ -1748,7 +1748,7 @@ func TestPreflightCompressesBeforeSending(t *testing.T) {
 // estimate would fit.
 func TestPreflightHardBudgetYieldsBeforeSending(t *testing.T) {
 	ch := newTestChannel()
-	w := NewBaseReasonWorker(Config{ID: "r1", Bus: ch, Provider: &staticProvider{},
+	w := NewBaseReasonWorker(Config{ID: "r1", Events: ch, Provider: &staticProvider{},
 		BudgetSoft: 0.85, BudgetHard: 0.97})
 	w.mu.Lock()
 	w.contextWindow = 1_000_000
@@ -1779,7 +1779,7 @@ func TestPreflightHardBudgetYieldsBeforeSending(t *testing.T) {
 // generation no longer blocks pre-flight (the recorded value is preserved).
 func TestPreflightIgnoresUsageFromOldCompactionGen(t *testing.T) {
 	ch := newTestChannel()
-	w := NewBaseReasonWorker(Config{ID: "r1", Bus: ch, Provider: &staticProvider{},
+	w := NewBaseReasonWorker(Config{ID: "r1", Events: ch, Provider: &staticProvider{},
 		BudgetSoft: 0.85, BudgetHard: 0.97})
 	seedHistory(w, 2)
 	w.tailTokens = 1
@@ -1818,7 +1818,7 @@ func TestPreflightIgnoresUsageFromOldCompactionGen(t *testing.T) {
 // compressing forever or sending a request that must fail.
 func TestPreflightRejectsHopelessWindow(t *testing.T) {
 	ch := newTestChannel()
-	w := NewBaseReasonWorker(Config{ID: "r1", Bus: ch, Provider: &staticProvider{}})
+	w := NewBaseReasonWorker(Config{ID: "r1", Events: ch, Provider: &staticProvider{}})
 	w.mu.Lock()
 	w.contextWindow = 500
 	w.mu.Unlock()
@@ -2406,7 +2406,7 @@ func TestTryReasonQueuesContextEdit(t *testing.T) {
 // queued (so a text-only round does not end with it unseen).
 func TestBudgetReminderQueuesFollowup(t *testing.T) {
 	prov := &summarizeProvider{summarized: "unused"}
-	w := NewBaseReasonWorker(Config{ID: "r1", Provider: prov, Bus: newTestChannel(),
+	w := NewBaseReasonWorker(Config{ID: "r1", Provider: prov, Events: newTestChannel(),
 		Providers: windowSources(prov, 1000), ProviderName: "p", ProviderModel: "m",
 		BudgetSoft: 0.85, BudgetHard: 0.97})
 

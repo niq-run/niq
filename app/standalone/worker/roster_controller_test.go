@@ -62,7 +62,7 @@ func (f *fakeRequester) Request(_ context.Context, target string, evt event.Even
 
 func TestRosterObservesActivityAndDropsOnGone(t *testing.T) {
 	eng := &fakeRosterEngine{}
-	c := NewWorkerRosterController(RosterConfig{Engine: eng})
+	c := NewWorkerRosterController(RosterConfig{Router: eng})
 	eng.emit(event.New(reason.TypeWorkerActivityChanged, "worker-a", map[string]any{
 		"reasoning": true, "compacting": false, "pending_tools": float64(2),
 	}))
@@ -107,7 +107,7 @@ func TestRosterListMergesFacetsAndSorts(t *testing.T) {
 		"bravo": base,
 	}}
 	requester := &fakeRequester{seen: make(chan event.Event, 4)}
-	c := NewWorkerRosterController(RosterConfig{Engine: eng, Registry: reg, Manifests: manifests})
+	c := NewWorkerRosterController(RosterConfig{Router: eng, Registry: reg, Manifests: manifests})
 	c.SetActivity(activity)
 	c.SetRequester(requester)
 	eng.emit(event.New(reason.TypeWorkerActivityChanged, "alpha", map[string]any{
@@ -205,7 +205,7 @@ func TestRosterListMapsFutureTimersToWorkers(t *testing.T) {
 			{"timer_id": "orphan", "caller_id": "missing", "tick_type": "reminder", "fire_at": future.Format(time.RFC3339)},
 		},
 	}
-	c := NewWorkerRosterController(RosterConfig{Engine: eng, Registry: reg, Manifests: manifests})
+	c := NewWorkerRosterController(RosterConfig{Router: eng, Registry: reg, Manifests: manifests})
 	c.SetRequester(requester)
 
 	entries, err := c.List(context.Background(), coreworker.WorkerRosterQuery{})

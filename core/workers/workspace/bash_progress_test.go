@@ -66,7 +66,7 @@ func (b *bashProgressBackend) BashStream(ctx context.Context, command, cwd strin
 func newProgressWorker(t *testing.T, b *bashProgressBackend, window time.Duration) (*WorkspaceWorker, *stubChannel) {
 	t.Helper()
 	ch := &stubChannel{}
-	w := New(Config{ID: "ws-progress", Bus: ch, Backend: b})
+	w := New(Config{ID: "ws-progress", Events: ch, Backend: b})
 	w.bashProgressWindow = window
 	w.buildHandlers()
 	return w, ch

@@ -37,9 +37,9 @@ type localConfig struct {
 	// Credentials is the gateway credential module client used to revoke a
 	// destroyed worker's credentials. Optional in isolated unit tests.
 	Credentials WorkerCredentialManager
-	// Engine is used to drop a destroyed worker's live bus channel (which also
+	// Router is used to drop a destroyed worker's live bus channel (which also
 	// broadcasts worker.gone). Optional.
-	Engine *eventbus.Engine
+	Router *eventbus.Router
 	// Logf defaults to log.Printf.
 	Logf func(string, ...any)
 	// Secrets resolves `env:` / `file:` (and, later, `vault:`) references when a
@@ -60,7 +60,7 @@ type localState struct {
 	registry    eventbus.IdentityTable
 	bus         corebus.IdentityController
 	credentials WorkerCredentialManager
-	engine      *eventbus.Engine
+	engine      *eventbus.Router
 	logf        func(string, ...any)
 	secrets     credentials.Resolver
 
@@ -109,7 +109,7 @@ func newLocalState(cfg localConfig) *localState {
 		registry:    cfg.Registry,
 		bus:         cfg.Bus,
 		credentials: cfg.Credentials,
-		engine:      cfg.Engine,
+		engine:      cfg.Router,
 		logf:        logf,
 		secrets:     secrets,
 		protected:   map[string]bool{},
@@ -222,7 +222,6 @@ func placementOfSpec(spec coreworker.WorkerManifest) coreworker.Placement {
 // archived worker leaves the running swarm; EnsureActive re-projects it.
 func (b *localState) dropRuntimeIdentity(id string) {
 	if b.engine != nil && b.engine.Online(id) {
-		b.engine.DisconnectEndpoint(id)
 		b.engine.Disconnect(id)
 	}
 	if b.registry != nil {

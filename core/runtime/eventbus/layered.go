@@ -11,7 +11,7 @@ package eventbus
 //
 // Durable identities (managed workers, provisioned-with-token remote peers)
 // continue to live in the underlying durable registry. Lookup consults memory
-// first, then durable; List merges both. Engine, transport server and builders
+// first, then durable; List merges both. Router, transport server and builders
 // all keep using it through the same IdentityTable interface.
 //
 // A temp id may not shadow a durable one (and vice versa): both Register and

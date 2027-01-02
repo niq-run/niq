@@ -39,10 +39,10 @@ func (s *stubChannel) replies() []event.Event {
 	return append([]event.Event(nil), s.sent...)
 }
 
-func newTestWorker(t *testing.T, s event.EventStore, maxListEvents, maxListItemBytes int) (*Worker, *stubChannel) {
+func newTestWorker(t *testing.T, s event.Store, maxListEvents, maxListItemBytes int) (*Worker, *stubChannel) {
 	t.Helper()
 	ch := &stubChannel{}
-	w := New(Config{ID: "history", Bus: ch, Store: s, MaxListEvents: maxListEvents, MaxListItemBytes: maxListItemBytes})
+	w := New(Config{ID: "history", Events: ch, Store: s, MaxListEvents: maxListEvents, MaxListItemBytes: maxListItemBytes})
 	w.registerTools() // what Start() does; the test drives handler dispatch directly
 	return w, ch
 }
@@ -85,7 +85,7 @@ func listResult(t *testing.T, ch *stubChannel) map[string]any {
 
 // TestReadmeText verifies worker.readme's guide names the worker's tools.
 func TestReadmeText(t *testing.T) {
-	w := New(Config{ID: "history", Bus: &stubChannel{}})
+	w := New(Config{ID: "history", Events: &stubChannel{}})
 	text := w.readmeText()
 	for _, want := range []string{"history.list", "history.get", "events/page"} {
 		if !strings.Contains(text, want) {
@@ -95,7 +95,7 @@ func TestReadmeText(t *testing.T) {
 }
 
 func TestHistoryListFiltersAndTruncates(t *testing.T) {
-	s := eventbus.NewMemoryEventStore()
+	s := eventbus.NewMemoryStore()
 	events := []event.Event{
 		{ID: "e1", Type: "bash", WorkerId: "a", TargetWorkerID: "workspace", Payload: map[string]any{"command": "ls"}, Timestamp: 100},
 		{ID: "e2", Type: event.TypeRequestCompleted, WorkerId: "workspace", TargetWorkerID: "a", Payload: map[string]any{"result": "ok"}, Timestamp: 101},
@@ -142,7 +142,7 @@ func TestHistoryListFiltersAndTruncates(t *testing.T) {
 }
 
 func TestHistoryListTypesFilterAndTruncationControl(t *testing.T) {
-	s := eventbus.NewMemoryEventStore()
+	s := eventbus.NewMemoryStore()
 	events := []event.Event{
 		{ID: "e-bash", Type: "bash", WorkerId: "a", Payload: map[string]any{"command": "ls"}, Timestamp: 100},
 		{ID: "e-cc", Type: event.TypeRequestCompleted, WorkerId: "a", Payload: map[string]any{"result": "ok"}, Timestamp: 101},
@@ -199,7 +199,7 @@ func TestHistoryListTypesFilterAndTruncationControl(t *testing.T) {
 }
 
 func TestHistoryListLimit(t *testing.T) {
-	s := eventbus.NewMemoryEventStore()
+	s := eventbus.NewMemoryStore()
 	var events []event.Event
 	for i := 0; i < 20; i++ {
 		events = append(events, event.Event{
@@ -219,7 +219,7 @@ func TestHistoryListLimit(t *testing.T) {
 }
 
 func TestHistoryGetByIDAndRequestID(t *testing.T) {
-	s := eventbus.NewMemoryEventStore()
+	s := eventbus.NewMemoryStore()
 	events := []event.Event{
 		{ID: "e1", Type: "bash", WorkerId: "a", TargetWorkerID: "workspace", Payload: map[string]any{"command": "ls"}, TraceID: "t", RequestId: "req-1", Timestamp: 100},
 		{ID: "e2", Type: event.TypeRequestCompleted, WorkerId: "workspace", TargetWorkerID: "a", Payload: map[string]any{"result": "ok"}, TraceID: "t", RequestId: "req-1", Timestamp: 101},
@@ -255,7 +255,7 @@ func TestHistoryGetByIDAndRequestID(t *testing.T) {
 }
 
 func TestHistoryGetUnknownFails(t *testing.T) {
-	w, ch := newTestWorker(t, eventbus.NewMemoryEventStore(), 0, 0)
+	w, ch := newTestWorker(t, eventbus.NewMemoryStore(), 0, 0)
 	invoke(w, TypeHistoryGet, map[string]any{"id": "nope"})
 	for _, r := range ch.replies() {
 		if r.Type == event.TypeRequestFailed {
@@ -269,7 +269,7 @@ func TestHistoryGetUnknownFails(t *testing.T) {
 // directions, using the cursor the reply hands back, and checks the pages
 // neither repeat nor skip events.
 func TestHistoryListPagination(t *testing.T) {
-	s := eventbus.NewMemoryEventStore()
+	s := eventbus.NewMemoryStore()
 	var events []event.Event
 	for i := 0; i < 5; i++ {
 		events = append(events, event.Event{
@@ -353,7 +353,7 @@ func TestHistoryListPagination(t *testing.T) {
 // reads either reply. Envelope names (worker_id / timestamp / ...) never leak
 // out of get.
 func TestHistoryListAndGetShareOneShape(t *testing.T) {
-	s := eventbus.NewMemoryEventStore()
+	s := eventbus.NewMemoryStore()
 	evt := event.Event{
 		ID: "e1", Type: "bash", WorkerId: "a", TargetWorkerID: "workspace",
 		Payload: map[string]any{"command": "ls"}, Timestamp: 100,

@@ -52,8 +52,8 @@ func TestHandleCancelRequestPreservesOriginalRequestID(t *testing.T) {
 	if err := registry.Register(corebus.Identity{WorkerID: "ws", Type: "workspace"}); err != nil {
 		t.Fatalf("register ws: %v", err)
 	}
-	store := eventbus.NewMemoryEventStore()
-	engine := eventbus.NewEngine(registry, store)
+	store := eventbus.NewMemoryStore()
+	engine := eventbus.NewRouter(registry, store)
 	if err := engine.Connect("ws", cancelTestSide{}); err != nil {
 		t.Fatalf("connect ws: %v", err)
 	}
@@ -105,8 +105,8 @@ func TestHandleCancelRequestRefusesFinishedRequest(t *testing.T) {
 	if err != nil {
 		t.Fatalf("registry: %v", err)
 	}
-	store := eventbus.NewMemoryEventStore()
-	engine := eventbus.NewEngine(registry, store)
+	store := eventbus.NewMemoryStore()
+	engine := eventbus.NewRouter(registry, store)
 	log := eventbusapi.NewEventLog(engine, store)
 	s := New(log, engine, nil, registry, ":0", false)
 	h := &cancelTestBus{}

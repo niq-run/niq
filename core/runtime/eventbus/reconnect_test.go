@@ -33,7 +33,7 @@ func TestConnectReplacesStaleConnection(t *testing.T) {
 		t.Fatalf("register: %v", err)
 	}
 
-	engine := NewEngine(registry, nil)
+	engine := NewRouter(registry, nil)
 	old := &closeRecvChannel{recvChannel: recvChannel{id: "c1", worker: "srv"}}
 	if err := engine.Connect("srv", old); err != nil {
 		t.Fatalf("first Connect: %v", err)
@@ -69,7 +69,7 @@ func TestDisconnectChannelOnlyRemovesOwnedConnection(t *testing.T) {
 		t.Fatalf("register: %v", err)
 	}
 
-	engine := NewEngine(registry, nil)
+	engine := NewRouter(registry, nil)
 	old := &recvChannel{id: "c1", worker: "srv"}
 	if err := engine.Connect("srv", old); err != nil {
 		t.Fatalf("Connect old: %v", err)

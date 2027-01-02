@@ -13,7 +13,7 @@ import (
 // a keep override) matches the SQLite store's behavior — the talk view's
 // "invisible event" filter moved server-side.
 func TestMemoryStoreTypeBlacklist(t *testing.T) {
-	s := NewMemoryEventStore()
+	s := NewMemoryStore()
 	ctx := context.Background()
 	evs := []event.Event{
 		{ID: "a1", Type: "worker.input"},
@@ -60,7 +60,7 @@ func fakeEvents() []event.Event {
 // when all events share a second timestamp (the ordering must not be timestamp-,
 // id- or random-dependent).
 func TestMemoryStoreInsertionOrder(t *testing.T) {
-	s := NewMemoryEventStore()
+	s := NewMemoryStore()
 	ctx := context.Background()
 	if err := s.Append(ctx, fakeEvents()...); err != nil {
 		t.Fatalf("append: %v", err)
@@ -102,7 +102,7 @@ func TestMemoryStoreInsertionOrder(t *testing.T) {
 // TestMemoryStoreRequestIDFilter asserts the RequestID query option pairs a
 // request event with its request.* answer (they share the same request_id).
 func TestMemoryStoreRequestIDFilter(t *testing.T) {
-	s := NewMemoryEventStore()
+	s := NewMemoryStore()
 	ctx := context.Background()
 	now := time.Now().Unix()
 	evs := []event.Event{
@@ -199,7 +199,7 @@ func (r *recStore) Get(_ context.Context, _ string) (event.Event, bool, error) {
 
 func TestTransientRequestReplyPropagation(t *testing.T) {
 	st := &recStore{}
-	e := NewEngine(nil, st)
+	e := NewRouter(nil, st)
 
 	// Transient (human-UI read) request -> not persisted, but its id is noted.
 	e.persistEvent(context.Background(), event.Event{Type: "search", RequestId: "R1", Transient: true})
@@ -222,7 +222,7 @@ func TestTransientRequestReplyPropagation(t *testing.T) {
 // and persists alongside the call and its final reply.
 func TestRequestProgressedPersists(t *testing.T) {
 	st := &recStore{}
-	e := NewEngine(nil, st)
+	e := NewRouter(nil, st)
 
 	e.persistEvent(context.Background(), event.Event{Type: "bash", RequestId: "R3"})
 	e.persistEvent(context.Background(), event.Event{Type: event.TypeRequestProgressed, RequestId: "R3"})
@@ -246,7 +246,7 @@ func TestRequestProgressedPersists(t *testing.T) {
 // running tool card.
 func TestTransientProgressKeepsDurableReply(t *testing.T) {
 	st := &recStore{}
-	e := NewEngine(nil, st)
+	e := NewRouter(nil, st)
 
 	e.persistEvent(context.Background(), event.Event{Type: "bash", RequestId: "R3"})
 	e.persistEvent(context.Background(), event.Event{Type: event.TypeRequestProgressed, RequestId: "R3", Transient: true})

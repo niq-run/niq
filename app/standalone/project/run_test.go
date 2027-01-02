@@ -64,7 +64,7 @@ func TestStateStorePersistsAndRecovers(t *testing.T) {
 
 	dir := t.TempDir()
 	registry := eventbus.NewLayeredRegistry(eventbus.NewMemoryIdentityRegistry())
-	engine := eventbus.NewEngine(registry, eventbus.NewMemoryEventStore())
+	engine := eventbus.NewRouter(registry, eventbus.NewMemoryStore())
 	listener := inprocess.NewInProcListener()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)

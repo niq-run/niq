@@ -4,7 +4,7 @@ import (
 	"time"
 
 	"github.com/niq-run/niq/app/standalone/credentials"
-	"github.com/niq-run/niq/app/standalone/worker/inbox"
+	"github.com/niq-run/niq/app/standalone/worker/runtimegateway"
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
 	llm "github.com/niq-run/niq/core/itfs/llm"
@@ -36,9 +36,9 @@ type BuildContext struct {
 	// Listener is the legacy in-process transport used by the legacy fallback
 	// path in tests; production in-process workers use Inbox instead.
 	Listener *inprocess.InProcListener
-	// Inbox is the standalone internal inbound dispatcher. When non-nil,
+	// WorkerRuntime is the standalone WorkerRuntimeGateway. When non-nil,
 	// in-process workers are built on the new transport-neutral runtime path.
-	Inbox *inbox.Dispatcher
+	WorkerRuntime *runtimegateway.Gateway
 	// Manager is the instance manager, for a builder that persists state at
 	// runtime (`Checkpoint`).
 	Manager *lifecycle.Controller
@@ -48,8 +48,8 @@ type BuildContext struct {
 	NewProviderBinding func(name, model string) (llm.Binding, error)
 	// ProgramsRoot is the default mount for a project's programs.
 	ProgramsRoot string
-	// EventStore is the history a worker reads back (`history`).
-	EventStore event.EventStore
+	// Store is the history a worker reads back (`history`).
+	Store event.Store
 	// Manifest, Lifecycle and Creator are the shared control-plane contracts the
 	// host worker drives. Self-service config patches go through Manifest too.
 	Manifest  coreworker.ManifestController

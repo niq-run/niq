@@ -91,7 +91,7 @@ func (m *mockChannel) hasErrorResponse() bool {
 func startWorker(t *testing.T, prov llm.LLMProvider) (*Worker, *mockChannel, context.CancelFunc) {
 	t.Helper()
 	ch := newMockChannel()
-	w := NewWorker(Config{ID: "r1", Provider: prov, Bus: ch})
+	w := NewWorker(Config{ID: "r1", Provider: prov, Events: ch})
 	ctx, cancel := context.WithCancel(context.Background())
 	withTestMailbox(w)
 	if err := w.Start(ctx); err != nil {
@@ -111,7 +111,7 @@ func startWorker(t *testing.T, prov llm.LLMProvider) (*Worker, *mockChannel, con
 // worker receives over broadcast is the identity's SubscribeAllow, a
 // control-plane attribute from its spec.
 func TestNewWorkerDefaults(t *testing.T) {
-	w := NewWorker(Config{ID: "r1", Bus: newMockChannel()})
+	w := NewWorker(Config{ID: "r1", Events: newMockChannel()})
 	if w.ID() != "r1" {
 		t.Fatalf("ID = %q, want r1", w.ID())
 	}
@@ -121,7 +121,7 @@ func TestNewWorkerDefaults(t *testing.T) {
 // Stop returns cleanly.
 func TestStartStop(t *testing.T) {
 	ch := newMockChannel()
-	w := NewWorker(Config{ID: "r1", Provider: &staticProvider{}, Bus: ch})
+	w := NewWorker(Config{ID: "r1", Provider: &staticProvider{}, Events: ch})
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -144,7 +144,7 @@ func TestStartStop(t *testing.T) {
 // TestWorkerImplementsManagedWorker asserts the reason worker satisfies the
 // core ManagedWorker contract.
 func TestWorkerImplementsManagedWorker(t *testing.T) {
-	var _ coreworker.ManagedWorker = NewWorker(Config{ID: "r1", Bus: newMockChannel()})
+	var _ coreworker.ManagedWorker = NewWorker(Config{ID: "r1", Events: newMockChannel()})
 }
 
 // ── Snapshot / Restore (durable state) ──────────────────────────────────────
@@ -153,7 +153,7 @@ func TestWorkerImplementsManagedWorker(t *testing.T) {
 // transcript and Restore rehydrates it into a fresh worker — the durable state
 // that must survive a suspend/resume or crash recovery.
 func TestSnapshotRestoreRoundTrip(t *testing.T) {
-	w := NewWorker(Config{ID: "r1", Bus: newMockChannel()})
+	w := NewWorker(Config{ID: "r1", Events: newMockChannel()})
 
 	// Seed a transcript: a user message, an assistant response, and a tool result,
 	// by restoring it from an accumulated transcript blob (the transcript's own
@@ -168,7 +168,7 @@ func TestSnapshotRestoreRoundTrip(t *testing.T) {
 	// the worker's provider selection — so seed a worker through its own
 	// construction path and snapshot that, rather than handing over a bare
 	// transcript blob.
-	seeded := NewWorker(Config{ID: "r1", Bus: newMockChannel(), SeedMessages: seed})
+	seeded := NewWorker(Config{ID: "r1", Events: newMockChannel(), SeedMessages: seed})
 	blob0, err := seeded.Snapshot()
 	if err != nil {
 		t.Fatalf("seed snapshot: %v", err)
@@ -186,7 +186,7 @@ func TestSnapshotRestoreRoundTrip(t *testing.T) {
 	}
 
 	// Restore into a fresh worker, as happens on suspend/resume or restart.
-	fresh := NewWorker(Config{ID: "r1", Bus: newMockChannel()})
+	fresh := NewWorker(Config{ID: "r1", Events: newMockChannel()})
 	if err := fresh.Restore(blob); err != nil {
 		t.Fatalf("restore: %v", err)
 	}
@@ -216,7 +216,7 @@ func TestSnapshotRestoreRoundTrip(t *testing.T) {
 
 // TestSnapshotRestoreBadBlob verifies Restore rejects an invalid blob.
 func TestSnapshotRestoreBadBlob(t *testing.T) {
-	w := NewWorker(Config{ID: "r1", Bus: newMockChannel()})
+	w := NewWorker(Config{ID: "r1", Events: newMockChannel()})
 	if err := w.Restore([]byte("not json")); err == nil {
 		t.Fatal("expected error restoring an invalid blob")
 	}
@@ -225,12 +225,12 @@ func TestSnapshotRestoreBadBlob(t *testing.T) {
 // TestSnapshotEmptyMessages verifies a fresh worker snapshots to a valid,
 // restorable empty-transcript blob.
 func TestSnapshotEmptyMessages(t *testing.T) {
-	w := NewWorker(Config{ID: "r1", Bus: newMockChannel()})
+	w := NewWorker(Config{ID: "r1", Events: newMockChannel()})
 	blob, err := w.Snapshot()
 	if err != nil {
 		t.Fatalf("snapshot: %v", err)
 	}
-	fresh := NewWorker(Config{ID: "r1", Bus: newMockChannel()})
+	fresh := NewWorker(Config{ID: "r1", Events: newMockChannel()})
 	if err := fresh.Restore(blob); err != nil {
 		t.Fatalf("restore: %v", err)
 	}
@@ -299,7 +299,7 @@ func TestSeedMessagesAppliedAtConstruction(t *testing.T) {
 		Content: []llm.ContentBlock{{Type: llm.ContentText,
 			Text: "[handover brief from spawner]\nroot cause found (trace=t_abc)"}},
 	}}
-	w := NewWorker(Config{ID: "r1", Bus: newMockChannel(), SeedMessages: seed})
+	w := NewWorker(Config{ID: "r1", Events: newMockChannel(), SeedMessages: seed})
 
 	msgs := w.Messages()
 	if len(msgs) != 1 {
@@ -312,7 +312,7 @@ func TestSeedMessagesAppliedAtConstruction(t *testing.T) {
 
 // TestSeedAbsentForFreshWorker verifies no seed leaves the transcript empty.
 func TestSeedAbsentForFreshWorker(t *testing.T) {
-	w := NewWorker(Config{ID: "r1", Bus: newMockChannel()})
+	w := NewWorker(Config{ID: "r1", Events: newMockChannel()})
 	if got := len(w.Messages()); got != 0 {
 		t.Fatalf("fresh worker should be empty, got %d", got)
 	}
@@ -632,7 +632,7 @@ func newTestWorker(provider llm.LLMProvider, ch *testChannel) *BaseReasonWorker 
 	return NewBaseReasonWorker(Config{
 		ID:       "r1",
 		Provider: provider,
-		Bus:      ch,
+		Events:   ch,
 	})
 }
 
@@ -713,7 +713,7 @@ func TestTouchActiveIgnoresPresence(t *testing.T) {
 	w := NewBaseReasonWorker(Config{
 		ID:       "r1",
 		Provider: &staticProvider{},
-		Bus:      newTestChannel(),
+		Events:   newTestChannel(),
 		OnActive: func(at time.Time) { stamped++ },
 	})
 
@@ -738,7 +738,7 @@ func TestTouchActiveIgnoresQueries(t *testing.T) {
 	w := NewBaseReasonWorker(Config{
 		ID:       "r1",
 		Provider: &staticProvider{},
-		Bus:      newTestChannel(),
+		Events:   newTestChannel(),
 		OnActive: func(at time.Time) { stamped++ },
 	})
 
@@ -774,7 +774,7 @@ func TestProcessQueryDoesNotStamp(t *testing.T) {
 	w := NewBaseReasonWorker(Config{
 		ID:       "r1",
 		Provider: prov,
-		Bus:      ch,
+		Events:   ch,
 		OnActive: func(at time.Time) { stamped++ },
 	})
 	ctx, cancel := context.WithCancel(context.Background())
@@ -798,7 +798,7 @@ func TestTouchActiveStampsThroughBaseWorker(t *testing.T) {
 	w := NewBaseReasonWorker(Config{
 		ID:       "r1",
 		Provider: &staticProvider{},
-		Bus:      newTestChannel(),
+		Events:   newTestChannel(),
 		OnActive: func(at time.Time) { stamped = append(stamped, at) },
 	})
 
@@ -825,7 +825,7 @@ func TestTouchActiveStampsThroughBaseWorker(t *testing.T) {
 // event that needs state.
 func TestLazyRestoreOnStatefulEvent(t *testing.T) {
 	seed := NewWorker(Config{
-		ID: "r1", Bus: newMockChannel(),
+		ID: "r1", Events: newMockChannel(),
 		SeedMessages: []llm.Message{{
 			Role:    llm.RoleUser,
 			Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "restored-history"}},
@@ -838,7 +838,7 @@ func TestLazyRestoreOnStatefulEvent(t *testing.T) {
 
 	ch := newMockChannel()
 	var triggers atomic.Int32
-	w := NewWorker(Config{ID: "r1", Provider: &staticProvider{}, Bus: ch})
+	w := NewWorker(Config{ID: "r1", Provider: &staticProvider{}, Events: ch})
 	w.SetRestoreTrigger(func() error {
 		err := w.Restore(blob)
 		triggers.Add(1)
@@ -888,7 +888,7 @@ func TestLazyRestoreOnStatefulEvent(t *testing.T) {
 // empty snapshot over its persisted state.
 func TestLazyRestoreOnSnapshot(t *testing.T) {
 	seed := NewWorker(Config{
-		ID: "r1", Bus: newMockChannel(),
+		ID: "r1", Events: newMockChannel(),
 		SeedMessages: []llm.Message{{
 			Role:    llm.RoleUser,
 			Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "kept"}},
@@ -899,7 +899,7 @@ func TestLazyRestoreOnSnapshot(t *testing.T) {
 		t.Fatalf("seed snapshot: %v", err)
 	}
 	var triggers atomic.Int32
-	w := NewWorker(Config{ID: "r1", Bus: newMockChannel()})
+	w := NewWorker(Config{ID: "r1", Events: newMockChannel()})
 	w.SetRestoreTrigger(func() error {
 		err := w.Restore(blob)
 		triggers.Add(1)
@@ -1087,7 +1087,7 @@ func transcriptText(w *Worker) string {
 // workspace data-plane attach/detach events to peers/control plane, while
 // keeping them out of the model's own tool list.
 func TestWorkspaceExtensionsRegistered(t *testing.T) {
-	w := NewWorker(Config{ID: "r1", Bus: newMockChannel()})
+	w := NewWorker(Config{ID: "r1", Events: newMockChannel()})
 	have := map[string]bool{}
 	for _, e := range w.Extensions() {
 		have[string(e.Event)] = true
@@ -1109,8 +1109,8 @@ func TestWorkspaceExtensionsRegistered(t *testing.T) {
 // workspace guide at the transcript head in order.
 func TestMultipleWorkspaceGuideSeed(t *testing.T) {
 	w := NewWorker(Config{
-		ID:  "r1",
-		Bus: newMockChannel(),
+		ID:     "r1",
+		Events: newMockChannel(),
 		WorkspaceGuides: []WorkspaceGuideSeed{
 			{WorkerID: "ws-a"},
 			{WorkerID: "ws-b"},
@@ -1130,7 +1130,7 @@ func TestMultipleWorkspaceGuideSeed(t *testing.T) {
 func TestWorkspaceGuideSeed(t *testing.T) {
 	w := NewWorker(Config{
 		ID:              "r1",
-		Bus:             newMockChannel(),
+		Events:          newMockChannel(),
 		PreloadTargets:  []string{"ws"},
 		WorkspaceGuides: []WorkspaceGuideSeed{{WorkerID: "ws"}},
 	})
@@ -1157,7 +1157,7 @@ func TestWorkspaceGuideSeed(t *testing.T) {
 // workspaces starts with an empty transcript (the spawner's brief is added by
 // the assembly).
 func TestNoWorkspaceSeedsByDefault(t *testing.T) {
-	w := NewWorker(Config{ID: "r1", Bus: newMockChannel()})
+	w := NewWorker(Config{ID: "r1", Events: newMockChannel()})
 	if got := transcriptText(w); got != "" {
 		t.Fatalf("unbound reason worker should have no seed messages, got %q", got)
 	}
@@ -1168,7 +1168,7 @@ func TestNoWorkspaceSeedsByDefault(t *testing.T) {
 // accepted and reports "label not persisted" without a declaration store.
 func TestLabelUpdateEnabledViaNewWorker(t *testing.T) {
 	ch := newMockChannel()
-	w := NewWorker(Config{ID: "r1", Bus: ch, AllowLabelUpdate: true})
+	w := NewWorker(Config{ID: "r1", Events: ch, AllowLabelUpdate: true})
 
 	evt := event.New(TypeReadmeUpdate, "caller", map[string]any{"label": "task x"})
 	evt.RequestId = "r1"
@@ -1198,7 +1198,7 @@ func withTestMailbox(w baseworkertest.MailboxSetter) {
 // program and directory workers by default, and that an explicit list wins.
 func TestDefaultPreloadTargets(t *testing.T) {
 	w := NewWorker(Config{
-		ID: "r1", Bus: newMockChannel(),
+		ID: "r1", Events: newMockChannel(),
 		ProgramWorkerID: "program", DirectoryWorkerID: "directory",
 	})
 	if got, want := w.preloadTargets, []string{"program", "directory"}; !slices.Equal(got, want) {
@@ -1206,7 +1206,7 @@ func TestDefaultPreloadTargets(t *testing.T) {
 	}
 
 	override := NewWorker(Config{
-		ID: "r1", Bus: newMockChannel(),
+		ID: "r1", Events: newMockChannel(),
 		ProgramWorkerID: "program", DirectoryWorkerID: "directory",
 		PreloadTargets: []string{"only-me"},
 	})
@@ -1261,7 +1261,7 @@ func TestPreloadSeedsSelfAndPeersIdempotent(t *testing.T) {
 // after the restore triggered by the first stateful event.
 func TestLazyRestoreDefersPreload(t *testing.T) {
 	seed := NewWorker(Config{
-		ID: "r1", Bus: newMockChannel(),
+		ID: "r1", Events: newMockChannel(),
 		SeedMessages: []llm.Message{{
 			Role:    llm.RoleUser,
 			Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "restored"}},
@@ -1273,7 +1273,7 @@ func TestLazyRestoreDefersPreload(t *testing.T) {
 	}
 	ch := newMockChannel()
 	w := NewWorker(Config{
-		ID: "r1", Provider: &staticProvider{}, Bus: ch,
+		ID: "r1", Provider: &staticProvider{}, Events: ch,
 		ProgramWorkerID: "program", PreloadTargets: []string{"program"},
 	})
 	w.SetRestoreTrigger(func() error { return w.Restore(blob) })
@@ -2027,7 +2027,7 @@ func TestShutdownDrainsAcceptedEventsWithoutStartingNewWork(t *testing.T) {
 }
 
 func TestSnapshotRestoresUnhandledAndClampsUrgent(t *testing.T) {
-	w := NewWorker(Config{ID: "r1", Bus: newMockChannel()})
+	w := NewWorker(Config{ID: "r1", Events: newMockChannel()})
 	w.mu.Lock()
 	w.unhandledCount = 3
 	w.urgentCount = 5
@@ -2036,7 +2036,7 @@ func TestSnapshotRestoresUnhandledAndClampsUrgent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Snapshot: %v", err)
 	}
-	fresh := NewWorker(Config{ID: "r1", Bus: newMockChannel()})
+	fresh := NewWorker(Config{ID: "r1", Events: newMockChannel()})
 	if err := fresh.Restore(blob); err != nil {
 		t.Fatalf("Restore: %v", err)
 	}
@@ -2129,7 +2129,7 @@ func TestShutdownWaitsForDurableLoopCallback(t *testing.T) {
 	w := NewWorker(Config{
 		ID:       "r1",
 		Provider: &staticProvider{},
-		Bus:      ch,
+		Events:   ch,
 		OnDurableChange: func() {
 			close(started)
 			<-release
@@ -2173,7 +2173,7 @@ func TestShutdownStopsPreloadTimerAndIgnoresStaleCallback(t *testing.T) {
 	w := NewWorker(Config{
 		ID:             "r1",
 		Provider:       &staticProvider{},
-		Bus:            ch,
+		Events:         ch,
 		PreloadTargets: []string{"peer"},
 	}).BaseReasonWorker
 	ctx, cancel := context.WithCancel(context.Background())
@@ -2239,7 +2239,7 @@ func TestShutdownMidRoundSnapshotRestoresPendingInputAndInterruptedAttempt(t *te
 	if err != nil {
 		t.Fatalf("Snapshot: %v", err)
 	}
-	fresh := NewWorker(Config{ID: "r1", Provider: &staticProvider{}, Bus: newMockChannel()})
+	fresh := NewWorker(Config{ID: "r1", Provider: &staticProvider{}, Events: newMockChannel()})
 	if err := fresh.Restore(blob); err != nil {
 		t.Fatalf("Restore: %v", err)
 	}

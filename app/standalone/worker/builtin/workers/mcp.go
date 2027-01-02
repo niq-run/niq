@@ -32,10 +32,10 @@ func buildMCPSpec(ctx builtin.BuildContext, cfg coreworker.WorkerManifest) (core
 	// Credentials, activity and durable signalling are injected after
 	// construction (builtin.Registry); this builder states only what is MCP's.
 	connect := specConnect(ctx, id, "mcp")
-	build := func(port corebus.WorkerEgressPort) coreworker.ManagedWorker {
+	build := func(port corebus.EventSender) coreworker.ManagedWorker {
 		return mcp.New(mcp.WorkerConfig{
 			ID:               id,
-			Bus:              port,
+			Events:           port,
 			Servers:          mcf.Servers,
 			AllowedTools:     mcf.AllowedTools,
 			Approver:         approver,

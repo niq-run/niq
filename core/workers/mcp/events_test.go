@@ -352,7 +352,7 @@ func TestWorkerEventSubscribePollsAndDeliversDirected(t *testing.T) {
 
 	ch := &captureChannel{}
 	w := New(WorkerConfig{
-		ID: "mcp", Bus: ch,
+		ID: "mcp", Events: ch,
 		Servers: []ServerConfig{{Name: "ev", URL: f.ts.URL}},
 	})
 	subEvt := event.New(EvtEventSubscribe, "watcher", map[string]any{
@@ -501,7 +501,7 @@ func TestWorkerEventListAndGoneCleanup(t *testing.T) {
 	}, nil)
 	ch := &captureChannel{}
 	w := New(WorkerConfig{
-		ID: "mcp", Bus: ch,
+		ID: "mcp", Events: ch,
 		Servers: []ServerConfig{{Name: "ev", URL: f.ts.URL}},
 	})
 	listEvt := event.New(EvtEventList, "watcher", map[string]any{"server": "ev"})

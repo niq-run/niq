@@ -11,8 +11,8 @@ type ManifestStore interface {
 	ListManifests() []contract.Manifest
 }
 
-// EventStore appends events and answers simple queries.
-type EventStore interface {
+// Store appends events and answers simple queries.
+type Store interface {
 	Append(e contract.EventView) error
 	Query(workerID string, limit int) []contract.EventView
 }

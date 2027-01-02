@@ -94,7 +94,7 @@ func recall(w *DirectoryWorker, typ event.EventType, workerID string, payload ma
 
 // TestReadmeText verifies worker.readme's guide names the worker's tool.
 func TestReadmeText(t *testing.T) {
-	w := New(Config{ID: "dir", Bus: &stubChannel{}})
+	w := New(Config{ID: "dir", Events: &stubChannel{}})
 	text := w.readmeText()
 	for _, want := range []string{"search", "roster", "worker.discover"} {
 		if !strings.Contains(text, want) {
@@ -110,7 +110,7 @@ func TestReadmeText(t *testing.T) {
 // presence (type + description) and that search can match descriptions.
 func TestDirectoryCollectsFromBus(t *testing.T) {
 	ch := &stubChannel{}
-	w := New(Config{ID: "directory", Bus: ch})
+	w := New(Config{ID: "directory", Events: ch})
 
 	recall(w, event.TypeWorkerReady, "workspace", map[string]any{
 		"type": "workspace", "description": "files and commands",
@@ -149,7 +149,7 @@ func TestDirectoryCollectsFromBus(t *testing.T) {
 // TestDirectoryForgetsOnGone verifies worker.gone removes a departed worker.
 func TestDirectoryForgetsOnGone(t *testing.T) {
 	ch := &stubChannel{}
-	w := New(Config{ID: "directory", Bus: ch})
+	w := New(Config{ID: "directory", Events: ch})
 	recall(w, event.TypeWorkerReady, "lark", map[string]any{"type": "lark"})
 	recall(w, event.TypeWorkerReady, "workspace", map[string]any{"type": "workspace"})
 	recall(w, event.TypeWorkerGone, "lark", map[string]any{"worker_id": "lark"})
@@ -191,7 +191,7 @@ func searchIDs(t *testing.T, w *DirectoryWorker, ch *stubChannel, args map[strin
 // terms, case-insensitive, id hits ranked first, limit, and empty results.
 func TestSearchWorkers(t *testing.T) {
 	ch := &stubChannel{}
-	w := New(Config{ID: "directory", Bus: ch})
+	w := New(Config{ID: "directory", Events: ch})
 
 	recall(w, event.TypeWorkerReady, "test_mcp_fish", map[string]any{
 		"type": "mcp", "description": "web search for tiny fish pages",
@@ -250,7 +250,7 @@ func TestSearchWorkers(t *testing.T) {
 // TestDirectoryListsItself verifies the directory is a member of its own roster.
 func TestDirectoryListsItself(t *testing.T) {
 	ch := &stubChannel{}
-	w := New(Config{ID: "directory", Bus: ch})
+	w := New(Config{ID: "directory", Events: ch})
 	withTestMailbox(w)
 	if err := w.Start(context.Background()); err != nil {
 		t.Fatalf("start: %v", err)
@@ -280,7 +280,7 @@ func TestDirectoryListsItself(t *testing.T) {
 // directory cannot remove it from its own roster.
 func TestDirectoryGoneOfSelfIsIgnored(t *testing.T) {
 	ch := &stubChannel{}
-	w := New(Config{ID: "directory", Bus: ch})
+	w := New(Config{ID: "directory", Events: ch})
 	withTestMailbox(w)
 	if err := w.Start(context.Background()); err != nil {
 		t.Fatalf("start: %v", err)
@@ -298,7 +298,7 @@ func TestDirectoryGoneOfSelfIsIgnored(t *testing.T) {
 // note and the thin index lists only real events.
 func TestDiscoverServesSearchNote(t *testing.T) {
 	ch := &stubChannel{}
-	w := New(Config{ID: "directory", Bus: ch})
+	w := New(Config{ID: "directory", Events: ch})
 
 	invoke(w, event.TypeWorkerDiscover, map[string]any{"cap": "search"})
 	if got := ch.lastType(); got != event.TypeRequestCompleted {
@@ -336,7 +336,7 @@ func TestDiscoverServesSearchNote(t *testing.T) {
 // TestHealthReplyAddsPresence verifies the directory treats a request.completed
 // matching its health probe as presence, and ignores unrelated replies.
 func TestHealthReplyAddsPresence(t *testing.T) {
-	w := New(Config{ID: "directory", Bus: &stubChannel{}})
+	w := New(Config{ID: "directory", Events: &stubChannel{}})
 	w.healthProbeID = "probe-1"
 
 	reply := event.New(event.TypeRequestCompleted, "ws", map[string]any{

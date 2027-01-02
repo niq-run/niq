@@ -62,7 +62,7 @@ type Config struct {
 	ID string
 	// Bus is the local worker-side channel, provided by the assembly exactly
 	// like any other managed worker.
-	Bus corebus.WorkerEgressPort
+	Events corebus.EventSender
 	// Recipient seeds the LOCAL recipient (which local worker receives far-side
 	// messages). The live binding is a runtime property; empty means unbound.
 	Recipient string
@@ -154,7 +154,7 @@ func New(cfg Config) *Worker {
 		localRecip:      cfg.Recipient,
 		remoteRecip:     cfg.RemoteRecipient,
 	}
-	b.BaseWorker = baseworker.NewBaseWorker(cfg.ID, cfg.Bus)
+	b.BaseWorker = baseworker.NewBaseWorker(cfg.ID, cfg.Events)
 	b.SetPresence(baseworker.Presence{
 		Type:        Type,
 		Description: "Remote niq link: bridges input and tools between two niq instances.",

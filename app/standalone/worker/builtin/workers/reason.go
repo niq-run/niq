@@ -53,7 +53,7 @@ func buildReasonSpec(ctx builtin.BuildContext, cfg coreworker.WorkerManifest) (c
 
 	connect := specConnect(ctx, in.id, "reason")
 	lazy := ctx.LoadStateSnapshot != nil
-	build := func(port corebus.WorkerEgressPort) coreworker.ManagedWorker {
+	build := func(port corebus.EventSender) coreworker.ManagedWorker {
 		w := reason.NewWorker(reason.Config{
 			ID:               in.id,
 			SessionID:        in.sessionID,
@@ -64,7 +64,7 @@ func buildReasonSpec(ctx builtin.BuildContext, cfg coreworker.WorkerManifest) (c
 			ContextWindow:    in.contextWindow,
 			Programs:         in.programs,
 			EventConverters:  in.events,
-			Bus:              port,
+			Events:           port,
 			BudgetSoft:       in.budgetSoft,
 			BudgetHard:       in.budgetHard,
 			TailTokens:       in.tailTokens,

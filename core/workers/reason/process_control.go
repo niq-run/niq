@@ -137,7 +137,7 @@ func (w *BaseReasonWorker) cancelTimeout() {
 	// its cancellation is too: delivered live, not persisted. A model-armed timer's
 	// cancellation stays durable alongside its arm.
 	evt.Transient = strings.HasPrefix(timerID, watchdogCallIDPrefix)
-	_ = w.Bus.Send(context.Background(), evt, w.activeTimeout.provider)
+	_ = w.Events.Send(context.Background(), evt, w.activeTimeout.provider)
 
 	w.activeTimeout = timerTicket{}
 }

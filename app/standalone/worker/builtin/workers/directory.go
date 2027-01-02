@@ -22,8 +22,8 @@ func directDirectory(ctx builtin.BuildContext) builtin.Direct {
 		event.NewPattern("worker.ready"),
 		event.NewPattern("worker.gone"),
 	}
-	build := func(port corebus.WorkerEgressPort) coreworker.ManagedWorker {
-		return directory.New(directory.Config{ID: id, Bus: port, Params: nil})
+	build := func(port corebus.EventSender) coreworker.ManagedWorker {
+		return directory.New(directory.Config{ID: id, Events: port, Params: nil})
 	}
 	return builtin.Direct{
 		ID:             id,

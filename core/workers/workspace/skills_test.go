@@ -46,7 +46,7 @@ func TestHandleSkillsReplies(t *testing.T) {
 
 	b := backend.NewEmbeddedBackend([]string{mount})
 	ch := &stubChannel{}
-	w := New(Config{ID: "ws-skills", Bus: ch, Backend: b})
+	w := New(Config{ID: "ws-skills", Events: ch, Backend: b})
 	w.buildHandlers()
 
 	evt := event.New(TypeSkillList, "caller", map[string]any{})
@@ -95,7 +95,7 @@ func TestSkillsMountParam(t *testing.T) {
 
 	b := backend.NewEmbeddedBackend([]string{m1, m2})
 	ch := &stubChannel{}
-	w := New(Config{ID: "ws-skills-mount", Bus: ch, Backend: b})
+	w := New(Config{ID: "ws-skills-mount", Events: ch, Backend: b})
 	w.buildHandlers()
 
 	evt := event.New(TypeSkillList, "caller", map[string]any{"mount": m2})

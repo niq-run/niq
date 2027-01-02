@@ -42,7 +42,7 @@ func TestEventsHeadersFlushWithoutTraffic(t *testing.T) {
 		t.Fatalf("register: %v", err)
 	}
 
-	eng := eventbus.NewEngine(reg, nil)
+	eng := eventbus.NewRouter(reg, nil)
 	srv := NewServer(eng, reg, signer, ":0")
 	addr, err := srv.Bind()
 	if err != nil {

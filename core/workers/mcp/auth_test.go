@@ -100,7 +100,7 @@ func TestAuthTokenExistingAndPendingPrompt(t *testing.T) {
 	var mu sync.Mutex
 	ensureCalls := 0
 	w := New(WorkerConfig{
-		ID: "mcp", Bus: &captureChannel{},
+		ID: "mcp", Events: &captureChannel{},
 		Servers: []ServerConfig{{
 			Name: "test", URL: ts.URL,
 			Auth: &AuthConfig{Type: "token", Name: "token/test", Label: "Test", Scenario: "server auth"},
@@ -183,7 +183,7 @@ func TestAuthOAuthRefreshRetryOn401(t *testing.T) {
 	calls := 0
 	var mu2 sync.Mutex
 	w := New(WorkerConfig{
-		ID: "mcp", Bus: &captureChannel{},
+		ID: "mcp", Events: &captureChannel{},
 		Servers: []ServerConfig{{
 			Name: "test", URL: ts.URL,
 			Auth: &AuthConfig{Type: "oauth", Name: "oauth/test"},
@@ -238,7 +238,7 @@ func TestAuthOAuthPendingErrorCarriesDeviceInstructions(t *testing.T) {
 	defer ts.Close()
 	store := credentials.New(t.TempDir())
 	w := New(WorkerConfig{
-		ID: "mcp", Bus: &captureChannel{},
+		ID: "mcp", Events: &captureChannel{},
 		Servers: []ServerConfig{{
 			Name: "test", URL: ts.URL,
 			Auth: &AuthConfig{

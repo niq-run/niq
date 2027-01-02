@@ -176,7 +176,7 @@ func (r *bashProgressReporter) Close() {
 }
 
 func (w *WorkspaceWorker) publishBashProgress(tc baseworker.ToolCall, chunk string) {
-	if w.Bus == nil || tc.CallerID == "" || tc.CallID == "" || strings.TrimSpace(chunk) == "" {
+	if w.Events == nil || tc.CallerID == "" || tc.CallID == "" || strings.TrimSpace(chunk) == "" {
 		return
 	}
 	if keep, cut := helper.TruncateRunes(chunk, maxBashProgressBytes); cut {
@@ -187,7 +187,7 @@ func (w *WorkspaceWorker) publishBashProgress(tc baseworker.ToolCall, chunk stri
 	evt.TraceID = tc.TraceID
 	// Stage progress is meaningful process information, not a streaming frame:
 	// keep it durable alongside the call and its final result.
-	if err := w.Bus.Send(context.Background(), evt, tc.CallerID); err != nil {
+	if err := w.Events.Send(context.Background(), evt, tc.CallerID); err != nil {
 		log.Printf("[workspace %s] publish progress %s failed: %v", w.ID(), tc.CallID, err)
 	}
 }

@@ -43,10 +43,10 @@ func directProgram(ctx builtin.BuildContext) (builtin.Direct, error) {
 		event.NewPublishPattern("*"),
 	}
 	sub := []event.EventPattern{event.NewPattern("worker.health")}
-	build := func(port corebus.WorkerEgressPort) coreworker.ManagedWorker {
+	build := func(port corebus.EventSender) coreworker.ManagedWorker {
 		return programworker.New(programworker.Config{
 			ID:                 id,
-			Bus:                port,
+			Events:             port,
 			Backend:            programpkg.Compose(pgbackend.New(abs), quickjsexec.New(quickjsexec.Options{})),
 			DirectoryProbeType: directory.TypeSearch,
 		})

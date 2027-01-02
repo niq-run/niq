@@ -39,7 +39,7 @@ func TestDirectBuiltinsStartWithoutDeclarations(t *testing.T) {
 		Manifest:     rig.cp.Manifest(),
 		Lifecycle:    rig.cp.LifecycleController(),
 		Creator:      rig.cp.Creator(),
-		EventStore:   eventbus.NewMemoryEventStore(),
+		Store:        eventbus.NewMemoryStore(),
 		ProgramsRoot: t.TempDir(),
 		TypeNames:    rig.cp.TypeNames,
 		TypeSpecs:    rig.cp.TypeSpecs,

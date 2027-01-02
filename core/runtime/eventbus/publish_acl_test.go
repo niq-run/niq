@@ -46,7 +46,7 @@ func TestPublishTargetACL(t *testing.T) {
 		}
 	}
 
-	engine := NewEngine(registry, nil)
+	engine := NewRouter(registry, nil)
 	cta := &recvChannel{id: "tool-a", worker: "tool-a"}
 	ctb := &recvChannel{id: "tool-b", worker: "tool-b"}
 	for _, w := range []struct {
@@ -196,7 +196,7 @@ func TestPublishTypeWildcardTargetNarrowing(t *testing.T) {
 		}
 	}
 
-	engine := NewEngine(registry, nil)
+	engine := NewRouter(registry, nil)
 	chans := map[string]*recvChannel{}
 	for _, id := range []string{"niq", "timer", "workspace"} {
 		c := &recvChannel{id: id, worker: id}

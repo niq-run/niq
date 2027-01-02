@@ -1,4 +1,4 @@
-package inbox
+package runtimegateway
 
 import (
 	"context"
@@ -13,11 +13,8 @@ import (
 )
 
 type fakeBusHost struct {
-	mu         sync.Mutex
-	requests   []capturedRequest
-	endpoints  map[string]func(context.Context, event.Event) error
-	connects   int
-	disconnect int
+	mu       sync.Mutex
+	requests []capturedRequest
 }
 
 type capturedRequest struct {
@@ -25,42 +22,10 @@ type capturedRequest struct {
 	req  corebus.Request
 }
 
-func newFakeBusHost() *fakeBusHost {
-	return &fakeBusHost{endpoints: make(map[string]func(context.Context, event.Event) error)}
-}
-
 func (f *fakeBusHost) HandleRequest(_ context.Context, req corebus.Request, from string) {
 	f.mu.Lock()
 	f.requests = append(f.requests, capturedRequest{from: from, req: req})
 	f.mu.Unlock()
-}
-
-func (f *fakeBusHost) ConnectEndpoint(workerID string, deliver func(context.Context, event.Event) error) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.endpoints[workerID] = deliver
-	f.connects++
-	return nil
-}
-
-func (f *fakeBusHost) DisconnectEndpoint(workerID string) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if _, ok := f.endpoints[workerID]; ok {
-		delete(f.endpoints, workerID)
-		f.disconnect++
-	}
-}
-
-func (f *fakeBusHost) deliver(t *testing.T, workerID string, evt event.Event) error {
-	t.Helper()
-	f.mu.Lock()
-	deliver := f.endpoints[workerID]
-	f.mu.Unlock()
-	if deliver == nil {
-		return ErrInactive
-	}
-	return deliver(context.Background(), evt)
 }
 
 func take(t *testing.T, l *Lease) coreworker.ExternalDelivery {
@@ -74,12 +39,12 @@ func take(t *testing.T, l *Lease) coreworker.ExternalDelivery {
 	return d
 }
 
-func TestEgressPortDelegatesToBus(t *testing.T) {
-	host := newFakeBusHost()
-	d := New(host)
-	p := d.EgressPort("w1")
+func TestEventSenderDelegatesToRouter(t *testing.T) {
+	host := &fakeBusHost{}
+	g := New(host, nil)
+	p := g.EventSender("w1")
 	if p == nil {
-		t.Fatal("nil egress port")
+		t.Fatal("nil event sender")
 	}
 	evt := event.New("x", "w1", nil)
 	if err := p.Send(context.Background(), evt, "w2"); err != nil {
@@ -105,17 +70,21 @@ func TestEgressPortDelegatesToBus(t *testing.T) {
 }
 
 func TestLeaseFIFOAndAck(t *testing.T) {
-	host := newFakeBusHost()
-	d := New(host)
-	l, err := d.OpenLease("w1")
+	host := &fakeBusHost{}
+	gone := 0
+	g := New(host, func(string) { gone++ })
+	l, err := g.OpenLease("w1")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if l.Epoch() != 1 {
 		t.Fatalf("epoch = %d, want 1", l.Epoch())
 	}
+	if !g.Online("w1") {
+		t.Fatal("worker not online with active lease")
+	}
 	for _, typ := range []string{"one", "two"} {
-		if err := host.deliver(t, "w1", event.New(event.EventType(typ), "a", nil)); err != nil {
+		if err := g.Deliver(context.Background(), "w1", event.New(event.EventType(typ), "a", nil)); err != nil {
 			t.Fatalf("deliver %s: %v", typ, err)
 		}
 	}
@@ -124,8 +93,8 @@ func TestLeaseFIFOAndAck(t *testing.T) {
 	if first.Event.Type != "one" || second.Event.Type != "two" {
 		t.Fatalf("order = %s,%s, want one,two", first.Event.Type, second.Event.Type)
 	}
-	if d.Pending("w1") != 2 {
-		t.Fatalf("pending = %d, want 2 in-flight", d.Pending("w1"))
+	if g.Pending("w1") != 2 {
+		t.Fatalf("pending = %d, want 2 in-flight", g.Pending("w1"))
 	}
 	if err := l.Ack(context.Background(), first.MessageID); err != nil {
 		t.Fatal(err)
@@ -136,35 +105,38 @@ func TestLeaseFIFOAndAck(t *testing.T) {
 	if err := l.Ack(context.Background(), second.MessageID); err != nil {
 		t.Fatal(err)
 	}
-	if d.Pending("w1") != 0 {
-		t.Fatalf("pending after ack = %d, want 0", d.Pending("w1"))
+	if g.Pending("w1") != 0 {
+		t.Fatalf("pending after ack = %d, want 0", g.Pending("w1"))
 	}
 	if err := l.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if host.disconnect != 1 {
-		t.Fatalf("disconnect = %d, want 1", host.disconnect)
+	if gone != 1 {
+		t.Fatalf("gone callbacks = %d, want 1", gone)
 	}
-	if err := host.deliver(t, "w1", event.New("late", "a", nil)); !errors.Is(err, ErrInactive) {
+	if g.Online("w1") {
+		t.Fatal("worker still online after lease close")
+	}
+	if err := g.Deliver(context.Background(), "w1", event.New("late", "a", nil)); !errors.Is(err, ErrInactive) {
 		t.Fatalf("deliver after close = %v, want ErrInactive", err)
 	}
 }
 
 func TestLeaseReplacementFencesOldAndRequeuesInFlight(t *testing.T) {
-	host := newFakeBusHost()
-	d := New(host)
-	old, err := d.OpenLease("w1")
+	host := &fakeBusHost{}
+	gone := 0
+	g := New(host, func(string) { gone++ })
+	old, err := g.OpenLease("w1")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, typ := range []string{"one", "two"} {
-		if err := host.deliver(t, "w1", event.New(event.EventType(typ), "a", nil)); err != nil {
+		if err := g.Deliver(context.Background(), "w1", event.New(event.EventType(typ), "a", nil)); err != nil {
 			t.Fatal(err)
 		}
 	}
 	first := take(t, old)
-	// Leave the second queued and the first in-flight, then replace the lease.
-	fresh, err := d.OpenLease("w1")
+	fresh, err := g.OpenLease("w1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,14 +149,15 @@ func TestLeaseReplacementFencesOldAndRequeuesInFlight(t *testing.T) {
 	if err := old.Ack(context.Background(), first.MessageID); !errors.Is(err, ErrLeaseRevoked) {
 		t.Fatalf("old Ack = %v, want ErrLeaseRevoked", err)
 	}
-	// Old Close must not disconnect the fresh lease's endpoint.
 	if err := old.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if host.disconnect != 0 {
-		t.Fatalf("old lease Close disconnected fresh endpoint: %d", host.disconnect)
+	if gone != 0 {
+		t.Fatalf("old lease Close fired gone %d times, want 0", gone)
 	}
-	// Requeued in-flight first + still-pending second arrive in original order.
+	if !g.Online("w1") {
+		t.Fatal("fresh lease endpoint not online")
+	}
 	gotOne := take(t, fresh)
 	gotTwo := take(t, fresh)
 	if gotOne.Event.Type != "one" || gotTwo.Event.Type != "two" {
@@ -193,18 +166,18 @@ func TestLeaseReplacementFencesOldAndRequeuesInFlight(t *testing.T) {
 }
 
 func TestQueueCapacity(t *testing.T) {
-	host := newFakeBusHost()
-	d := New(host)
-	d.capacity = 1
-	l, err := d.OpenLease("w1")
+	host := &fakeBusHost{}
+	g := New(host, nil)
+	g.capacity = 1
+	l, err := g.OpenLease("w1")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer l.Close()
-	if err := host.deliver(t, "w1", event.New("one", "a", nil)); err != nil {
+	if err := g.Deliver(context.Background(), "w1", event.New("one", "a", nil)); err != nil {
 		t.Fatal(err)
 	}
-	if err := host.deliver(t, "w1", event.New("two", "a", nil)); !errors.Is(err, ErrQueueFull) {
+	if err := g.Deliver(context.Background(), "w1", event.New("two", "a", nil)); !errors.Is(err, ErrQueueFull) {
 		t.Fatalf("second deliver = %v, want ErrQueueFull", err)
 	}
 }

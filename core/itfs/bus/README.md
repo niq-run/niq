@@ -9,7 +9,7 @@ queues, wake activation and transports live in runtime/deployment packages.
 ```text
 Identity / ACL / effective subscription     (control-plane semantics)
         │
-Bus operations: Send / Broadcast / BusIngressPort  (transport-neutral semantics)
+Bus operations: EventSender / Router / EventSink  (transport-neutral semantics)
         │
 Worker-facing port + activation mailbox     (no connection lifecycle)
         │
@@ -42,32 +42,43 @@ and ACL state. Credential authentication belongs to the ingress gateway.
 - Subscription matching belongs to bus routing/ingress, not to a mailbox. It is
   an identity/manifest fact that survives suspend/resume.
 
-## Outbound port and bus ingress
+## EventSender, Router and EventSink
 
-Workers use only the transport-neutral outbound capability:
+Workers and callers use the event-facing outbound capability:
 
 ```go
-type WorkerEgressPort interface {
+type EventSender interface {
     Send(ctx context.Context, evt event.Event, targets ...string) error
     Broadcast(ctx context.Context, evt event.Event) error
 }
 ```
 
-There is no connection ID, no `Receive`, no `Close`, and no assumption that a
-live channel exists. Server-side ingress expresses bus routing semantics and
-takes the authenticated sender explicitly:
+There is no connection ID, no `Receive`, no `Close`, no bus/channel concept and
+no assumption that a live channel exists.
+
+The EventBus authenticated operation surface is `Router`:
 
 ```go
-type BusIngressPort interface {
+type Router interface {
     Send(ctx context.Context, from string, evt event.Event, targets ...string) error
     Broadcast(ctx context.Context, from string, evt event.Event) error
 }
 ```
 
-`BusIngressPort` owns authentication/ACL, directed target resolution and effective
-subscription matching. Deployment-specific inbound dispatchers receive the
-resulting routed targets and own per-worker queuing, wake activation and lease
-coordination.
+`from` is the authenticated sender identity passed by the transport/API
+adapter. Router owns ACL, target resolution and effective subscription matching.
+Routed target events go to one or more downstream `EventSink`s:
+
+```go
+type EventSink interface {
+    Deliver(ctx context.Context, target string, evt event.Event) error
+}
+```
+
+The EventBus is conceptually `Router + Store`; the downstream
+`WorkerRuntimeGateway` is a consumer of the EventBus, not part of it, and owns
+the per-worker inbox, activation lease/epoch, wake and final delivery to worker
+runtimes.
 
 ## Inbound delivery
 
@@ -82,7 +93,7 @@ Inbound contracts live in `core/itfs/worker`:
   activation-local self-inbound events.
 
 A worker identity's logical inbox/queue is deployment-owned and intentionally
-not a core bus service contract: standalone uses a local dispatcher, while a
+not a core bus service contract: standalone uses its local WorkerRuntimeGateway, while a
 distributed deployment can use an intake topic → per-worker queue/LiteTopic →
 RPC delivery pump. The bus does not call `EnsureActive` and does not own worker
 lifecycle.
@@ -92,7 +103,7 @@ lifecycle.
 `BusSideChannel` and `WorkerSideChannel` in this package are direct-connection
 (standalone/HTTP/SSE) transport adapters kept transitionally. They are not the
 core distributed bus model: MQ/queue transports have no bus-side per-worker
-connection. New worker code must depend on `WorkerEgressPort`, not
+connection. New worker code must depend on `EventSender`, not
 `WorkerSideChannel`.
 
 ## Presence

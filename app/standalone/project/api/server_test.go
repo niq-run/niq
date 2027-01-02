@@ -234,7 +234,7 @@ func TestHandleWorkerContextOffline(t *testing.T) {
 	if err != nil {
 		t.Fatalf("registry: %v", err)
 	}
-	engine := eventbus.NewEngine(registry, eventbus.NewMemoryEventStore())
+	engine := eventbus.NewRouter(registry, eventbus.NewMemoryStore())
 	s := New(nil, engine, &stubCatalog{}, registry, ":0", false)
 	addr, err := s.Bind()
 	if err != nil {
@@ -326,7 +326,7 @@ func TestHandleWorkersDeclaredMerge(t *testing.T) {
 		}
 	}
 
-	engine := eventbus.NewEngine(registry, eventbus.NewMemoryEventStore())
+	engine := eventbus.NewRouter(registry, eventbus.NewMemoryStore())
 	s := New(nil, engine, &stubCatalog{infos: []worker.WorkerInfo{
 		{ID: "live-ext", Type: "mcp", Placement: worker.PlacementManagedProcess, State: "running"},
 		{ID: "idle-ext", Type: "mcp", Placement: worker.PlacementManagedProcess, State: "stopped"},
@@ -386,7 +386,7 @@ func TestHandleUnmanagedStartRequiresHost(t *testing.T) {
 	if err != nil {
 		t.Fatalf("registry: %v", err)
 	}
-	engine := eventbus.NewEngine(registry, eventbus.NewMemoryEventStore())
+	engine := eventbus.NewRouter(registry, eventbus.NewMemoryStore())
 	s := New(nil, engine, &stubCatalog{}, registry, ":0", false)
 	addr, err := s.Bind()
 	if err != nil {
@@ -511,7 +511,7 @@ func inputServer(ch *inputStubChannel) *Server {
 	return s
 }
 
-// stubHandler adapts a recording channel to the app's BusHandle.
+// stubHandler adapts a recording channel to the app's UserWorker.
 type stubHandler struct{ ch *inputStubChannel }
 
 func (h stubHandler) ID() string { return "user" }
@@ -603,7 +603,7 @@ type lifecycleRig struct {
 	addr     string
 	hostReqs chan map[string]any
 	bus      corebus.IdentityController
-	store    *eventbus.MemoryEventStore
+	store    *eventbus.MemoryStore
 }
 
 // fakeHost is a minimal host worker: it receives lifecycle events and answers
@@ -630,8 +630,8 @@ func newLifecycleRig(t *testing.T) *lifecycleRig {
 		}
 	}
 
-	store := eventbus.NewMemoryEventStore()
-	engine := eventbus.NewEngine(registry, store)
+	store := eventbus.NewMemoryStore()
+	engine := eventbus.NewRouter(registry, store)
 	log := eventbusapi.NewEventLog(engine, store)
 	engine.OnEvent(log.Hook())
 
@@ -656,7 +656,7 @@ func newLifecycleRig(t *testing.T) *lifecycleRig {
 	if err := uiCh.Connect(ctx, "inproc://test"); err != nil {
 		t.Fatalf("connect user: %v", err)
 	}
-	uiWorker := user.New(user.Config{ID: "user", Type: "user", Bus: uiCh})
+	uiWorker := user.New(user.Config{ID: "user", Type: "user", Events: uiCh})
 	baseworkertest.Install(uiWorker)
 	uiApp.SetWorker(uiWorker)
 	if err := uiWorker.Start(ctx); err != nil {
@@ -1046,7 +1046,7 @@ func TestHandleWorkersOrdersByLastActive(t *testing.T) {
 	if err != nil {
 		t.Fatalf("registry: %v", err)
 	}
-	engine := eventbus.NewEngine(registry, eventbus.NewMemoryEventStore())
+	engine := eventbus.NewRouter(registry, eventbus.NewMemoryStore())
 
 	// Declared order is deliberately not the expected order. "echo" has no
 	// stamp at all: a worker that has never been addressed.
@@ -1119,7 +1119,7 @@ type fakeProviderWorker struct {
 // the WebUI interface worker (which serves the API and publishes the asks) and
 // one reason worker answering provider.switch / provider.list. The in-memory
 // event store is returned so a test can inspect what became history.
-func newProviderRig(t *testing.T) (addr string, store *eventbus.MemoryEventStore, seen chan event.Event) {
+func newProviderRig(t *testing.T) (addr string, store *eventbus.MemoryStore, seen chan event.Event) {
 	t.Helper()
 	dir := t.TempDir()
 	registry, err := eventbus.NewFileIdentityRegistry(filepath.Join(dir, "identities.json"))
@@ -1136,8 +1136,8 @@ func newProviderRig(t *testing.T) (addr string, store *eventbus.MemoryEventStore
 		}
 	}
 
-	store = eventbus.NewMemoryEventStore()
-	engine := eventbus.NewEngine(registry, store)
+	store = eventbus.NewMemoryStore()
+	engine := eventbus.NewRouter(registry, store)
 	log := eventbusapi.NewEventLog(engine, store)
 	engine.OnEvent(log.Hook())
 
@@ -1162,7 +1162,7 @@ func newProviderRig(t *testing.T) (addr string, store *eventbus.MemoryEventStore
 	if err := uiCh.Connect(ctx, "inproc://test"); err != nil {
 		t.Fatalf("connect user: %v", err)
 	}
-	uiWorker := user.New(user.Config{ID: "user", Type: "user", Bus: uiCh})
+	uiWorker := user.New(user.Config{ID: "user", Type: "user", Events: uiCh})
 	baseworkertest.Install(uiWorker)
 	s.SetWorker(uiWorker)
 	if err := uiWorker.Start(ctx); err != nil {
@@ -1450,7 +1450,7 @@ func TestHandleWorkersSurfacesBuiltinFlags(t *testing.T) {
 	if err := registry.Register(corebus.Identity{WorkerID: "credential", Type: "credential"}); err != nil {
 		t.Fatalf("register credential: %v", err)
 	}
-	engine := eventbus.NewEngine(registry, eventbus.NewMemoryEventStore())
+	engine := eventbus.NewRouter(registry, eventbus.NewMemoryStore())
 	s := New(nil, engine, &stubCatalog{infos: []worker.WorkerInfo{{
 		ID:          "credential",
 		Type:        "credential",

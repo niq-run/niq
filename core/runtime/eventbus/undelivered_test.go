@@ -42,7 +42,7 @@ func TestDeniedSendRepliesRejected(t *testing.T) {
 		t.Fatalf("register tool: %v", err)
 	}
 
-	engine := NewEngine(registry, nil)
+	engine := NewRouter(registry, nil)
 	callerCh := &recvChannel{id: "caller", worker: "caller"}
 	toolCh := &recvChannel{id: "tool", worker: "tool"}
 	for _, w := range []struct {
@@ -96,7 +96,7 @@ func TestOfflineTargetRepliesFailed(t *testing.T) {
 		t.Fatalf("register caller: %v", err)
 	}
 
-	engine := NewEngine(registry, nil)
+	engine := NewRouter(registry, nil)
 	callerCh := &recvChannel{id: "caller", worker: "caller"}
 	if err := engine.Connect("caller", callerCh); err != nil {
 		t.Fatalf("connect caller: %v", err)
@@ -144,7 +144,7 @@ func TestNotificationDenialDoesNotReply(t *testing.T) {
 		t.Fatalf("register tool: %v", err)
 	}
 
-	engine := NewEngine(registry, nil)
+	engine := NewRouter(registry, nil)
 	callerCh := &recvChannel{id: "caller", worker: "caller"}
 	toolCh := &recvChannel{id: "tool", worker: "tool"}
 	for _, w := range []struct {

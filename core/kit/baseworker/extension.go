@@ -160,7 +160,7 @@ func (w *BaseWorker) DispatchExtension(evt event.Event) bool {
 		return false
 	}
 	if reg.ext.Internal && evt.WorkerId != w.id {
-		if evt.RequestId != "" && w.Bus != nil && !isReplyEvent(evt.Type) {
+		if evt.RequestId != "" && w.Events != nil && !isReplyEvent(evt.Type) {
 			w.ReplyRejected(evt.WorkerId, evt.RequestId,
 				"internal capability: only "+w.id+" may invoke it", evt.TraceID)
 		}
@@ -220,7 +220,7 @@ func (w *BaseWorker) replyNoHandler(evt event.Event) {
 	if isReplyEvent(evt.Type) {
 		return
 	}
-	if evt.RequestId == "" || w.Bus == nil {
+	if evt.RequestId == "" || w.Events == nil {
 		return
 	}
 	names := visibleEventNames(w.Extensions(), evt.WorkerId == w.id)
@@ -268,7 +268,7 @@ func (w *BaseWorker) AnnounceReady() {
 	presence := event.New(event.TypeWorkerReady, w.ID(), payload)
 	presence.ExcludeWorkerID = w.ID()
 	presence.Transient = true // presence: delivered live, not durable history
-	if err := w.Bus.Broadcast(context.Background(), presence); err != nil {
+	if err := w.Events.Broadcast(context.Background(), presence); err != nil {
 		log.Printf("[baseworker] announce ready for %s failed: %v", w.ID(), err)
 	}
 }

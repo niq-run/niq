@@ -162,7 +162,7 @@ func TestApproverIsConfigurationNotState(t *testing.T) {
 	// A snapshot from an older build still names an approver; Restore ignores
 	// it — the declaration (config) decides.
 	b2 := backend.NewEmbeddedBackend([]string{h.b.Mounts()[0]})
-	w2 := New(Config{ID: "ws-approval", Bus: &stubChannel{}, Backend: b2, Approver: "user"})
+	w2 := New(Config{ID: "ws-approval", Events: &stubChannel{}, Backend: b2, Approver: "user"})
 	if err := w2.Restore([]byte(`{"approver":"retired-worker"}`)); err != nil {
 		t.Fatalf("Restore: %v", err)
 	}

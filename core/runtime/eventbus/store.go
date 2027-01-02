@@ -9,31 +9,31 @@ import (
 	"github.com/niq-run/niq/core/itfs/event"
 )
 
-// MemoryEventStore implements both event.AppendStore and event.EventStore
+// MemoryStore implements both event.AppendStore and event.Store
 // using an in-memory slice. It is the simplest possible event store,
 // suitable for development and single-process deployments.
-type MemoryEventStore struct {
+type MemoryStore struct {
 	mu     sync.RWMutex
 	events []event.Event
 }
 
-// NewMemoryEventStore creates an empty in-memory event store.
-func NewMemoryEventStore() *MemoryEventStore {
-	return &MemoryEventStore{
+// NewMemoryStore creates an empty in-memory event store.
+func NewMemoryStore() *MemoryStore {
+	return &MemoryStore{
 		events: make([]event.Event, 0, 256),
 	}
 }
 
 // Append implements event.AppendStore.
-func (s *MemoryEventStore) Append(ctx context.Context, events ...event.Event) error {
+func (s *MemoryStore) Append(ctx context.Context, events ...event.Event) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.events = append(s.events, events...)
 	return nil
 }
 
-// List implements event.EventStore.
-func (s *MemoryEventStore) List(ctx context.Context, workerID string, opts event.QueryOpts) ([]event.Event, error) {
+// List implements event.Store.
+func (s *MemoryStore) List(ctx context.Context, workerID string, opts event.QueryOpts) ([]event.Event, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
@@ -105,10 +105,10 @@ func (s *MemoryEventStore) List(ctx context.Context, workerID string, opts event
 	return result, nil
 }
 
-// Get implements event.EventStore: a linear scan by event ID over the
+// Get implements event.Store: a linear scan by event ID over the
 // in-memory list (the slice is insertion-ordered and append-mostly; a point
 // lookup is rare compared to List). Returns (event, false) when absent.
-func (s *MemoryEventStore) Get(ctx context.Context, id string) (event.Event, bool, error) {
+func (s *MemoryStore) Get(ctx context.Context, id string) (event.Event, bool, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	for _, e := range s.events {
@@ -120,7 +120,7 @@ func (s *MemoryEventStore) Get(ctx context.Context, id string) (event.Event, boo
 }
 
 // workerInRecipients reports whether the given worker ID appears in the
-// event's Recipients list. Recipients is populated by the Engine during
+// event's Recipients list. Recipients is populated by the Router during
 // routing to indicate which workers received the event.
 func workerInRecipients(e event.Event, id string) bool {
 	for _, r := range e.Recipients {
@@ -172,5 +172,5 @@ func workerMatchesAny(e event.Event, ids, roles []string) bool {
 }
 
 // Compile-time checks.
-var _ event.AppendStore = (*MemoryEventStore)(nil)
-var _ event.EventStore = (*MemoryEventStore)(nil)
+var _ event.AppendStore = (*MemoryStore)(nil)
+var _ event.Store = (*MemoryStore)(nil)

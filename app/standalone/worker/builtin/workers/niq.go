@@ -46,10 +46,10 @@ func buildNIQSpec(ctx builtin.BuildContext, cfg coreworker.WorkerManifest) (core
 	// types on its own bus. Targets stay runtime (the recipient binding), so
 	// grants are type-scoped, not target-scoped.
 	connect := specConnect(ctx, id, niq.Type)
-	build := func(port corebus.WorkerEgressPort) coreworker.ManagedWorker {
+	build := func(port corebus.EventSender) coreworker.ManagedWorker {
 		w := niq.New(niq.Config{
 			ID:                id,
-			Bus:               port,
+			Events:            port,
 			Recipient:         recipient,
 			RemoteRecipient:   remoteRecipient,
 			RemoteURL:         remoteURL,

@@ -42,7 +42,7 @@ func newAuthHarness(t *testing.T) (*eventbus.TokenSigner, *Server) {
 		t.Fatal(err)
 	}
 
-	eng := eventbus.NewEngine(reg, nil)
+	eng := eventbus.NewRouter(reg, nil)
 	return signer, NewServer(eng, reg, signer, ":0")
 }
 

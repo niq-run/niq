@@ -96,7 +96,7 @@ func scheduleElapse(ch *stubChannel, w *Worker, callID string, ms int) {
 // worker.input carrying the purpose once it fires.
 // TestReadmeText verifies worker.readme's guide names the worker's tools.
 func TestReadmeText(t *testing.T) {
-	w := New(Config{ID: "timer", Bus: &stubChannel{}})
+	w := New(Config{ID: "timer", Events: &stubChannel{}})
 	text := w.readmeText()
 	for _, want := range []string{"timeout", "elapse", "at", "interval", "cancel", "pending timers"} {
 		if !strings.Contains(text, want) {
@@ -107,7 +107,7 @@ func TestReadmeText(t *testing.T) {
 
 func TestElapseFiresReminder(t *testing.T) {
 	ch := &stubChannel{}
-	w := New(Config{ID: "timer", Bus: ch})
+	w := New(Config{ID: "timer", Events: ch})
 	scheduleElapse(ch, w, "e1", 30)
 
 	waitSent(t, ch, 2) // request.completed reply + worker.input
@@ -124,7 +124,7 @@ func TestElapseFiresReminder(t *testing.T) {
 // carrying the payload plus the timer id.
 func TestElapseDeliversCustomEvent(t *testing.T) {
 	ch := &stubChannel{}
-	w := New(Config{ID: "timer", Bus: ch})
+	w := New(Config{ID: "timer", Events: ch})
 	w.DispatchExtension(toolCall("elapse", "niq_rl_1", "r1", map[string]any{
 		"duration_ms":   float64(30),
 		"purpose":       "retry",
@@ -149,7 +149,7 @@ func TestElapseDeliversCustomEvent(t *testing.T) {
 
 func TestAbsoluteTimerAt(t *testing.T) {
 	ch := &stubChannel{}
-	w := New(Config{ID: "timer", Bus: ch})
+	w := New(Config{ID: "timer", Events: ch})
 
 	fireAt := time.Now().UTC().Add(50 * time.Millisecond)
 	if handled := w.DispatchExtension(toolCall("at", "a1", "reason-1", map[string]any{
@@ -168,7 +168,7 @@ func TestAbsoluteTimerAt(t *testing.T) {
 // TestAbsoluteUnixMS verifies the "at" tool also accepts unix_ms.
 func TestAbsoluteUnixMS(t *testing.T) {
 	ch := &stubChannel{}
-	w := New(Config{ID: "timer", Bus: ch})
+	w := New(Config{ID: "timer", Events: ch})
 
 	fireMs := (time.Now().Add(40 * time.Millisecond)).UnixMilli()
 	if handled := w.DispatchExtension(toolCall("at", "a2", "reason-1", map[string]any{
@@ -188,7 +188,7 @@ func TestAbsoluteUnixMS(t *testing.T) {
 // request.failed reply and no timer is scheduled.
 func TestAbsoluteBadFireAt(t *testing.T) {
 	ch := &stubChannel{}
-	w := New(Config{ID: "timer", Bus: ch})
+	w := New(Config{ID: "timer", Events: ch})
 	if handled := w.DispatchExtension(toolCall("at", "a1", "reason-1", map[string]any{
 		"fire_at": "not-a-time", "purpose": "x",
 	})); !handled {
@@ -208,7 +208,7 @@ func TestAbsoluteBadFireAt(t *testing.T) {
 // Restore cycle: the restored worker re-arms them so they still fire.
 func TestSnapshotRestoreRoundtrip(t *testing.T) {
 	ch := &stubChannel{}
-	w := New(Config{ID: "timer", Bus: ch})
+	w := New(Config{ID: "timer", Events: ch})
 	scheduleElapse(ch, w, "e1", 80)
 	scheduleElapse(ch, w, "e2", 200)
 
@@ -223,7 +223,7 @@ func TestSnapshotRestoreRoundtrip(t *testing.T) {
 	// Restore into a fresh worker (same way workersvc reconstructs it) with
 	// its own channel, so its fires are isolated from the origin's replies.
 	ch2 := &stubChannel{}
-	fresh := New(Config{ID: "timer", Bus: ch2})
+	fresh := New(Config{ID: "timer", Events: ch2})
 	if err := fresh.Restore(blob); err != nil {
 		t.Fatalf("restore: %v", err)
 	}
@@ -246,7 +246,7 @@ func TestSnapshotRestoreRoundtrip(t *testing.T) {
 // TestSnapshotEmptyRestoreNil verifies an empty worker snapshots to nil and a
 // nil/empty Restore is a no-op.
 func TestSnapshotEmptyRestoreNil(t *testing.T) {
-	w := New(Config{ID: "timer", Bus: &stubChannel{}})
+	w := New(Config{ID: "timer", Events: &stubChannel{}})
 	blob, err := w.Snapshot()
 	if err != nil {
 		t.Fatalf("snapshot: %v", err)
@@ -264,7 +264,7 @@ func TestSnapshotEmptyRestoreNil(t *testing.T) {
 
 // TestRestoreBadBlob verifies a malformed snapshot fails loudly.
 func TestRestoreBadBlob(t *testing.T) {
-	w := New(Config{ID: "timer", Bus: &stubChannel{}})
+	w := New(Config{ID: "timer", Events: &stubChannel{}})
 	if err := w.Restore([]byte("not json")); err == nil {
 		t.Fatal("expected error restoring an invalid blob")
 	}
@@ -275,7 +275,7 @@ func TestRestoreBadBlob(t *testing.T) {
 func TestCancelAndDurableChange(t *testing.T) {
 	changes := make(chan struct{}, 8)
 	ch := &stubChannel{}
-	w := New(Config{ID: "timer", Bus: ch, OnDurableChange: func() { changes <- struct{}{} }})
+	w := New(Config{ID: "timer", Events: ch, OnDurableChange: func() { changes <- struct{}{} }})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	w.StartDurableLoop(ctx)
@@ -304,7 +304,7 @@ func TestCancelAndDurableChange(t *testing.T) {
 // expected fields.
 func TestListPending(t *testing.T) {
 	ch := &stubChannel{}
-	w := New(Config{ID: "timer", Bus: ch})
+	w := New(Config{ID: "timer", Events: ch})
 	w.mu.Lock()
 	w.timers["e1"] = &Entry{t: nil, spec: timerSpec{
 		ID: "e1", CallerID: "reason-1", TickType: "reminder", Purpose: "ping",
@@ -352,7 +352,7 @@ func TestListPending(t *testing.T) {
 // TestListEmpty verifies list reports an empty set when nothing is scheduled.
 func TestListEmpty(t *testing.T) {
 	ch := &stubChannel{}
-	w := New(Config{ID: "timer", Bus: ch})
+	w := New(Config{ID: "timer", Events: ch})
 	if handled := w.DispatchExtension(toolCall("list", "li", "reason-1", nil)); !handled {
 		t.Fatal("no handler for list")
 	}
@@ -378,7 +378,7 @@ func countType(ch *stubChannel, typ string) int {
 // reminders on its cadence and is still scheduled (recurring) afterwards.
 func TestIntervalRepeats(t *testing.T) {
 	ch := &stubChannel{}
-	w := New(Config{ID: "timer", Bus: ch})
+	w := New(Config{ID: "timer", Events: ch})
 	if handled := w.DispatchExtension(toolCall("interval", "iv1", "reason-1", map[string]any{
 		"interval_ms": float64(40), "purpose": "heartbeat",
 	})); !handled {
@@ -422,7 +422,7 @@ func TestIntervalRepeats(t *testing.T) {
 // TestIntervalBadIntervalMS verifies a non-positive interval_ms is rejected.
 func TestIntervalBadIntervalMS(t *testing.T) {
 	ch := &stubChannel{}
-	w := New(Config{ID: "timer", Bus: ch})
+	w := New(Config{ID: "timer", Events: ch})
 	if handled := w.DispatchExtension(toolCall("interval", "iv0", "reason-1", map[string]any{
 		"interval_ms": float64(0), "purpose": "x",
 	})); !handled {
@@ -445,7 +445,7 @@ func TestIntervalBadIntervalMS(t *testing.T) {
 // keeps re-arming.
 func TestIntervalPersists(t *testing.T) {
 	ch := &stubChannel{}
-	w := New(Config{ID: "timer", Bus: ch})
+	w := New(Config{ID: "timer", Events: ch})
 	if handled := w.DispatchExtension(toolCall("interval", "ivp", "reason-1", map[string]any{
 		"interval_ms": float64(60), "purpose": "beat",
 	})); !handled {
@@ -462,7 +462,7 @@ func TestIntervalPersists(t *testing.T) {
 
 	// Restoring into a fresh worker re-arms the repeated timer.
 	ch2 := &stubChannel{}
-	fresh := New(Config{ID: "timer", Bus: ch2})
+	fresh := New(Config{ID: "timer", Events: ch2})
 	if err := fresh.Restore(blob); err != nil {
 		t.Fatalf("restore: %v", err)
 	}

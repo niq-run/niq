@@ -461,7 +461,7 @@ func TestCancelTimeoutMarksWatchdogTransient(t *testing.T) {
 // an out-of-scope reason peer is refused even when its id is known elsewhere.
 func TestCollaborationScopeHidesOutOfScopeReasonPeers(t *testing.T) {
 	ch := newTestChannel()
-	w := NewBaseReasonWorker(Config{ID: "r1", Bus: ch, Provider: &staticProvider{}, Collaborators: []string{"ally"}})
+	w := NewBaseReasonWorker(Config{ID: "r1", Events: ch, Provider: &staticProvider{}, Collaborators: []string{"ally"}})
 	w.Register(baseworker.Extension{Event: TypeRequest, Internal: true, Description: "request"}, func(event.Event) {})
 	w.HandleWorkerReady(event.New(event.TypeWorkerReady, "ally", map[string]any{"type": "reason"}))
 	w.HandleWorkerReady(event.New(event.TypeWorkerReady, "stranger", map[string]any{"type": "reason"}))
@@ -734,7 +734,7 @@ func TestContextStatusRestoresLazyWorker(t *testing.T) {
 	}
 
 	ch := newTestChannel()
-	w2 := NewBaseReasonWorker(Config{ID: "r1", Provider: &staticProvider{}, Bus: ch})
+	w2 := NewBaseReasonWorker(Config{ID: "r1", Provider: &staticProvider{}, Events: ch})
 	w2.SetRestoreTrigger(func() error { return w2.Restore(snap) })
 	if w2.Restored() {
 		t.Fatal("worker with lazy restore trigger should start unrestored")
@@ -782,7 +782,7 @@ func TestContextStatusRestoresLazyWorker(t *testing.T) {
 // ops each as their own event type, and the context ops as self-editing
 // meta extensions.
 func TestCoreExtensionsRegistered(t *testing.T) {
-	w := NewWorker(Config{ID: "w1", Bus: newMockChannel()})
+	w := NewWorker(Config{ID: "w1", Events: newMockChannel()})
 
 	// Own extensions reach the LLM through discovery (the self-directed
 	// worker.ready), so the registry is the source of truth to assert against.
@@ -814,7 +814,7 @@ func TestCoreExtensionsRegistered(t *testing.T) {
 // gentle wake-up that does not interrupt the target's in-flight reasoning.
 func TestHandleSendMessageSendsAppendInput(t *testing.T) {
 	ch := newMockChannel()
-	w := NewWorker(Config{ID: "w1", Bus: ch})
+	w := NewWorker(Config{ID: "w1", Events: ch})
 
 	handleSendMessage(w.BaseReasonWorker, "call-1", "send_message", "w1", "trace-1", map[string]any{
 		"target": "w2",
@@ -842,7 +842,7 @@ func TestHandleSendMessageSendsAppendInput(t *testing.T) {
 // (capability workers' tools, the directory's lookups, the worker's own meta
 // events) is reachable only through request; run was retired.
 func TestCoreToolPolicy(t *testing.T) {
-	w := NewWorker(Config{ID: "w1", Bus: newMockChannel()})
+	w := NewWorker(Config{ID: "w1", Events: newMockChannel()})
 
 	// The self-directed ready carries the full contract (Internal included).
 	w.HandleWorkerReady(event.New(event.TypeWorkerReady, w.ID(), map[string]any{
@@ -904,7 +904,7 @@ func keysOf(m map[string]bool) []string {
 // description, no watch) while Contract renders the peer-facing extension list.
 func TestPresenceAndContractSplit(t *testing.T) {
 	ch := newMockChannel()
-	w := NewWorker(Config{ID: "w1", Bus: ch})
+	w := NewWorker(Config{ID: "w1", Events: ch})
 
 	w.AnnounceReady()
 
@@ -950,7 +950,7 @@ func TestPresenceAndContractSplit(t *testing.T) {
 // target/event/payload object contract explicitly, so models see the JSON
 // object requirement and cannot mistake request/params for valid wrappers.
 func TestRequestToolSchemaShape(t *testing.T) {
-	w := NewWorker(Config{ID: "w1", Bus: newMockChannel()})
+	w := NewWorker(Config{ID: "w1", Events: newMockChannel()})
 	var req *llm.ToolDef
 	for _, d := range w.LLMToolDefs() {
 		if d.Name == "request" {
@@ -1026,7 +1026,7 @@ func TestRequestToolSchemaShape(t *testing.T) {
 // PTC script can reach them through request, so an undeclared reply there would
 // be the blind spot peer tools no longer have.
 func TestDefaultToolsDeclareResponse(t *testing.T) {
-	w := NewWorker(Config{ID: "w1", Bus: newMockChannel()})
+	w := NewWorker(Config{ID: "w1", Events: newMockChannel()})
 	want := []event.EventType{
 		TypeMessage, TypeRequest, TypeContextCompress,
 		TypeProgramQuery, TypeProgramAttach, TypeProgramDetach,
@@ -1076,7 +1076,7 @@ func (c *selfLoopChannel) Send(_ context.Context, evt event.Event, targets ...st
 // bug this guards against (the worker would hang and no reply would appear).
 func TestProgramQueryViaBus(t *testing.T) {
 	ch := newMockChannel()
-	w := NewWorker(Config{ID: "r1", Provider: &staticProvider{}, Bus: ch})
+	w := NewWorker(Config{ID: "r1", Provider: &staticProvider{}, Events: ch})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	withTestMailbox(w)
@@ -1107,7 +1107,7 @@ func TestProgramQueryViaBus(t *testing.T) {
 func TestProgramAttachDetachViaBus(t *testing.T) {
 	var patch map[string]any
 	ch := newMockChannel()
-	w := NewWorker(Config{ID: "r1", Provider: &staticProvider{}, Bus: ch,
+	w := NewWorker(Config{ID: "r1", Provider: &staticProvider{}, Events: ch,
 		PatchConfig: func(m map[string]any) error { patch = m; return nil }})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -1267,7 +1267,7 @@ func (p *scriptedProvider) ListModels(context.Context) ([]llm.ModelInfo, error) 
 func TestProgramToolCallAdvancesRound(t *testing.T) {
 	prov := &scriptedProvider{}
 	ch := &selfLoopChannel{mockChannel: newMockChannel()}
-	w := NewWorker(Config{ID: "r1", Provider: prov, Bus: ch})
+	w := NewWorker(Config{ID: "r1", Provider: prov, Events: ch})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	withTestMailbox(w)
@@ -1355,7 +1355,7 @@ func (p *recordingProvider) recorded() []string {
 func TestProgramChangeStaysOutOfPromptAfterFirstRound(t *testing.T) {
 	prov := &recordingProvider{}
 	ch := newMockChannel()
-	w := NewWorker(Config{ID: "r1", Provider: prov, Bus: ch})
+	w := NewWorker(Config{ID: "r1", Provider: prov, Events: ch})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	withTestMailbox(w)
@@ -1451,7 +1451,7 @@ func TestProgramOpNoteWording(t *testing.T) {
 // appended (it would only duplicate the prompt).
 func TestProgramChangeBeforeFirstRoundIsNotNoted(t *testing.T) {
 	ch := newMockChannel()
-	w := NewWorker(Config{ID: "r1", Provider: &staticProvider{}, Bus: ch})
+	w := NewWorker(Config{ID: "r1", Provider: &staticProvider{}, Events: ch})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	withTestMailbox(w)
@@ -1530,7 +1530,7 @@ func TestCompactionFoldsPendingProgramIntoPrompt(t *testing.T) {
 	ch := newMockChannel()
 	// TailTokens=1 makes the compaction fold the history away, i.e. a real
 	// rewrite — the reset boundary the ledger waits for.
-	w := NewWorker(Config{ID: "r1", Provider: prov, Bus: ch, TailTokens: 1})
+	w := NewWorker(Config{ID: "r1", Provider: prov, Events: ch, TailTokens: 1})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	withTestMailbox(w)
@@ -1894,7 +1894,7 @@ func TestAttachWritesProgramsToConfig(t *testing.T) {
 	var patch map[string]any
 	w := NewBaseReasonWorker(Config{
 		ID:       "r1",
-		Bus:      newTestChannel(),
+		Events:   newTestChannel(),
 		Provider: &staticProvider{},
 		PatchConfig: func(p map[string]any) error {
 			patch = p
@@ -1938,7 +1938,7 @@ func TestDetachLastWritesExplicitEmpty(t *testing.T) {
 	var patch map[string]any
 	w := NewBaseReasonWorker(Config{
 		ID:       "r1",
-		Bus:      newTestChannel(),
+		Events:   newTestChannel(),
 		Provider: &staticProvider{},
 		PatchConfig: func(p map[string]any) error {
 			patch = p
@@ -1964,7 +1964,7 @@ func TestDetachLastWritesExplicitEmpty(t *testing.T) {
 func TestAttachPersistFailureChangesNothing(t *testing.T) {
 	w := NewBaseReasonWorker(Config{
 		ID:       "r1",
-		Bus:      newTestChannel(),
+		Events:   newTestChannel(),
 		Provider: &staticProvider{},
 		PatchConfig: func(map[string]any) error {
 			return errors.New("declaration is read-only")
@@ -2033,7 +2033,7 @@ func newSwitchableWorker(ch *testChannel) (*BaseReasonWorker, *staticProvider, *
 	w := NewBaseReasonWorker(Config{
 		ID:        "r1",
 		Providers: fake,
-		Bus:       ch,
+		Events:    ch,
 	})
 	return w, pa, pb
 }
@@ -2068,7 +2068,7 @@ func TestProviderSwitchWritesParams(t *testing.T) {
 	w := NewBaseReasonWorker(Config{
 		ID:        "r1",
 		Providers: base.providers,
-		Bus:       ch,
+		Events:    ch,
 		PatchConfig: func(p map[string]any) error {
 			patch = p
 			return nil
@@ -2100,7 +2100,7 @@ func TestFailedProviderSwitchDoesNotWrite(t *testing.T) {
 	w := NewBaseReasonWorker(Config{
 		ID:        "r1",
 		Providers: base.providers,
-		Bus:       ch,
+		Events:    ch,
 		PatchConfig: func(map[string]any) error {
 			patches++
 			return nil
@@ -2237,7 +2237,7 @@ func TestSwitchRecomputesContextWindow(t *testing.T) {
 		model: "big",
 	}
 	w := NewBaseReasonWorker(Config{
-		ID: "r1", Providers: fake, ProviderName: "a", ProviderModel: "big", Bus: newTestChannel(),
+		ID: "r1", Providers: fake, ProviderName: "a", ProviderModel: "big", Events: newTestChannel(),
 	})
 	if w.contextWindow != 1024000 {
 		t.Fatalf("initial context window = %d", w.contextWindow)
@@ -2269,7 +2269,7 @@ func maxOutputBinding() *fakeBinding {
 // TestSwitchRecomputesMaxOutput verifies the output cap follows the selection.
 func TestSwitchRecomputesMaxOutput(t *testing.T) {
 	w := NewBaseReasonWorker(Config{
-		ID: "r1", Providers: maxOutputBinding(), ProviderName: "a", ProviderModel: "big", Bus: newTestChannel(),
+		ID: "r1", Providers: maxOutputBinding(), ProviderName: "a", ProviderModel: "big", Events: newTestChannel(),
 	})
 	if w.maxOutput != 64000 {
 		t.Fatalf("initial max output = %d", w.maxOutput)
@@ -2289,7 +2289,7 @@ func TestSwitchRecomputesMaxOutput(t *testing.T) {
 // the provider as Context.MaxTokens, and an unknown cap leaves it nil.
 func TestPrepareReasoningAppliesMaxOutput(t *testing.T) {
 	w := NewBaseReasonWorker(Config{
-		ID: "r1", Providers: maxOutputBinding(), ProviderName: "a", ProviderModel: "big", Bus: newTestChannel(),
+		ID: "r1", Providers: maxOutputBinding(), ProviderName: "a", ProviderModel: "big", Events: newTestChannel(),
 	})
 	if _, req := w.prepareReasoning(); req.Context.MaxTokens == nil || *req.Context.MaxTokens != 64000 {
 		t.Fatalf("MaxTokens = %v, want 64000", req.Context.MaxTokens)
@@ -2308,7 +2308,7 @@ func TestProviderSwitchRollsBackOnPersistFailure(t *testing.T) {
 	w := NewBaseReasonWorker(Config{
 		ID:        "r1",
 		Providers: base.providers,
-		Bus:       ch,
+		Events:    ch,
 		PatchConfig: func(map[string]any) error {
 			return errors.New("declaration is read-only")
 		},
@@ -2351,7 +2351,7 @@ func TestContextWindowCapEffective(t *testing.T) {
 	var patches []map[string]any
 	w := NewBaseReasonWorker(Config{
 		ID: "r1", Providers: contextWindowBinding(), ProviderName: "a", ProviderModel: "big",
-		ContextWindow: 65536, Bus: ch,
+		ContextWindow: 65536, Events: ch,
 		PatchConfig: func(p map[string]any) error {
 			patches = append(patches, p)
 			return nil
@@ -2404,7 +2404,7 @@ func TestContextWindowCapEffective(t *testing.T) {
 func TestContextWindowCapRetainedAcrossModelSwitch(t *testing.T) {
 	w := NewBaseReasonWorker(Config{
 		ID: "r1", Providers: contextWindowBinding(), ProviderName: "a", ProviderModel: "big",
-		ContextWindow: 65536, Bus: newTestChannel(),
+		ContextWindow: 65536, Events: newTestChannel(),
 	})
 	w.mu.Lock()
 	if err := w.setActiveProvider("b", "small"); err != nil {
@@ -2433,7 +2433,7 @@ func TestContextWindowCapRejectsTooSmall(t *testing.T) {
 	patches := 0
 	w := NewBaseReasonWorker(Config{
 		ID: "r1", Providers: contextWindowBinding(), ProviderName: "a", ProviderModel: "big",
-		Bus: ch,
+		Events: ch,
 		PatchConfig: func(map[string]any) error {
 			patches++
 			return nil
@@ -2464,7 +2464,7 @@ func TestContextWindowCapDrivesPreflight(t *testing.T) {
 	ch := newTestChannel()
 	w := NewBaseReasonWorker(Config{
 		ID: "r1", Providers: contextWindowBinding(), ProviderName: "a", ProviderModel: "big",
-		ContextWindow: 32768, Bus: ch,
+		ContextWindow: 32768, Events: ch,
 	})
 	seedTranscript(w, 12, 20000) // ~60k tokens: fits the 200k model, not the 32K cap
 	if _, req := w.prepareReasoning(); req != nil {
@@ -2481,7 +2481,7 @@ func TestContextWindowCapRollsBackOnPersistFailure(t *testing.T) {
 	ch := newTestChannel()
 	w := NewBaseReasonWorker(Config{
 		ID: "r1", Providers: contextWindowBinding(), ProviderName: "a", ProviderModel: "big",
-		Bus: ch,
+		Events: ch,
 		PatchConfig: func(map[string]any) error {
 			return errors.New("declaration is read-only")
 		},
@@ -2502,7 +2502,7 @@ func TestContextWindowCapRollsBackOnPersistFailure(t *testing.T) {
 func TestCurrentSnapshotReportsContextWindow(t *testing.T) {
 	w := NewBaseReasonWorker(Config{
 		ID: "r1", Providers: contextWindowBinding(), ProviderName: "a", ProviderModel: "big",
-		ContextWindow: 65536, Bus: newTestChannel(),
+		ContextWindow: 65536, Events: newTestChannel(),
 	})
 	snap := w.currentSnapshot()
 	if snap["context_window"] != 65536 || snap["context_window_cap"] != 65536 || snap["model_context_window"] != 200000 {
@@ -2550,7 +2550,7 @@ func TestProviderSwitchSetsEffortOnly(t *testing.T) {
 		Providers:       effortSources(true, nil),
 		ProviderName:    "a",
 		ProviderModel:   "m1",
-		Bus:             ch,
+		Events:          ch,
 		OnDurableChange: func() { durable.Add(1) },
 	})
 	ctx, cancel := context.WithCancel(context.Background())
@@ -2585,7 +2585,7 @@ func TestProviderSwitchRejectsUnknownEffort(t *testing.T) {
 		Providers:     effortSources(true, nil),
 		ProviderName:  "a",
 		ProviderModel: "m1",
-		Bus:           ch,
+		Events:        ch,
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	withTestMailbox(w)
@@ -2617,7 +2617,7 @@ func TestEffortGatedByCapability(t *testing.T) {
 			ProviderName:    "a",
 			ProviderModel:   "m1",
 			ReasoningEffort: ptrEffort(llm.ReasoningEffortHigh),
-			Bus:             newTestChannel(),
+			Events:          newTestChannel(),
 		})
 		if _, req := w.prepareReasoning(); req.Context.ReasoningEffort != nil {
 			t.Fatalf("reasoning effort = %v, want nil for an explicitly-disabled model", req.Context.ReasoningEffort)
@@ -2639,7 +2639,7 @@ func TestEffortGatedByCapability(t *testing.T) {
 			ProviderName:    "a",
 			ProviderModel:   "m1",
 			ReasoningEffort: ptrEffort(llm.ReasoningEffortHigh),
-			Bus:             newTestChannel(),
+			Events:          newTestChannel(),
 		})
 		_, req := w.prepareReasoning()
 		if req.Context.ReasoningEffort == nil || *req.Context.ReasoningEffort != llm.ReasoningEffortHigh {
@@ -2654,7 +2654,7 @@ func TestEffortGatedByCapability(t *testing.T) {
 			ProviderName:    "a",
 			ProviderModel:   "m1",
 			ReasoningEffort: ptrEffort(llm.ReasoningEffortHigh),
-			Bus:             newTestChannel(),
+			Events:          newTestChannel(),
 		})
 		_, req := w.prepareReasoning()
 		if req.Context.ReasoningEffort == nil || *req.Context.ReasoningEffort != llm.ReasoningEffortHigh {
@@ -2669,7 +2669,7 @@ func TestEffortGatedByCapability(t *testing.T) {
 			ProviderName:    "a",
 			ProviderModel:   "m1",
 			ReasoningEffort: ptrEffort(llm.ReasoningEffortMedium),
-			Bus:             newTestChannel(),
+			Events:          newTestChannel(),
 		})
 		_, req := w.prepareReasoning()
 		e := req.Context.ReasoningEffort
@@ -2691,7 +2691,7 @@ func TestEffortSurvivesSnapshot(t *testing.T) {
 		ProviderName:    "a",
 		ProviderModel:   "m1",
 		ReasoningEffort: ptrEffort(llm.ReasoningEffortHigh),
-		Bus:             newTestChannel(),
+		Events:          newTestChannel(),
 	})
 	snap, err := w.Snapshot()
 	if err != nil {
@@ -2704,7 +2704,7 @@ func TestEffortSurvivesSnapshot(t *testing.T) {
 		ProviderName:    "a",
 		ProviderModel:   "m1",
 		ReasoningEffort: ptrEffort(llm.ReasoningEffortLow),
-		Bus:             newTestChannel(),
+		Events:          newTestChannel(),
 	})
 	if err := w2.Restore(snap); err != nil {
 		t.Fatalf("restore: %v", err)
@@ -2723,7 +2723,7 @@ func TestCurrentSnapshotReportsEffortAndCapability(t *testing.T) {
 		ProviderName:    "a",
 		ProviderModel:   "m1",
 		ReasoningEffort: ptrEffort(llm.ReasoningEffortHigh),
-		Bus:             newTestChannel(),
+		Events:          newTestChannel(),
 	})
 	snap := w.currentSnapshot()
 	if snap["effort"] != "high" {
@@ -2789,7 +2789,7 @@ func replyCount(ch *testChannel) int {
 func TestReadmeRendersWhoamiAndFocus(t *testing.T) {
 	ch := newTestChannel()
 	w := NewBaseReasonWorker(Config{
-		ID: "r1", Provider: &staticProvider{}, Bus: ch,
+		ID: "r1", Provider: &staticProvider{}, Events: ch,
 		Whoami: "issue triager", Focus: "## Current\n\nwatching new bugs",
 	})
 
@@ -2812,7 +2812,7 @@ func TestReadmeRendersWhoamiAndFocus(t *testing.T) {
 func TestReadmeUpdateIsPartial(t *testing.T) {
 	ch := newTestChannel()
 	w := NewBaseReasonWorker(Config{
-		ID: "r1", Provider: &staticProvider{}, Bus: ch,
+		ID: "r1", Provider: &staticProvider{}, Events: ch,
 		Whoami: "issue triager", Focus: "old focus",
 	})
 
@@ -2847,7 +2847,7 @@ func TestReadmeRejectsBadWhoami(t *testing.T) {
 	for name, whoami := range cases {
 		t.Run(name, func(t *testing.T) {
 			ch := newTestChannel()
-			w := NewBaseReasonWorker(Config{ID: "r1", Provider: &staticProvider{}, Bus: ch, Whoami: "ok"})
+			w := NewBaseReasonWorker(Config{ID: "r1", Provider: &staticProvider{}, Events: ch, Whoami: "ok"})
 			reply := updateReply(t, w, ch, map[string]any{"whoami": whoami})
 			if reply.Type != event.TypeRequestFailed {
 				t.Fatalf("reply = %s, want request.failed", reply.Type)
@@ -2864,7 +2864,7 @@ func TestReadmeRejectsBadWhoami(t *testing.T) {
 func TestReadmeLabelToggle(t *testing.T) {
 	t.Run("disabled", func(t *testing.T) {
 		ch := newTestChannel()
-		w := NewBaseReasonWorker(Config{ID: "r1", Provider: &staticProvider{}, Bus: ch})
+		w := NewBaseReasonWorker(Config{ID: "r1", Provider: &staticProvider{}, Events: ch})
 		reply := updateReply(t, w, ch, map[string]any{"label": "task x"})
 		if reply.Type != event.TypeRequestFailed {
 			t.Fatalf("reply = %s, want request.failed", reply.Type)
@@ -2875,7 +2875,7 @@ func TestReadmeLabelToggle(t *testing.T) {
 		ch := newTestChannel()
 		var got string
 		w := NewBaseReasonWorker(Config{
-			ID: "r1", Provider: &staticProvider{}, Bus: ch,
+			ID: "r1", Provider: &staticProvider{}, Events: ch,
 			AllowLabelUpdate: true,
 			PatchConfig: func(p map[string]any) error {
 				got, _ = p["label"].(string)
@@ -2896,7 +2896,7 @@ func TestReadmeLabelToggle(t *testing.T) {
 // presence and as the readme heading.
 func TestReadmeFallsBackToType(t *testing.T) {
 	ch := newTestChannel()
-	w := NewBaseReasonWorker(Config{ID: "r1", Provider: &staticProvider{}, Bus: ch})
+	w := NewBaseReasonWorker(Config{ID: "r1", Provider: &staticProvider{}, Events: ch})
 	if got := w.PresenceInfo().Description; got != "reason worker" {
 		t.Fatalf("description = %q, want the type fallback", got)
 	}
@@ -2908,14 +2908,14 @@ func TestReadmeFallsBackToType(t *testing.T) {
 // TestReadmeSurvivesSnapshot verifies whoami/focus restore over the config seed.
 func TestReadmeSurvivesSnapshot(t *testing.T) {
 	ch := newTestChannel()
-	w := NewBaseReasonWorker(Config{ID: "r1", Provider: &staticProvider{}, Bus: ch, Whoami: "seed", Focus: "old"})
+	w := NewBaseReasonWorker(Config{ID: "r1", Provider: &staticProvider{}, Events: ch, Whoami: "seed", Focus: "old"})
 	updateReply(t, w, ch, map[string]any{"whoami": "runtime", "focus": "new focus"})
 
 	snap, err := w.Snapshot()
 	if err != nil {
 		t.Fatalf("snapshot: %v", err)
 	}
-	w2 := NewBaseReasonWorker(Config{ID: "r1", Provider: &staticProvider{}, Bus: newTestChannel(), Whoami: "seed", Focus: "old"})
+	w2 := NewBaseReasonWorker(Config{ID: "r1", Provider: &staticProvider{}, Events: newTestChannel(), Whoami: "seed", Focus: "old"})
 	if err := w2.Restore(snap); err != nil {
 		t.Fatalf("restore: %v", err)
 	}
@@ -2930,7 +2930,7 @@ func TestReadmeSurvivesSnapshot(t *testing.T) {
 // TestReadmeBothHalvesAdvertised verifies the roster tells peers/HIW that the
 // read and write capabilities exist.
 func TestReadmeBothHalvesAdvertised(t *testing.T) {
-	w := NewBaseReasonWorker(Config{ID: "r1", Provider: &staticProvider{}, Bus: newTestChannel()})
+	w := NewBaseReasonWorker(Config{ID: "r1", Provider: &staticProvider{}, Events: newTestChannel()})
 	if !hasWatch(w.WatchEntries(false), TypeReadmeUpdate) {
 		t.Fatal("worker.readme.update must be announced to peers")
 	}
@@ -2975,7 +2975,7 @@ func TestReadmeThroughProcessDoesNotDeadlock(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			w := NewBaseReasonWorker(Config{ID: "r1", Provider: &staticProvider{}, Bus: newTestChannel(), Whoami: "seed", Focus: "text"})
+			w := NewBaseReasonWorker(Config{ID: "r1", Provider: &staticProvider{}, Events: newTestChannel(), Whoami: "seed", Focus: "text"})
 			done := make(chan struct{})
 			go func() {
 				w.process(context.Background(), tc.evt())
@@ -3001,7 +3001,7 @@ func TestWorkspaceAttachDetachHandlers(t *testing.T) {
 	w := NewBaseReasonWorker(Config{
 		ID:              "c1",
 		Provider:        &staticProvider{},
-		Bus:             ch,
+		Events:          ch,
 		WorkspaceGuides: []WorkspaceGuideSeed{{WorkerID: "ws1"}},
 		PatchConfig: func(p map[string]any) error {
 			cp := map[string]any{}
@@ -3103,7 +3103,7 @@ func TestCompactionRendersWorkspaceGuidesAtHead(t *testing.T) {
 	w := NewBaseReasonWorker(Config{
 		ID:              "c1",
 		Provider:        prov,
-		Bus:             newMockChannel(),
+		Events:          newMockChannel(),
 		TailTokens:      1,
 		WorkspaceGuides: []WorkspaceGuideSeed{{WorkerID: "ws1"}},
 		PatchConfig:     func(map[string]any) error { return nil },

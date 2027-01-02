@@ -55,7 +55,7 @@ const (
 // Config describes the credential worker.
 type Config struct {
 	ID           string
-	Bus          corebus.WorkerEgressPort
+	Events       corebus.EventSender
 	Secrets      secret.Store
 	Resolve      func(string) string
 	UserWorkerID string
@@ -131,7 +131,7 @@ func New(cfg Config) *Worker {
 		cfg.HTTPClient = &http.Client{Timeout: 30 * time.Second}
 	}
 	w := &Worker{
-		BaseWorker:   baseworker.NewBaseWorker(id, cfg.Bus),
+		BaseWorker:   baseworker.NewBaseWorker(id, cfg.Events),
 		cfg:          cfg,
 		flows:        make(map[string]*flow),
 		refreshLocks: make(map[string]*sync.Mutex),

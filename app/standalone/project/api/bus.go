@@ -16,9 +16,9 @@ import (
 // event stream, the identity table) stay on the app's own bus handles, because
 // routing them through the worker would add a hop and hide what they are.
 
-// BusHandle is the part of the user worker the app uses: sending input, asking
+// UserWorker is the part of the user worker the app uses: sending input, asking
 // a worker a question, and serving as the human's voice for responses.
-type BusHandle interface {
+type UserWorker interface {
 	ID() string
 	Send(ctx context.Context, evt event.Event, targets ...string) error
 	Broadcast(ctx context.Context, evt event.Event) error
@@ -37,7 +37,7 @@ type ElicitationOwner interface {
 
 // SetWorker installs the human's worker as this app's bus handle. It is called
 // by the assembly before the worker starts serving.
-func (s *Server) SetWorker(h BusHandle) {
+func (s *Server) SetWorker(h UserWorker) {
 	s.busMu.Lock()
 	s.bus = h
 	s.busMu.Unlock()
@@ -51,7 +51,7 @@ func (s *Server) SetWorker(h BusHandle) {
 // busHandler returns the installed handle, or an error explaining that the
 // worker is not on the bus yet (the UI stays usable for reading, but nothing can
 // be sent until it is).
-func (s *Server) busHandler() (BusHandle, error) {
+func (s *Server) busHandler() (UserWorker, error) {
 	s.busMu.RLock()
 	defer s.busMu.RUnlock()
 	if s.bus == nil {

@@ -305,7 +305,7 @@ const (
 		specversion, dataschema, delegator_id, parent_request_id, origin_worker_id, async`
 )
 
-// List implements [event.EventStore]: the events matching the query, ordered by
+// List implements [event.Store]: the events matching the query, ordered by
 // (timestamp, id) — ascending by default, descending when opts.Desc is set —
 // with AfterID/BeforeID paging on that same pair.
 //
@@ -479,7 +479,7 @@ func listFilterSQL(args *[]any, opts event.QueryOpts) string {
 	return b.String()
 }
 
-// Get implements [event.EventStore]: a point lookup by event ID, returning the
+// Get implements [event.Store]: a point lookup by event ID, returning the
 // full event (undisturbed by the worker-scoped filtering or pagination of
 // List). Returns (event, false) when the id is unknown.
 func (s *Store) Get(ctx context.Context, id string) (event.Event, bool, error) {

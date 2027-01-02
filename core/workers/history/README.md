@@ -1,7 +1,7 @@
 # history — past events, read-only
 
 `history` is a read-only introspection worker over the injected
-`event.EventStore`. It answers two questions no live peer can: *what happened
+`event.Store`. It answers two questions no live peer can: *what happened
 here before* (across restarts) and *what was in that one big event*. It never
 writes to the store; its only unsolicited bus traffic is the `worker.ready`
 announcement peers learn it from, and its whole domain is the `Store` its

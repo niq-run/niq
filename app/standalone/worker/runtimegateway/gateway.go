@@ -1,8 +1,9 @@
-// Package inbox implements standalone's in-process logical inbox and activation
-// lease dispatcher. It is a deployment-owned ingress/delivery component, not a
-// core protocol: the bus routes authorized target events to its endpoints and
-// each activation mailbox consumes them through worker.ExternalSource.
-package inbox
+// Package runtimegateway implements standalone's WorkerRuntimeGateway: the
+// consumer of routed EventBus events that owns per-worker logical inboxes,
+// activation leases/epochs and delivery into worker-runtime mailboxes. It is
+// not part of the EventBus; it implements bus.EventSink and wakes/delivers
+// workers through activation leases.
+package runtimegateway
 
 import (
 	"context"
@@ -19,68 +20,69 @@ import (
 
 var (
 	// ErrInactive reports a delivery to a worker with no active activation lease.
-	ErrInactive = errors.New("standalone inbox: worker has no active lease")
+	// It wraps bus.ErrNotDeliverable so Router can continue to another sink.
+	ErrInactive = fmt.Errorf("runtimegateway: worker has no active lease: %w", corebus.ErrNotDeliverable)
 	// ErrLeaseRevoked reports use of a lease after it was released or replaced.
-	ErrLeaseRevoked = errors.New("standalone inbox: lease revoked")
+	ErrLeaseRevoked = errors.New("runtimegateway: lease revoked")
 	// ErrQueueFull reports a logical inbox at capacity.
-	ErrQueueFull = errors.New("standalone inbox: queue full")
+	ErrQueueFull = errors.New("runtimegateway: queue full")
 )
 
 const DefaultCapacity = 64
 
-// BusHost is the minimal bus-side surface the dispatcher needs: submit a
-// worker's outbound request and register/unregister its internal delivery
-// endpoint.
+// BusHost is the minimal outbound Router surface the gateway needs.
 type BusHost interface {
 	HandleRequest(ctx context.Context, req corebus.Request, from string)
-	ConnectEndpoint(workerID string, deliver func(context.Context, event.Event) error) error
-	DisconnectEndpoint(workerID string)
 }
 
-// Dispatcher owns one logical inbox per worker identity in the project process.
-type Dispatcher struct {
+// Gateway owns one logical inbox per worker identity in the project process.
+type Gateway struct {
 	bus      BusHost
 	capacity int
+	onGone   func(workerID string)
 
 	mu      sync.Mutex
 	workers map[string]*workerInbox
 }
 
-func New(bus BusHost) *Dispatcher {
-	return &Dispatcher{
+// New creates a WorkerRuntimeGateway. onGone, when set, is called after an
+// activation lease is released so presence can publish worker.gone.
+func New(bus BusHost, onGone func(workerID string)) *Gateway {
+	return &Gateway{
 		bus:      bus,
 		capacity: DefaultCapacity,
+		onGone:   onGone,
 		workers:  make(map[string]*workerInbox),
 	}
 }
 
-func (d *Dispatcher) get(workerID string) *workerInbox {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	st := d.workers[workerID]
+func (g *Gateway) get(workerID string) *workerInbox {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	st := g.workers[workerID]
 	if st == nil {
 		st = &workerInbox{
 			workerID: workerID,
 			stateCh:  make(chan struct{}),
 		}
-		d.workers[workerID] = st
+		g.workers[workerID] = st
 	}
 	return st
 }
 
-// EgressPort returns the transport-neutral outbound port bound to workerID.
-func (d *Dispatcher) EgressPort(workerID string) corebus.WorkerEgressPort {
-	return &egressPort{bus: d.bus, workerID: workerID}
+// EventSender returns the event-facing outbound capability bound to workerID.
+func (g *Gateway) EventSender(workerID string) corebus.EventSender {
+	return &eventSender{bus: g.bus, workerID: workerID}
 }
 
-type egressPort struct {
+type eventSender struct {
 	bus      BusHost
 	workerID string
 }
 
-func (p *egressPort) Send(ctx context.Context, evt event.Event, targets ...string) error {
+func (p *eventSender) Send(ctx context.Context, evt event.Event, targets ...string) error {
 	if len(targets) == 0 {
-		return fmt.Errorf("standalone inbox: %s: send needs at least one target", p.workerID)
+		return fmt.Errorf("runtimegateway: %s: send needs at least one target", p.workerID)
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -93,7 +95,7 @@ func (p *egressPort) Send(ctx context.Context, evt event.Event, targets ...strin
 	return nil
 }
 
-func (p *egressPort) Broadcast(ctx context.Context, evt event.Event) error {
+func (p *eventSender) Broadcast(ctx context.Context, evt event.Event) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -104,55 +106,20 @@ func (p *egressPort) Broadcast(ctx context.Context, evt event.Event) error {
 	return nil
 }
 
-// OpenLease creates a new activation lease for workerID, incrementing the
-// per-worker fencing epoch and replacing any previous lease. The worker becomes
-// an online internal bus endpoint until the lease is closed.
-func (d *Dispatcher) OpenLease(workerID string) (*Lease, error) {
-	if workerID == "" {
-		return nil, fmt.Errorf("standalone inbox: worker id is required")
-	}
-	st := d.get(workerID)
-	st.mu.Lock()
-	if old := st.lease; old != nil {
-		st.lease = nil
-		requeueInFlightLocked(st, old)
-	}
-	st.epoch++
-	lease := &Lease{
-		dispatcher: d,
-		inbox:      st,
-		workerID:   workerID,
-		epoch:      st.epoch,
-		inFlight:   make(map[string]envelope),
-	}
-	st.lease = lease
-	notifyLocked(st)
-	st.mu.Unlock()
-
-	if err := d.bus.ConnectEndpoint(workerID, func(ctx context.Context, evt event.Event) error {
-		return d.Deliver(workerID, evt)
-	}); err != nil {
-		st.mu.Lock()
-		if st.lease == lease {
-			st.lease = nil
-			notifyLocked(st)
-		}
-		st.mu.Unlock()
-		return nil, fmt.Errorf("standalone inbox: open endpoint %s: %w", workerID, err)
-	}
-	return lease, nil
+// Deliver implements bus.EventSink: it submits one authorized routed target
+// event to the target worker's logical inbox.
+func (g *Gateway) Deliver(_ context.Context, target string, evt event.Event) error {
+	return g.deliver(target, evt)
 }
 
-// Deliver submits one authorized external event to workerID's logical inbox.
-// It is called by the bus endpoint registered for an active lease.
-func (d *Dispatcher) Deliver(workerID string, evt event.Event) error {
-	st := d.get(workerID)
+func (g *Gateway) deliver(workerID string, evt event.Event) error {
+	st := g.get(workerID)
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	if st.lease == nil {
 		return ErrInactive
 	}
-	if len(st.pending)+len(st.lease.inFlight) >= d.capacity {
+	if len(st.pending)+len(st.lease.inFlight) >= g.capacity {
 		return ErrQueueFull
 	}
 	st.nextSeq++
@@ -167,11 +134,72 @@ func (d *Dispatcher) Deliver(workerID string, evt event.Event) error {
 	return nil
 }
 
+// Online reports whether workerID currently has an active activation lease.
+// It is a transitional helper for standalone API/roster diagnostics; it is not
+// part of the EventBus sink contract.
+func (g *Gateway) Online(workerID string) bool {
+	g.mu.Lock()
+	st := g.workers[workerID]
+	g.mu.Unlock()
+	if st == nil {
+		return false
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.lease != nil
+}
+
+// OnlineWorkers returns worker ids with an active activation lease.
+func (g *Gateway) OnlineWorkers() []string {
+	g.mu.Lock()
+	states := make([]*workerInbox, 0, len(g.workers))
+	for _, st := range g.workers {
+		states = append(states, st)
+	}
+	g.mu.Unlock()
+	out := make([]string, 0, len(states))
+	for _, st := range states {
+		st.mu.Lock()
+		if st.lease != nil {
+			out = append(out, st.workerID)
+		}
+		st.mu.Unlock()
+	}
+	sort.Strings(out)
+	return out
+}
+
+// OpenLease creates a new activation lease for workerID, incrementing the
+// per-worker fencing epoch and replacing any previous lease.
+func (g *Gateway) OpenLease(workerID string) (*Lease, error) {
+	if workerID == "" {
+		return nil, fmt.Errorf("runtimegateway: worker id is required")
+	}
+	st := g.get(workerID)
+	st.mu.Lock()
+	if old := st.lease; old != nil {
+		st.lease = nil
+		requeueInFlightLocked(st, old)
+	}
+	st.epoch++
+	lease := &Lease{
+		gateway:  g,
+		inbox:    st,
+		workerID: workerID,
+		epoch:    st.epoch,
+		inFlight: make(map[string]envelope),
+	}
+	st.lease = lease
+	notifyLocked(st)
+	st.mu.Unlock()
+	return lease, nil
+}
+
 // Pending reports queued plus in-flight external events for workerID.
-func (d *Dispatcher) Pending(workerID string) int {
-	d.mu.Lock()
-	st := d.workers[workerID]
-	d.mu.Unlock()
+func (g *Gateway) Pending(workerID string) int {
+	g.mu.Lock()
+	st := g.workers[workerID]
+	g.mu.Unlock()
 	if st == nil {
 		return 0
 	}
@@ -185,10 +213,10 @@ func (d *Dispatcher) Pending(workerID string) int {
 }
 
 // Epoch returns the latest lease epoch assigned to workerID.
-func (d *Dispatcher) Epoch(workerID string) uint64 {
-	d.mu.Lock()
-	st := d.workers[workerID]
-	d.mu.Unlock()
+func (g *Gateway) Epoch(workerID string) uint64 {
+	g.mu.Lock()
+	st := g.workers[workerID]
+	g.mu.Unlock()
 	if st == nil {
 		return 0
 	}
@@ -231,13 +259,12 @@ func requeueInFlightLocked(st *workerInbox, lease *Lease) {
 }
 
 // Lease is one activation's ExternalSource over a worker's logical inbox.
-// Its epoch fences stale Take/Ack calls after release or replacement.
 type Lease struct {
-	dispatcher *Dispatcher
-	inbox      *workerInbox
-	workerID   string
-	epoch      uint64
-	inFlight   map[string]envelope
+	gateway  *Gateway
+	inbox    *workerInbox
+	workerID string
+	epoch    uint64
+	inFlight map[string]envelope
 
 	closeOnce sync.Once
 	closeErr  error
@@ -295,7 +322,6 @@ func (l *Lease) Ack(_ context.Context, messageID string) error {
 		return ErrLeaseRevoked
 	}
 	if _, ok := l.inFlight[messageID]; !ok {
-		// Idempotent for duplicate/stale same-epoch acknowledgements.
 		return nil
 	}
 	delete(l.inFlight, messageID)
@@ -303,20 +329,20 @@ func (l *Lease) Ack(_ context.Context, messageID string) error {
 	return nil
 }
 
-// Close releases the lease. It is idempotent; calling it on a lease that was
-// already superseded by a newer epoch is a no-op and does not disturb the new
-// endpoint.
+// Close releases the lease and notifies activation-ended presence. It is
+// idempotent; closing a superseded lease is a no-op and does not affect the
+// newer activation.
 func (l *Lease) Close() error {
 	if l == nil {
 		return nil
 	}
 	l.closeOnce.Do(func() {
-		l.closeErr = l.dispatcher.releaseLease(l)
+		l.closeErr = l.gateway.releaseLease(l)
 	})
 	return l.closeErr
 }
 
-func (d *Dispatcher) releaseLease(l *Lease) error {
+func (g *Gateway) releaseLease(l *Lease) error {
 	st := l.inbox
 	st.mu.Lock()
 	if st.lease != l {
@@ -327,6 +353,8 @@ func (d *Dispatcher) releaseLease(l *Lease) error {
 	requeueInFlightLocked(st, l)
 	notifyLocked(st)
 	st.mu.Unlock()
-	d.bus.DisconnectEndpoint(l.workerID)
+	if g.onGone != nil {
+		g.onGone(l.workerID)
+	}
 	return nil
 }

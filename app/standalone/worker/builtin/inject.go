@@ -6,7 +6,7 @@ import (
 	"log"
 	"time"
 
-	"github.com/niq-run/niq/app/standalone/worker/inbox"
+	"github.com/niq-run/niq/app/standalone/worker/runtimegateway"
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	coreworker "github.com/niq-run/niq/core/itfs/worker"
 	"github.com/niq-run/niq/core/kit/baseworker"
@@ -64,24 +64,24 @@ func (ctx BuildContext) ParamsPatch(id string) func(map[string]any) error {
 	return ctx.ConfigPatch(id)
 }
 
-// EgressPort returns the internal egress port for workerID when the internal
-// dispatcher is configured.
-func (ctx BuildContext) EgressPort(workerID string) corebus.WorkerEgressPort {
-	if ctx.Inbox == nil {
+// EventSender returns the event-facing outbound capability for workerID when
+// the WorkerRuntimeGateway is configured.
+func (ctx BuildContext) EventSender(workerID string) corebus.EventSender {
+	if ctx.WorkerRuntime == nil {
 		return nil
 	}
-	return ctx.Inbox.EgressPort(workerID)
+	return ctx.WorkerRuntime.EventSender(workerID)
 }
 
 // InternalMailboxOpener returns the mailbox opener for the standalone internal
 // runtime: each OpenInbox opens a fresh logical-inbox lease for that worker
 // activation and feeds the mailbox from it as ExternalSource.
-func InternalMailboxOpener(dispatcher *inbox.Dispatcher) baseworker.MailboxOpener {
+func InternalMailboxOpener(gateway *runtimegateway.Gateway) baseworker.MailboxOpener {
 	return func(_ context.Context, workerID string) (baseworker.Mailbox, error) {
-		if dispatcher == nil {
-			return nil, fmt.Errorf("standalone: internal inbox dispatcher is not configured")
+		if gateway == nil {
+			return nil, fmt.Errorf("standalone: WorkerRuntimeGateway is not configured")
 		}
-		lease, err := dispatcher.OpenLease(workerID)
+		lease, err := gateway.OpenLease(workerID)
 		if err != nil {
 			return nil, err
 		}
@@ -98,7 +98,7 @@ func InternalMailboxOpener(dispatcher *inbox.Dispatcher) baseworker.MailboxOpene
 }
 
 func (ctx BuildContext) InternalMailboxOpener() baseworker.MailboxOpener {
-	return InternalMailboxOpener(ctx.Inbox)
+	return InternalMailboxOpener(ctx.WorkerRuntime)
 }
 
 func injectInternalMailbox(ctx BuildContext, w coreworker.ManagedWorker) {

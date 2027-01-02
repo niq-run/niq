@@ -27,7 +27,7 @@ func readme(t *testing.T, w *HostWorker, ch *recordingChannel) string {
 // the lifecycle tools, worker.discover, and the roster boundary.
 func TestReadmeDescribesHost(t *testing.T) {
 	ch := &recordingChannel{}
-	w := New(Config{ID: "host", Bus: ch})
+	w := New(Config{ID: "host", Events: ch})
 
 	text := readme(t, w, ch)
 	for _, want := range []string{
@@ -57,8 +57,8 @@ func TestReadmeDescribesHost(t *testing.T) {
 func TestReadmeHonorsDeclarationParams(t *testing.T) {
 	ch := &recordingChannel{}
 	w := New(Config{
-		ID:  "host",
-		Bus: ch,
+		ID:     "host",
+		Events: ch,
 		Params: map[string]any{
 			"readme": "You are the {{role}} worker.",
 			"role":   "lifecycle",

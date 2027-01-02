@@ -22,10 +22,10 @@ func directTimer(ctx builtin.BuildContext) builtin.Direct {
 		event.NewPublishPattern("worker.ready"),
 	}
 	sub := []event.EventPattern{event.NewPattern("worker.health")}
-	build := func(port corebus.WorkerEgressPort) coreworker.ManagedWorker {
+	build := func(port corebus.EventSender) coreworker.ManagedWorker {
 		return timer.New(timer.Config{
 			ID:              id,
-			Bus:             port,
+			Events:          port,
 			Params:          nil,
 			OnDurableChange: ctx.DurableSink(id),
 		})

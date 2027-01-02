@@ -78,7 +78,7 @@ func (e *Entry) Stop() bool {
 // persistence.
 func schedule(
 	workerID string,
-	bus corebus.WorkerEgressPort,
+	bus corebus.EventSender,
 	spec timerSpec,
 	onFire func(timerSpec),
 ) *Entry {

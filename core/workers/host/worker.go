@@ -28,8 +28,8 @@ import (
 
 // Config holds the configuration for a HostWorker.
 type Config struct {
-	ID  string
-	Bus corebus.WorkerEgressPort // data-plane client
+	ID     string
+	Events corebus.EventSender // data-plane client
 	// Manifest and Lifecycle are the two shared control-plane contracts. Host
 	// worker composes them for operations that span declaration + runtime
 	// (spawn/destroy/archive); it does not depend on a mixed Backend.
@@ -72,7 +72,7 @@ func New(cfg Config) *HostWorker {
 		id = "host"
 	}
 	w := &HostWorker{
-		BaseWorker:     baseworker.NewBaseWorker(id, cfg.Bus),
+		BaseWorker:     baseworker.NewBaseWorker(id, cfg.Events),
 		manifest:       cfg.Manifest,
 		lifecycle:      cfg.Lifecycle,
 		creator:        cfg.Creator,

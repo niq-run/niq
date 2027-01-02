@@ -100,7 +100,7 @@ func TestMountAddPatchesDeclaration(t *testing.T) {
 	b := backend.NewEmbeddedBackend([]string{primary})
 	ch := &stubChannel{}
 	var patched map[string]any
-	w := New(Config{ID: "ws-test", Bus: ch, Backend: b, PatchConfig: func(p map[string]any) error {
+	w := New(Config{ID: "ws-test", Events: ch, Backend: b, PatchConfig: func(p map[string]any) error {
 		patched = p
 		return nil
 	}})
@@ -122,7 +122,7 @@ func TestMountAddRollsBackWhenDeclarationWriteFails(t *testing.T) {
 	extra := t.TempDir()
 	b := backend.NewEmbeddedBackend([]string{primary})
 	ch := &stubChannel{}
-	w := New(Config{ID: "ws-test", Bus: ch, Backend: b, PatchConfig: func(map[string]any) error {
+	w := New(Config{ID: "ws-test", Events: ch, Backend: b, PatchConfig: func(map[string]any) error {
 		return errors.New("disk full")
 	}})
 
@@ -173,7 +173,7 @@ func TestHandleMountAddRejectsEmpty(t *testing.T) {
 	primary := t.TempDir()
 	b := backend.NewEmbeddedBackend([]string{primary})
 	ch := &stubChannel{}
-	w := New(Config{ID: "ws-test", Bus: ch, Backend: b})
+	w := New(Config{ID: "ws-test", Events: ch, Backend: b})
 
 	evt := event.New(TypeMountAdd, "caller", map[string]any{})
 	w.handleMountAdd(evt)
@@ -192,7 +192,7 @@ func TestHandleMountAddAcceptsNonexistent(t *testing.T) {
 	primary := t.TempDir()
 	b := backend.NewEmbeddedBackend([]string{primary})
 	ch := &stubChannel{}
-	w := New(Config{ID: "ws-test", Bus: ch, Backend: b})
+	w := New(Config{ID: "ws-test", Events: ch, Backend: b})
 
 	missing := filepath.Join(primary, "future")
 	w.handleMountAdd(event.New(TypeMountAdd, "caller", map[string]any{"path": missing}))
@@ -212,7 +212,7 @@ func TestHandleMountAddAndList(t *testing.T) {
 	extra := t.TempDir()
 	b := backend.NewEmbeddedBackend([]string{primary})
 	ch := &stubChannel{}
-	w := New(Config{ID: "ws-test", Bus: ch, Backend: b})
+	w := New(Config{ID: "ws-test", Events: ch, Backend: b})
 
 	evt := event.New(TypeMountAdd, "caller", map[string]any{"path": extra})
 	w.handleMountAdd(evt)

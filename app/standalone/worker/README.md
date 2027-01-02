@@ -48,7 +48,7 @@ and per-worker locks through `localState` — there is no combined backend facad
 | piece | responsibility | where |
 |---|---|---|
 | `core/runtime/lifecycle.Controller` | live in-process lifecycle: build (runtime or legacy channel), start, suspend (snapshot), resume, restart, destroy, checkpoint | `core/runtime/lifecycle` |
-| `worker/inbox.Dispatcher` | standalone internal ingress/delivery: per-worker logical inbox, activation lease/epoch, `ExternalSource`, and transport-neutral egress ports | `worker/inbox` |
+| `worker/runtimegateway.Gateway` | standalone WorkerRuntimeGateway: EventBus consumer owning per-worker logical inbox, activation lease/epoch, `ExternalSource`, and worker-runtime delivery | `worker/runtimegateway` |
 | `process.Supervisor` | OS child lifecycle: launch, crash restart with backoff, stop, shutdown kill-tree | `process/` |
 | identity provisioning | write identity/ACL for process placements; credentials are issued by gateway/auth | `process/provision.go` |
 | `builtin.Registry` | which types exist, how each is built, which params each reads | `builtin/registry.go` |
@@ -56,8 +56,8 @@ and per-worker locks through `localState` — there is no combined backend facad
 
 Neither library knows about placements. The control plane is what maps a
 placement to mechanisms: `in-process` uses `lifecycle.Controller` plus the
-local `inbox.Dispatcher` (internal workers are built with `BuildRuntime`, an
-injected `WorkerEgressPort`, and a mailbox fed by a per-activation
+local `runtimegateway.Gateway` (internal workers are built with `BuildRuntime`, an
+injected `EventSender`, and a mailbox fed by a per-activation
 `ExternalSource`); `managed-process` uses the supervisor plus provisioning;
 `unmanaged-process` uses provisioning only. External/process workers still use
 the legacy direct transport channel in this phase.

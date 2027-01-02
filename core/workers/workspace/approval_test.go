@@ -54,7 +54,7 @@ func newApprovalHarness(t *testing.T, approver string) *approvalHarness {
 	b := backend.NewEmbeddedBackend([]string{primary})
 	ch := &stubChannel{}
 	h := &approvalHarness{b: b, ch: ch, outsideFile: outsideFile}
-	w := New(Config{ID: "ws-approval", Bus: ch, Backend: b, Approver: approver, PatchConfig: func(p map[string]any) error {
+	w := New(Config{ID: "ws-approval", Events: ch, Backend: b, Approver: approver, PatchConfig: func(p map[string]any) error {
 		// Merge like the real declaration writer: each patch is partial.
 		h.patchMu.Lock()
 		defer h.patchMu.Unlock()
@@ -212,7 +212,7 @@ func TestModeSetRejectsWrites(t *testing.T) {
 	primary := t.TempDir()
 	b := backend.NewEmbeddedBackend([]string{primary})
 	ch := &stubChannel{}
-	w := New(Config{ID: "ws-mode", Bus: ch, Backend: b})
+	w := New(Config{ID: "ws-mode", Events: ch, Backend: b})
 	w.buildHandlers()
 
 	file := filepath.Join(primary, "f.txt")
@@ -439,7 +439,7 @@ func TestSnapshotCarriesModeAndPendings(t *testing.T) {
 	// resolves across the "restart".
 	b2 := backend.NewEmbeddedBackend([]string{h.b.Mounts()[0]})
 	ch2 := &stubChannel{}
-	w2 := New(Config{ID: "ws-approval", Bus: ch2, Backend: b2, Approver: "approver-w"})
+	w2 := New(Config{ID: "ws-approval", Events: ch2, Backend: b2, Approver: "approver-w"})
 	w2.buildHandlers()
 	if err := w2.Restore(state); err != nil {
 		t.Fatalf("Restore: %v", err)

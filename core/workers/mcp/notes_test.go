@@ -60,7 +60,7 @@ func noteOf(t *testing.T, w *Worker, ch *recordingChannel, cap string, params ma
 // usage guide.
 func TestNotesCoverEveryEvent(t *testing.T) {
 	ch := &recordingChannel{}
-	w := New(WorkerConfig{ID: "mcp", Bus: ch})
+	w := New(WorkerConfig{ID: "mcp", Events: ch})
 
 	cases := []struct {
 		event event.EventType
@@ -94,7 +94,7 @@ func TestNotesCoverEveryEvent(t *testing.T) {
 // is the same whatever server or tool the caller has in mind.
 func TestNotesAreServerAgnostic(t *testing.T) {
 	ch := &recordingChannel{}
-	w := New(WorkerConfig{ID: "mcp", Bus: ch})
+	w := New(WorkerConfig{ID: "mcp", Events: ch})
 
 	for _, evt := range []event.EventType{EvtToolList, EvtToolDesc, EvtToolCall} {
 		plain := noteOf(t, w, ch, string(evt), nil)
@@ -109,7 +109,7 @@ func TestNotesAreServerAgnostic(t *testing.T) {
 // TestDiscoverIndexListsSurface verifies the thin index lists the mcp surface.
 func TestDiscoverIndexListsSurface(t *testing.T) {
 	ch := &recordingChannel{}
-	w := New(WorkerConfig{ID: "mcp", Bus: ch})
+	w := New(WorkerConfig{ID: "mcp", Events: ch})
 
 	before := len(ch.sent)
 	evt := event.New(event.TypeWorkerDiscover, "caller", map[string]any{})

@@ -6,7 +6,7 @@
 //
 // The worker is deliberately a participant over the bus like any other: reason
 // workers (or a human HIW) discover its tools via worker.ready and call them
-// as directed tool invocations. Its read side is the event.EventStore its
+// as directed tool invocations. Its read side is the event.Store its
 // builder injects — the domain backend, a pure read service that never touches
 // the bus.
 package history
@@ -35,12 +35,12 @@ const (
 
 // Config holds the construction inputs for a history worker.
 type Config struct {
-	ID  string
-	Bus corebus.WorkerEgressPort
+	ID     string
+	Events corebus.EventSender
 	// Store is the read-only event store to query. In-process workers get the
 	// project's store injected by the assembly layer (see build.go); the
 	// worker never writes to it.
-	Store event.EventStore
+	Store event.Store
 	// MaxListEvents / MaxListItemBytes tune the list tool. 0 uses the package
 	// defaults. history.get ignores both.
 	MaxListEvents    int
@@ -55,7 +55,7 @@ type Config struct {
 // history.get tools over the bus.
 type Worker struct {
 	baseworker.BaseWorker
-	store            event.EventStore
+	store            event.Store
 	maxListEvents    int
 	maxListItemBytes int
 	params           map[string]any // declaration params, for the readme customization
@@ -82,7 +82,7 @@ func New(cfg Config) *Worker {
 		mib = DefaultMaxListItemBytes
 	}
 	w := &Worker{
-		BaseWorker:       baseworker.NewBaseWorker(cfg.ID, cfg.Bus),
+		BaseWorker:       baseworker.NewBaseWorker(cfg.ID, cfg.Events),
 		store:            cfg.Store,
 		maxListEvents:    me,
 		maxListItemBytes: mib,

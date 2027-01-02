@@ -2,6 +2,7 @@ package eventbus
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"sync"
@@ -13,7 +14,7 @@ import (
 	"github.com/niq-run/niq/core/kit/helper"
 )
 
-// Engine is the core event routing engine — the "ball".
+// Router is the EventBus routing core — the "ball".
 //
 // It holds the channels of all online workers and the identity registry.
 // When a Request arrives (via HandleRequest), it routes the event to the
@@ -23,15 +24,15 @@ import (
 //   - Broadcast: looks up all online workers whose SubscribeAllow matches
 //     the event type, and delivers to each
 //
-// Engine has no goroutines. It is a data structure with methods, called
+// Router has no goroutines. It is a data structure with methods, called
 // by the Attach/watch goroutines or by control-plane code.
-type Engine struct {
-	mu        sync.RWMutex
-	channels  map[string]corebus.BusSideChannel
-	endpoints map[string]func(context.Context, event.Event) error
-	registry  IdentityTable
-	store     event.AppendStore   // optional, nil to disable persistence
-	onEvent   []func(event.Event) // optional hooks, called for every routed event
+type Router struct {
+	mu       sync.RWMutex
+	channels map[string]corebus.BusSideChannel // legacy direct/external transport only
+	sinks    []corebus.EventSink               // routed events handed to downstream consumers
+	registry IdentityTable
+	store    event.AppendStore   // optional, nil to disable persistence
+	onEvent  []func(event.Event) // optional hooks, called for every routed event
 
 	// persistStats tracks persistence outcomes for live observability.
 	// persistTotal counts every non-transient event handed to the store;
@@ -66,23 +67,75 @@ type delegationRecord struct {
 }
 
 // PersistStats returns cumulative persistence counters for observation.
-func (e *Engine) PersistStats() (total, dropped uint64) {
+func (e *Router) PersistStats() (total, dropped uint64) {
 	return e.persistTotal.Load(), e.persistDropped.Load()
 }
 
-// NewEngine creates a new Engine.
+// NewRouter creates a new Router.
 // store may be nil; if nil, events are not persisted.
-func NewEngine(registry IdentityTable, store event.AppendStore) *Engine {
-	return &Engine{
-		channels:  make(map[string]corebus.BusSideChannel),
-		endpoints: make(map[string]func(context.Context, event.Event) error),
-		registry:  registry,
-		store:     store,
+func NewRouter(registry IdentityTable, store event.AppendStore) *Router {
+	return &Router{
+		channels: make(map[string]corebus.BusSideChannel),
+		registry: registry,
+		store:    store,
 		// transientReqs and delegations are small id maps; allocate eagerly so the
 		// note helpers need no lazy-init under their locks.
 		transientReqs: make(map[string]time.Time),
 		delegations:   make(map[string]delegationRecord),
 	}
+}
+
+var _ corebus.Router = (*Router)(nil)
+
+// AddSink attaches a downstream event sink. Sinks are tried in order; a sink
+// returning bus.ErrNotDeliverable lets the router try the next one.
+func (e *Router) AddSink(sink corebus.EventSink) {
+	if sink == nil {
+		return
+	}
+	e.mu.Lock()
+	e.sinks = append(e.sinks, sink)
+	e.mu.Unlock()
+}
+
+// Send implements corebus.Router for an authenticated sender identity.
+func (e *Router) Send(ctx context.Context, from string, evt event.Event, targets ...string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if len(targets) == 0 {
+		return fmt.Errorf("eventbus: send needs at least one target")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	e.HandleRequest(ctx, corebus.Request{
+		Type:    corebus.RequestSend,
+		Events:  []event.Event{evt},
+		Targets: append([]string(nil), targets...),
+	}, from)
+	return nil
+}
+
+// Broadcast implements corebus.Router for an authenticated sender identity.
+func (e *Router) Broadcast(ctx context.Context, from string, evt event.Event) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	e.HandleRequest(ctx, corebus.Request{
+		Type:   corebus.RequestBroadcast,
+		Events: []event.Event{evt},
+	}, from)
+	return nil
+}
+
+// BroadcastGone publishes the bus-authored presence event for a worker whose
+// activation has ended. The activation owner calls this, not channel teardown.
+func (e *Router) BroadcastGone(workerID string) {
+	e.broadcastGone(context.Background(), workerID)
 }
 
 // Connect registers a worker as online by associating its channel.
@@ -94,7 +147,7 @@ func NewEngine(registry IdentityTable, store event.AppendStore) *Engine {
 // rejecting that would leave the fresh worker dead on the bus. The old
 // channel is closed so its watch goroutine exits; DisconnectChannel is
 // what actually removes it, and only if it is still the live connection.
-func (e *Engine) Connect(workerID string, ch corebus.BusSideChannel) error {
+func (e *Router) Connect(workerID string, ch corebus.BusSideChannel) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
@@ -117,41 +170,10 @@ func (e *Engine) Connect(workerID string, ch corebus.BusSideChannel) error {
 	return nil
 }
 
-// ConnectEndpoint registers a deployment-owned in-process delivery endpoint
-// for a worker identity. Unlike Connect it is not a transport channel: the
-// endpoint is a logical inbox delivery hook used by the standalone dispatcher.
-func (e *Engine) ConnectEndpoint(workerID string, deliver func(context.Context, event.Event) error) error {
-	if deliver == nil {
-		return fmt.Errorf("eventbus: endpoint for %s is nil", workerID)
-	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if _, ok := e.registry.Lookup(workerID); !ok {
-		return fmt.Errorf("eventbus: cannot connect %s: identity not registered", workerID)
-	}
-	e.endpoints[workerID] = deliver
-	log.Printf("[eventbus] worker %s internal endpoint connected", workerID)
-	return nil
-}
-
-// DisconnectEndpoint removes a worker's internal delivery endpoint and
-// broadcasts worker.gone. It is a no-op when no endpoint is registered.
-func (e *Engine) DisconnectEndpoint(workerID string) {
-	e.mu.Lock()
-	if _, ok := e.endpoints[workerID]; !ok {
-		e.mu.Unlock()
-		return
-	}
-	delete(e.endpoints, workerID)
-	e.mu.Unlock()
-	log.Printf("[eventbus] worker %s internal endpoint closed, disconnected", workerID)
-	e.broadcastGone(context.Background(), workerID)
-}
-
 // Disconnect marks a worker as offline, removes its channel, and broadcasts a
 // worker.gone presence event so peers (e.g. reason's discovery) drop its
 // tools/events. Called on delete, suspend, crash and shutdown.
-func (e *Engine) Disconnect(workerID string) {
+func (e *Router) Disconnect(workerID string) {
 	e.mu.Lock()
 	if _, ok := e.channels[workerID]; !ok {
 		e.mu.Unlock()
@@ -168,7 +190,7 @@ func (e *Engine) Disconnect(workerID string) {
 // channel instance. A watch goroutine (or SSE teardown) owns one connection;
 // when that connection has already been replaced by a reconnect, removing its
 // own stale handle must not knock out the newer live connection.
-func (e *Engine) DisconnectChannel(workerID string, ch corebus.BusSideChannel) {
+func (e *Router) DisconnectChannel(workerID string, ch corebus.BusSideChannel) {
 	e.mu.Lock()
 	if cur, ok := e.channels[workerID]; !ok || cur != ch {
 		e.mu.Unlock()
@@ -185,7 +207,7 @@ func (e *Engine) DisconnectChannel(workerID string, ch corebus.BusSideChannel) {
 // from is the departed worker; the payload names it so reason's discovery can
 // age it out. Best-effort. It bypasses the publisher ACL because it is a
 // bus-authored presence event, not a publish by the worker (see below).
-func (e *Engine) broadcastGone(ctx context.Context, workerID string) {
+func (e *Router) broadcastGone(ctx context.Context, workerID string) {
 	evt := event.New(event.TypeWorkerGone, workerID, map[string]any{
 		"worker_id": workerID,
 	})
@@ -205,7 +227,7 @@ func (e *Engine) broadcastGone(ctx context.Context, workerID string) {
 
 // HandleRequest processes a delivery request from a worker.
 // from is the worker ID that sent the request.
-func (e *Engine) HandleRequest(ctx context.Context, req corebus.Request, from string) {
+func (e *Router) HandleRequest(ctx context.Context, req corebus.Request, from string) {
 	switch req.Type {
 	case corebus.RequestSend:
 		e.handleSend(ctx, req, from)
@@ -217,7 +239,7 @@ func (e *Engine) HandleRequest(ctx context.Context, req corebus.Request, from st
 }
 
 // handleSend routes events to specific target workers.
-func (e *Engine) handleSend(ctx context.Context, req corebus.Request, from string) {
+func (e *Router) handleSend(ctx context.Context, req corebus.Request, from string) {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 
@@ -339,7 +361,7 @@ func (e *Engine) handleSend(ctx context.Context, req corebus.Request, from strin
 // caller asked for) and delivered straight to the sender's channel: it is the
 // bus's own diagnostic, not a new publish, so it neither re-enters the ACL nor
 // loops back into routing.
-func (e *Engine) replyUndelivered(ctx context.Context, from, target string, evt event.Event, typ event.EventType, msg string) {
+func (e *Router) replyUndelivered(ctx context.Context, from, target string, evt event.Event, typ event.EventType, msg string) {
 	if evt.RequestId == "" {
 		return
 	}
@@ -368,7 +390,7 @@ func (e *Engine) replyUndelivered(ctx context.Context, from, target string, evt 
 // handleBroadcast routes events to all online workers whose SubscribeAllow
 // matches the event type. The sender also receives the broadcast if its
 // subscription matches.
-func (e *Engine) handleBroadcast(ctx context.Context, req corebus.Request, from string) {
+func (e *Router) handleBroadcast(ctx context.Context, req corebus.Request, from string) {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 
@@ -398,23 +420,28 @@ func (e *Engine) handleBroadcast(ctx context.Context, req corebus.Request, from 
 // broadcastLocked delivers a broadcast to every matching online subscriber. It
 // must be called with e.mu held (RLock). The publisher ACL has already been
 // checked by the caller.
-func (e *Engine) broadcastLocked(ctx context.Context, evt event.Event, from string) {
+func (e *Router) broadcastLocked(ctx context.Context, evt event.Event, from string) {
 	// Snapshot for the log before any recipient can touch the payload: see
 	// auditCopy.
 	audit := auditCopy(evt)
-	// Find all targets: online workers (legacy channels or internal endpoints)
-	// whose SubscribeAllow matches.
+	// Find all targets: legacy channels plus workers reported online by an
+	// attached sink (WorkerRuntimeGateway).
 	var candidates []string
-	seen := make(map[string]struct{}, len(e.channels)+len(e.endpoints))
+	seen := make(map[string]struct{}, len(e.channels))
 	for workerID := range e.channels {
 		seen[workerID] = struct{}{}
 		candidates = append(candidates, workerID)
 	}
-	for workerID := range e.endpoints {
-		if _, ok := seen[workerID]; ok {
-			continue
+	for _, sink := range e.sinks {
+		if lister, ok := sink.(interface{ OnlineWorkers() []string }); ok {
+			for _, workerID := range lister.OnlineWorkers() {
+				if _, ok := seen[workerID]; ok {
+					continue
+				}
+				seen[workerID] = struct{}{}
+				candidates = append(candidates, workerID)
+			}
 		}
-		candidates = append(candidates, workerID)
 	}
 	var targets []string
 	for _, workerID := range candidates {
@@ -475,7 +502,7 @@ func auditCopy(evt event.Event) event.Event {
 // OnEvent registers a callback invoked for every event routed via
 // HandleRequest. Used by Stream to push events to observers.
 // Multiple callbacks can be registered; they are called in order.
-func (e *Engine) OnEvent(fn func(event.Event)) {
+func (e *Router) OnEvent(fn func(event.Event)) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.onEvent = append(e.onEvent, fn)
@@ -485,7 +512,7 @@ func (e *Engine) OnEvent(fn func(event.Event)) {
 // calls the onEvent hook for streaming. Events marked Transient by their source
 // (streaming deltas, partial tool output) are delivered live to observers but
 // not persisted, so they don't crowd real messages out of the replay window.
-func (e *Engine) persistEvent(ctx context.Context, evt event.Event) {
+func (e *Router) persistEvent(ctx context.Context, evt event.Event) {
 	durable := shouldPersist(evt)
 	if evt.RequestId != "" {
 		if evt.Transient {
@@ -541,7 +568,7 @@ const transientReqTTL = 30 * time.Second
 
 // noteTransientReq records a transient request's id (with an expiry) so a
 // later reply echoing it can be treated as non-durable.
-func (e *Engine) noteTransientReq(id string) {
+func (e *Router) noteTransientReq(id string) {
 	e.trMu.Lock()
 	defer e.trMu.Unlock()
 	e.transientReqs[id] = time.Now().Add(transientReqTTL)
@@ -549,7 +576,7 @@ func (e *Engine) noteTransientReq(id string) {
 
 // isTransientReq reports whether the given request_id belonged to a transient
 // (non-durable) request. Prunes expired entries on each call.
-func (e *Engine) isTransientReq(id string) bool {
+func (e *Router) isTransientReq(id string) bool {
 	e.trMu.Lock()
 	defer e.trMu.Unlock()
 	now := time.Now()
@@ -570,7 +597,7 @@ const delegatedReqTTL = 15 * time.Minute
 // noteDelegation records a delivered attributed request so its reply can
 // inherit the same DelegatorID/ParentRequestID/OriginWorkerID. Prunes expired
 // entries on each call so the map stays bounded without a background sweeper.
-func (e *Engine) noteDelegation(reqID, delegator, parent, origin string) {
+func (e *Router) noteDelegation(reqID, delegator, parent, origin string) {
 	e.dlMu.Lock()
 	defer e.dlMu.Unlock()
 	now := time.Now()
@@ -583,7 +610,7 @@ func (e *Engine) noteDelegation(reqID, delegator, parent, origin string) {
 }
 
 // delegationFor returns the attribution recorded for a request id, if still live.
-func (e *Engine) delegationFor(reqID string) (delegator, parent, origin string, ok bool) {
+func (e *Router) delegationFor(reqID string) (delegator, parent, origin string, ok bool) {
 	e.dlMu.Lock()
 	defer e.dlMu.Unlock()
 	rec, ok := e.delegations[reqID]
@@ -609,7 +636,7 @@ const delegatedLookupTimeout = 2 * time.Second
 // store is not configured, the row is absent, or the lookup errors; the reply
 // then simply lacks the attribution (no ACL impact — replies are exempt from
 // the delegator ACL).
-func (e *Engine) delegationForPersisted(ctx context.Context, reqID string) (delegator, parent, origin string, ok bool) {
+func (e *Router) delegationForPersisted(ctx context.Context, reqID string) (delegator, parent, origin string, ok bool) {
 	if e.store == nil || reqID == "" {
 		return "", "", "", false
 	}
@@ -638,64 +665,81 @@ func isReplyType(t event.EventType) bool {
 		t == event.TypeRequestCanceled
 }
 
-// deliverLocked sends evt to one online target. Caller holds e.mu.RLock.
-func (e *Engine) deliverLocked(ctx context.Context, target string, evt event.Event) (bool, error) {
+// deliverLocked sends evt to one target. Caller holds e.mu.RLock.
+func (e *Router) deliverLocked(ctx context.Context, target string, evt event.Event) (bool, error) {
 	if ch, ok := e.channels[target]; ok {
 		return true, ch.Send(ctx, evt)
 	}
-	if ep, ok := e.endpoints[target]; ok {
-		return true, ep(ctx, evt)
+	for _, sink := range e.sinks {
+		err := sink.Deliver(ctx, target, evt)
+		if err == nil {
+			return true, nil
+		}
+		if errors.Is(err, corebus.ErrNotDeliverable) {
+			continue
+		}
+		return true, err
 	}
 	return false, nil
 }
 
-// Online reports whether workerID currently has either a legacy transport
-// channel or an internal delivery endpoint.
-func (e *Engine) Online(workerID string) bool {
+// Online reports whether workerID currently has a legacy transport channel or
+// is reported online by an attached sink. Primary callers should not rely on
+// bus online state; this is kept for transitional API/lifecycle diagnostics.
+func (e *Router) Online(workerID string) bool {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	if _, ok := e.channels[workerID]; ok {
 		return true
 	}
-	_, ok := e.endpoints[workerID]
-	return ok
+	for _, sink := range e.sinks {
+		if o, ok := sink.(interface{ Online(string) bool }); ok && o.Online(workerID) {
+			return true
+		}
+	}
+	return false
 }
 
 // Channel returns the BusSideChannel for a connected worker, or nil.
 // Used by control-plane code for direct access (e.g., health checks).
-func (e *Engine) Channel(workerID string) corebus.BusSideChannel {
+func (e *Router) Channel(workerID string) corebus.BusSideChannel {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	return e.channels[workerID]
 }
 
 // OnlineWorkers returns the IDs of all currently connected workers.
-func (e *Engine) OnlineWorkers() []string {
+func (e *Router) OnlineWorkers() []string {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
-	ids := make([]string, 0, len(e.channels)+len(e.endpoints))
-	seen := make(map[string]struct{}, len(e.channels)+len(e.endpoints))
+	ids := make([]string, 0, len(e.channels))
+	seen := make(map[string]struct{}, len(e.channels))
 	for id := range e.channels {
 		seen[id] = struct{}{}
 		ids = append(ids, id)
 	}
-	for id := range e.endpoints {
-		if _, ok := seen[id]; ok {
-			continue
+	for _, sink := range e.sinks {
+		if lister, ok := sink.(interface{ OnlineWorkers() []string }); ok {
+			for _, id := range lister.OnlineWorkers() {
+				if _, ok := seen[id]; ok {
+					continue
+				}
+				seen[id] = struct{}{}
+				ids = append(ids, id)
+			}
 		}
-		ids = append(ids, id)
 	}
 	return ids
 }
 
 // Lookup returns the identity for a worker ID, or false if not found.
-func (e *Engine) Lookup(workerID string) (corebus.Identity, bool) {
+func (e *Router) Lookup(workerID string) (corebus.Identity, bool) {
 	return e.registry.Lookup(workerID)
 }
 
 // acceptsFrom enforces a target's inbound allowlist. An identity with no
 // AcceptFrom accepts anyone the sender-side publish ACL already admits.
-func (e *Engine) acceptsFrom(target, from string) bool {
+func (e *Router) acceptsFrom(target, from string) bool {
 	id, ok := e.registry.Lookup(target)
 	if !ok || len(id.AcceptFrom) == 0 {
 		return true
@@ -710,7 +754,7 @@ func (e *Engine) acceptsFrom(target, from string) bool {
 
 // publishSendAllowed reports whether from may directed-send an event of typ to
 // the given target worker, per its PublishAllow grants.
-func (e *Engine) publishSendAllowed(from string, typ event.EventType, target string) bool {
+func (e *Router) publishSendAllowed(from string, typ event.EventType, target string) bool {
 	id, ok := e.registry.Lookup(from)
 	if !ok {
 		return false
@@ -725,7 +769,7 @@ func (e *Engine) publishSendAllowed(from string, typ event.EventType, target str
 
 // publishBroadcastAllowed reports whether from may broadcast an event of typ,
 // per its PublishAllow grants.
-func (e *Engine) publishBroadcastAllowed(from string, typ event.EventType) bool {
+func (e *Router) publishBroadcastAllowed(from string, typ event.EventType) bool {
 	id, ok := e.registry.Lookup(from)
 	if !ok {
 		return false
@@ -745,7 +789,7 @@ func (e *Engine) publishBroadcastAllowed(from string, typ event.EventType) bool 
 // delegation is the INTERSECTION of the two — it can only shrink a worker's
 // reach, never widen it. An empty / self delegator is today's behavior and is
 // exempt (a worker acts for itself with its own grant).
-func (e *Engine) publishSendAllowedDelegated(from string, evt event.Event, target string) bool {
+func (e *Router) publishSendAllowedDelegated(from string, evt event.Event, target string) bool {
 	if !e.publishSendAllowed(from, evt.Type, target) {
 		return false
 	}
@@ -765,7 +809,7 @@ func (e *Engine) publishSendAllowedDelegated(from string, evt event.Event, targe
 // publishBroadcastAllowedDelegated is the delegation rule for a broadcast: the
 // sender and (when present) the delegator must both be allowed to broadcast the
 // type — again an intersection, never a widening.
-func (e *Engine) publishBroadcastAllowedDelegated(from string, evt event.Event) bool {
+func (e *Router) publishBroadcastAllowedDelegated(from string, evt event.Event) bool {
 	if !e.publishBroadcastAllowed(from, evt.Type) {
 		return false
 	}

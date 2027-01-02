@@ -26,7 +26,7 @@ type Config struct {
 	// Description is the one-line presence text.
 	Description string
 	// Bus is the worker-side channel, provided by the assembly.
-	Bus corebus.WorkerEgressPort
+	Events corebus.EventSender
 	// OnDurableChange is invoked when durable elicitations changed and must
 	// survive a restart. Nil leaves signalling off.
 	OnDurableChange func()
@@ -50,7 +50,7 @@ func New(cfg Config) *Worker {
 		desc = "Human interface worker: WebUI input, elicitations, and conversation."
 	}
 	w := &Worker{elicitations: newElicitationInbox()}
-	w.BaseWorker = baseworker.NewBaseWorker(cfg.ID, cfg.Bus)
+	w.BaseWorker = baseworker.NewBaseWorker(cfg.ID, cfg.Events)
 	w.SetPresence(baseworker.Presence{Type: typ, Description: desc})
 	if cfg.OnDurableChange != nil {
 		w.SetOnDurableChange(cfg.OnDurableChange)

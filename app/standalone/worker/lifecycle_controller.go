@@ -246,7 +246,6 @@ func (b *lifecycleController) Destroy(ctx context.Context, id string) error {
 		}
 	}
 	if b.engine != nil && b.engine.Online(id) {
-		b.engine.DisconnectEndpoint(id)
 		b.engine.Disconnect(id)
 	}
 	if b.credentials != nil {

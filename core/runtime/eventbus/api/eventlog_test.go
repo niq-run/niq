@@ -64,7 +64,7 @@ func TestMatchesFilterTypeBlacklist(t *testing.T) {
 // an empty timeline for historical matches (an old trace, or a completed
 // request_id pair).
 func TestFollowLiveWatermarkForNonMatchingLatest(t *testing.T) {
-	store := eventbus.NewMemoryEventStore()
+	store := eventbus.NewMemoryStore()
 	now := int64(1000)
 	// The newest event carries a different request_id than the one we filter on;
 	// it also wins the "latest" slot by being appended last.
@@ -99,7 +99,7 @@ func TestFollowLiveWatermarkForNonMatchingLatest(t *testing.T) {
 // invocation together with whichever request.* reply echoed the id — the data
 // behind the detail panel's "Jump to paired request/response" button.
 func TestListByRequest(t *testing.T) {
-	store := eventbus.NewMemoryEventStore()
+	store := eventbus.NewMemoryStore()
 	now := int64(1000)
 	evts := []event.Event{
 		{ID: "inv-1", Type: "bash", WorkerId: "niq", RequestId: "req-1", Timestamp: now},

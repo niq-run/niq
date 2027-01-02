@@ -29,8 +29,8 @@ type Worker struct {
 
 // Config holds TimerWorker configuration.
 type Config struct {
-	ID  string // worker ID, defaults to "timer"
-	Bus corebus.WorkerEgressPort
+	ID     string // worker ID, defaults to "timer"
+	Events corebus.EventSender
 	// OnDurableChange is invoked when the set of pending timers changed and
 	// must survive a restart. Baseworker machinery; nil leaves signalling off.
 	OnDurableChange func()
@@ -57,7 +57,7 @@ func New(cfg Config) *Worker {
 		id = "timer"
 	}
 	w := &Worker{
-		BaseWorker: baseworker.NewBaseWorker(id, cfg.Bus),
+		BaseWorker: baseworker.NewBaseWorker(id, cfg.Events),
 		params:     cfg.Params,
 		timers:     make(map[string]*Entry),
 	}
@@ -380,7 +380,7 @@ func (w *Worker) handleCancelEvent(evt event.Event) {
 // either case. The onFire callback runs on the timer's goroutine, so it takes
 // w.mu itself (never at the caller's) before touching the index.
 func (w *Worker) arm(spec timerSpec) *Entry {
-	return schedule(w.ID(), w.Bus, spec, func(fired timerSpec) {
+	return schedule(w.ID(), w.Events, spec, func(fired timerSpec) {
 		w.mu.Lock()
 		if fired.recurring() {
 			// Cadence-anchored: advance by the interval from the fire time this

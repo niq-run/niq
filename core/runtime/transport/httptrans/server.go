@@ -33,7 +33,7 @@ import (
 //	srv := httptrans.NewServer(engine, registry, signer, ":8080")
 //	srv.Start(ctx)
 type Server struct {
-	engine        *eventbus.Engine
+	engine        *eventbus.Router
 	registry      eventbus.IdentityTable
 	signer        *eventbus.TokenSigner // token mint/verify; nil refuses all remote auth
 	trustLoopback bool                  // gateway-trusted mode: loopback callers are pre-authenticated
@@ -46,7 +46,7 @@ type Server struct {
 // NewServer creates an HTTP transport server. signer authenticates remote
 // connections (see eventbus.TokenSigner); a nil signer means no remote worker
 // can connect (the bus is not exposing a token-issuing authority here).
-func NewServer(engine *eventbus.Engine, registry eventbus.IdentityTable, signer *eventbus.TokenSigner, addr string) *Server {
+func NewServer(engine *eventbus.Router, registry eventbus.IdentityTable, signer *eventbus.TokenSigner, addr string) *Server {
 	return &Server{
 		engine:   engine,
 		registry: registry,
@@ -61,7 +61,7 @@ func NewServer(engine *eventbus.Engine, registry eventbus.IdentityTable, signer 
 // X-Niq-Worker-ID after authenticating an external worker credential; local
 // managed workers may declare worker_id directly. Non-loopback peers are
 // rejected outright.
-func NewTrustedServer(engine *eventbus.Engine, registry eventbus.IdentityTable, addr string) *Server {
+func NewTrustedServer(engine *eventbus.Router, registry eventbus.IdentityTable, addr string) *Server {
 	return &Server{
 		engine:        engine,
 		registry:      registry,

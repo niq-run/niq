@@ -40,7 +40,7 @@ type RosterEngine interface {
 
 // RosterConfig wires the standalone worker roster controller.
 type RosterConfig struct {
-	Engine    RosterEngine
+	Router    RosterEngine
 	Registry  eventbus.IdentityTable
 	Manifests RosterManifestReader
 	Logf      func(string, ...any)
@@ -71,14 +71,14 @@ func NewWorkerRosterController(cfg RosterConfig) *WorkerRosterController {
 		logf = log.Printf
 	}
 	c := &WorkerRosterController{
-		engine:        cfg.Engine,
+		engine:        cfg.Router,
 		registry:      cfg.Registry,
 		manifests:     cfg.Manifests,
 		logf:          logf,
 		activityCache: make(map[string]json.RawMessage),
 	}
-	if cfg.Engine != nil {
-		cfg.Engine.OnEvent(c.observeEvent)
+	if cfg.Router != nil {
+		cfg.Router.OnEvent(c.observeEvent)
 	}
 	return c
 }

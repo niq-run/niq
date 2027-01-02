@@ -21,7 +21,7 @@ import (
 )
 
 type service struct {
-	events    store.EventStore
+	events    store.Store
 	transport bus.Transport
 }
 

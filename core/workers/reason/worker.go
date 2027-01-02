@@ -84,8 +84,8 @@ const (
 // worker assembles a Config with its own goals, programs, converters and
 // transcript, then calls NewBaseReasonWorker.
 type Config struct {
-	ID  string
-	Bus corebus.WorkerEgressPort
+	ID     string
+	Events corebus.EventSender
 	// SessionID is the stable, header-safe session identity providers attach
 	// to model requests (x-session-id / x-niq-session-id). Optional: when
 	// empty the mechanism derives one from ID via helper.SessionID so embedded
@@ -295,7 +295,7 @@ func NewBaseReasonWorker(cfg Config) *BaseReasonWorker {
 	}
 
 	w := &BaseReasonWorker{
-		BaseWorker:       baseworker.NewBaseWorker(cfg.ID, cfg.Bus),
+		BaseWorker:       baseworker.NewBaseWorker(cfg.ID, cfg.Events),
 		sessionID:        sessionIDFor(cfg),
 		staticProvider:   cfg.Provider,
 		providers:        cfg.Providers,

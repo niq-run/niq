@@ -34,7 +34,7 @@ type Config struct {
 	Registry    eventbus.IdentityTable
 	Bus         corebus.IdentityController
 	Credentials WorkerCredentialManager
-	Engine      *eventbus.Engine
+	Router      *eventbus.Router
 	Supervisor  *process.Supervisor
 	// Protect lists ids that may never be suspended, restarted, archived or
 	// destroyed (the host, the WebUI's interface worker).
@@ -98,7 +98,7 @@ func New(cfg Config) *ControlPlane {
 		Registry:    cfg.Registry,
 		Credentials: cfg.Credentials,
 		Bus:         cfg.Bus,
-		Engine:      cfg.Engine,
+		Router:      cfg.Router,
 		Logf:        logf,
 		Secrets:     cfg.Secrets,
 	})

@@ -47,8 +47,8 @@ object reply or its `"result"` entry otherwise, and `ReplyText` renders that as
 text (a string verbatim, anything else as JSON). `"content"` is the second
 reserved key, used by the reason worker to decode multi-modal blocks.
 
-Persistence is read-only here: `EventStore` (`List`, `Get`), `AppendStore`
-(`EventStore` plus `Append`, for backends), `QueryOpts` (limit, time and id
+Persistence is read-only here: `Store` (`List`, `Get`), `AppendStore`
+(`Store` plus `Append`, for backends), `QueryOpts` (limit, time and id
 cursors, worker ids and `RoleSent`/`RoleReceived`, trace/request filters, type
 include/exclude lists, ordering), and the `StatusCreated`/`StatusRouted`/
 `StatusDelivered` stages.
@@ -69,8 +69,8 @@ and there is no event-specific behaviour for `reason.*` domains.
 here is limited to construction/serialization (`New`, `CanonicalizePayload`,
 `ReplyValue`/`ReplyText`, pattern JSON decoding) — no IO and no routing. Pattern
 matching/coverage rules live one layer up in `core/kit/helper`. Its
-implementations sit above: `runtime/eventbus.MemoryEventStore` and the SQLite
-store in `app/standalone/store/event` satisfy `AppendStore`/`EventStore`;
+implementations sit above: `runtime/eventbus.MemoryStore` and the SQLite
+store in `app/standalone/store/event` satisfy `AppendStore`/`Store`;
 `core/itfs/bus` embeds the patterns in `Identity`.
 
 ## Usage sketch

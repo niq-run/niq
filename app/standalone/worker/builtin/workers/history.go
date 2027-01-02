@@ -18,11 +18,11 @@ func directHistory(ctx builtin.BuildContext) builtin.Direct {
 		event.NewPublishPattern("worker.ready"),
 	}
 	sub := []event.EventPattern{event.NewPattern("worker.health")}
-	build := func(port corebus.WorkerEgressPort) coreworker.ManagedWorker {
+	build := func(port corebus.EventSender) coreworker.ManagedWorker {
 		return history.New(history.Config{
-			ID:    id,
-			Bus:   port,
-			Store: ctx.EventStore,
+			ID:     id,
+			Events: port,
+			Store:  ctx.Store,
 		})
 	}
 	return builtin.Direct{

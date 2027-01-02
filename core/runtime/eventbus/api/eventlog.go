@@ -117,17 +117,17 @@ type subscriber struct {
 }
 
 // EventLog provides real-time event streaming and historical query.
-// It attaches to an Engine via Hook and provides the data source for the API server.
+// It attaches to an Router via Hook and provides the data source for the API server.
 type EventLog struct {
-	engine      *eventbus.Engine
-	store       event.EventStore
+	engine      *eventbus.Router
+	store       event.Store
 	mu          sync.Mutex
 	subscribers []*subscriber
 }
 
-// NewEventLog creates an EventLog attached to the given Engine and store.
+// NewEventLog creates an EventLog attached to the given Router and store.
 // The store is used for historical queries; the engine provides real-time events.
-func NewEventLog(engine *eventbus.Engine, store event.EventStore) *EventLog {
+func NewEventLog(engine *eventbus.Router, store event.Store) *EventLog {
 	return &EventLog{
 		engine: engine,
 		store:  store,
@@ -163,7 +163,7 @@ func (l *EventLog) Subscribe(ctx context.Context, filter Filter) (<-chan event.E
 }
 
 // pushEvent pushes an event to all matching subscribers.
-// Called by the Engine after routing each event.
+// Called by the Router after routing each event.
 func (l *EventLog) pushEvent(evt event.Event) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -180,7 +180,7 @@ func (l *EventLog) pushEvent(evt event.Event) {
 }
 
 // Hook returns an event callback that pushes events to the EventLog.
-// Attach to the Engine's routing path so every routed event is also logged.
+// Attach to the Router's routing path so every routed event is also logged.
 func (l *EventLog) Hook() func(event.Event) {
 	return func(evt event.Event) {
 		l.pushEvent(evt)

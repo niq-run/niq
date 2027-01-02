@@ -5,31 +5,38 @@
 event goes, keeps the identity table the router consults, and defines the
 token and persistence seams remote transports build on. It is a mechanism, not
 a worker — it lets workers connect, route, and recover, but does no work itself.
-The assembly (`app/`) builds an `Engine`, seeds the local identity table, and
+The assembly (`app/`) builds an `Router`, seeds the local identity table, and
 attaches transports (`httptrans`, `inprocess`) that call into it.
 
 ## The routing loop
 
-`Engine` is a data structure with methods, not a goroutine owner. It owns a
-`channels map[string]corebus.BusSideChannel`, the `registry`, an optional
-`store`, and `onEvent` hooks; `NewEngine(registry, store)` builds it, and a nil
-`store` disables persistence.
+`Router` is a data structure with methods, not a goroutine owner. It owns the
+`registry`, an optional `store`, a slice of `corebus.EventSink`s (currently the
+standalone WorkerRuntimeGateway) and `onEvent` hooks; `NewRouter(registry,
+store)` builds it, and a nil `store` disables persistence. Legacy direct/external
+connections are still carried by `channels map[string]BusSideChannel` during the
+external-worker migration; internal workers are delivered through `EventSink`s,
+never per-worker endpoints.
 
-`Attach(ctx, engine, workerID, ch)` makes it live: it calls `Engine.Connect`,
+`Attach(ctx, engine, workerID, ch)` makes it live: it calls `Router.Connect`,
 then starts one `watch` goroutine that reads `corebus.Request`s from
-`ch.Receive(ctx)` and calls `Engine.HandleRequest(ctx, req, workerID)` for each,
+`ch.Receive(ctx)` and calls `Router.HandleRequest(ctx, req, workerID)` for each,
 then `DisconnectChannel` when the stream closes. Both legs are `recover`-guarded
 because routing is the widest surface and a goroutine panic is process-fatal.
-`HandleRequest` dispatches on `corebus.RequestSend` (deliver to each target's
-channel directly; a single-target send records `TargetWorkerID`) and
-`corebus.RequestBroadcast` (deliver to online workers whose `SubscribeAllow`
-matches via `patternMatchesAny`, which delegates to `event.EventPattern.Matches`).
+`HandleRequest` dispatches on `corebus.RequestSend` (deliver to each target via a
+legacy channel or an EventSink; a single-target send records
+`TargetWorkerID`) and `corebus.RequestBroadcast` (deliver to online workers
+whose `SubscribeAllow` matches via `patternMatchesAny`, which delegates to
+`event.EventPattern.Matches`). The authenticated operation surface is
+`Router.Send(ctx, from, ...)` / `Router.Broadcast(ctx, from, ...)`.
 
 Each event is canonicalized at ingress (`ingressEvent` → `event.CanonicalizePayload`),
 giving a uniform JSON-generic payload and an owned deep copy; an `auditCopy` is
 taken before delivery so a handler mutating its payload cannot rewrite history or
 race the log's encoder. `Connect` lets a reconnect replace a stale channel;
-`Disconnect`/`DisconnectChannel` broadcast a transient `worker.gone`. Sends are
+`Disconnect`/`DisconnectChannel` broadcast a transient `worker.gone` for legacy
+transport connections. Internal worker activation end calls
+`Router.BroadcastGone` from the WorkerRuntimeGateway. Sends are
 checked against the sender's `PublishAllow` and the target's `AcceptFrom`;
 broadcasts against `PublishAllow` alone. An undeliverable request gets a
 `request.rejected`/`request.failed` reply rather than a silent drop.
@@ -53,7 +60,7 @@ echoing a transient `request_id` inherits that non-durability for a
 if a legacy producer marks it `Transient`, the bus never treats its
 `request_id` as a transient request, so the final `request.completed` still
 persists. `PersistStats` exposes `(total, dropped)` counters;
-`MemoryEventStore` is an in-memory `AppendStore`/`EventStore` with the same
+`MemoryStore` is an in-memory `AppendStore`/`Store` with the same
 filter and pagination rules as the durable stores.
 
 Signed bus tokens live here, not in any one transport: `TokenSigner` mints and
@@ -80,10 +87,11 @@ imported by `runtime/transport` and the `workers` assembly, never by `kit`.
 
 ```go
 reg := eventbus.NewMemoryIdentityRegistry() // or a LayeredRegistry over a seeded tier
-store := eventbus.NewMemoryEventStore()     // nil to disable persistence
-engine := eventbus.NewEngine(reg, store)
+store := eventbus.NewMemoryStore()     // nil to disable persistence
+router := eventbus.NewRouter(reg, store)
+router.AddSink(workerRuntime) // internal WorkerRuntimeGateway
 
-eventbus.Attach(ctx, engine, workerID, ch)  // once per accepted connection
+eventbus.Attach(ctx, router, workerID, ch)  // legacy external/direct connection only
 ```
 
 A transport's accept loop calls `Attach` (`inprocess/listener.go` shows the
@@ -93,10 +101,10 @@ pattern); remote transports hold a `*TokenSigner` and call it after `Verify`.
 
 | File | Responsibility |
 |---|---|
-| `engine.go` | `Engine`: channel map, Send/Broadcast routing, ACL checks, transient-request tracking, persist hook, `onEvent` hooks, `PersistStats` |
+| `router.go` | `Router`: ACL checks, Send/Broadcast routing over EventSink(s), legacy channel compatibility, transient-request tracking, persist hook, `onEvent` hooks, `PersistStats` |
 | `attach.go` | `Attach`/`watch`: `Connect` + the per-connection goroutine that reads `Request`s, calls `HandleRequest`, then `DisconnectChannel` |
 | `memory_registry.go` | `MemoryIdentityRegistry`: the runtime identity table |
 | `registry.go` | `FileIdentityRegistry`: JSON-file identity registry; also carries the package doc |
 | `layered.go` | `LayeredRegistry`: memory tier over a durable registry for process-lifetime temp identities |
-| `store.go` | `MemoryEventStore`: in-memory `AppendStore`/`EventStore` with filtering and pagination |
+| `store.go` | `MemoryStore`: in-memory `AppendStore`/`Store` with filtering and pagination |
 | `token.go` | `TokenSigner`, `TokenClaims`, sentinel errors: self-contained signed bus tokens for remote transports |

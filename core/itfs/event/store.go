@@ -10,9 +10,9 @@ import "context"
 // events, and QueryOpts exists to select them. Compare program.Store, the same
 // arrangement for Programs.
 
-// EventStore is the read-side interface for querying persisted events.
+// Store is the read-side interface for querying persisted events.
 // Workers consume this to replay history or display past interactions.
-type EventStore interface {
+type Store interface {
 	// List returns events for a single worker, filtered by opts.
 	// Use Desc=true for display (newest first), Desc=false for replay (oldest first).
 	// When AfterID is set, only events after that event are returned (for rebuild).
@@ -30,7 +30,7 @@ type EventStore interface {
 // (in-memory, SQLite, etc.) through a single interface, this lives alongside
 // the read methods rather than on a separate type.
 type AppendStore interface {
-	EventStore
+	Store
 
 	// Append persists one or more events.
 	Append(ctx context.Context, events ...Event) error
@@ -45,7 +45,7 @@ const (
 	RoleOrigin   = "origin"   // the worker indirectly produced the event (origin_worker_id)
 )
 
-// QueryOpts controls the results returned by [EventStore.List].
+// QueryOpts controls the results returned by [Store.List].
 type QueryOpts struct {
 	Limit     int      // max events to return; 0 means unlimited
 	Since     int64    // Unix milliseconds; only events at or after this time

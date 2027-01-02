@@ -437,7 +437,7 @@ func (w *Worker) runEventSubscription(ctx context.Context, sub *eventSubscriptio
 
 		for _, payload := range payloads {
 			evt := event.New(EvtMcpEvent, w.ID(), payload)
-			if err := w.Bus.Send(ctx, evt, subscriber); err != nil {
+			if err := w.Events.Send(ctx, evt, subscriber); err != nil {
 				if ctx.Err() != nil {
 					return
 				}

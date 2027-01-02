@@ -28,7 +28,7 @@ func (w *BaseReasonWorker) finishInterruptedLocked(ctx context.Context, traceID,
 		"preserved_text":  preserved,
 	})
 	evt.TraceID = traceID
-	_ = w.Bus.Broadcast(context.Background(), evt)
+	_ = w.Events.Broadcast(context.Background(), evt)
 	w.broadcastReasonEnd(traceID, StopReasonInterrupted, nil)
 	w.endRoundLocked(ctx, true, attemptInterrupted, false)
 }

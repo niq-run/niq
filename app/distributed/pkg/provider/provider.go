@@ -19,7 +19,7 @@ import (
 // Provider supplies the runtime dependencies of a distributed service.
 type Provider interface {
 	Manifests() store.ManifestStore
-	Events() store.EventStore
+	Events() store.Store
 	Assignments() store.AssignmentStore
 	Hosted() store.RuntimeStore
 	Bus() bus.Transport
@@ -68,7 +68,7 @@ func newMemory(config.Config) (Provider, error) {
 }
 
 func (p *memoryProvider) Manifests() store.ManifestStore     { return p.stores }
-func (p *memoryProvider) Events() store.EventStore           { return p.stores }
+func (p *memoryProvider) Events() store.Store                { return p.stores }
 func (p *memoryProvider) Assignments() store.AssignmentStore { return p.stores }
 func (p *memoryProvider) Hosted() store.RuntimeStore         { return p.stores }
 func (p *memoryProvider) Bus() bus.Transport                 { return p.bus }

@@ -38,8 +38,8 @@ assembly joins them directly and adds them to the read-only roster with
 
 All direct entries are protected; the control plane refreshes their bus
 identities and ACLs from `Direct.Identity()` before starting them. With the
-standalone inbox dispatcher configured, builders emit `BuildRuntime` and bind
-the worker to an internal `WorkerEgressPort`; `specConnect`/`directConnect`
+standalone WorkerRuntimeGateway configured, builders emit `BuildRuntime` and bind
+the worker to an `EventSender`; `specConnect`/`directConnect`
 remain only as the legacy fallback for isolated tests without a dispatcher.
 
 ## Shared plumbing & files
@@ -48,7 +48,7 @@ remain only as the legacy fallback for isolated tests without a dispatcher.
 |---|---|
 | `workers.go` | package doc + declarative `Register`. |
 | `direct.go` | `Direct(ctx)` table in startup order. |
-| `spec.go` | `runtimeSpec` picks the internal `BuildRuntime` path when `BuildContext.Inbox` is set, else the legacy `Connect`/`Build` path. |
+| `spec.go` | `runtimeSpec` picks the internal `BuildRuntime` path when `BuildContext.WorkerRuntime` is set, else the legacy `Connect`/`Build` path. |
 | `connect.go` | legacy `specConnect`/`aclFor`/`directConnect` fallback for isolated tests. |
 | `params.go` | shared param readers (`ParsePrograms`, `parseMountsParam`, `parseEvents`, `pStrings`, `pInt`). |
 | `reason_family.go` | reason provider/program/event inputs. |

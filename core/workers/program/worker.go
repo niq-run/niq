@@ -25,8 +25,8 @@ import (
 
 // Config holds the configuration for a Program Worker.
 type Config struct {
-	ID  string
-	Bus corebus.WorkerEgressPort
+	ID     string
+	Events corebus.EventSender
 	// Backend is the whole program environment: Store (content) + Executor
 	// (how a script program runs). Optional Executor halves are created with
 	// program.Compose.
@@ -94,7 +94,7 @@ func New(cfg Config) *Worker {
 		probeType = DefaultDirectoryProbeType
 	}
 	w := &Worker{
-		BaseWorker:  baseworker.NewBaseWorker(id, cfg.Bus),
+		BaseWorker:  baseworker.NewBaseWorker(id, cfg.Events),
 		backend:     cfg.Backend,
 		directoryID: directoryID,
 		probeType:   probeType,

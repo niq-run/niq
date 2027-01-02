@@ -17,7 +17,7 @@ import (
 
 func TestElicitationApprovalFlow(t *testing.T) {
 	ch := &captureChannel{}
-	w := New(WorkerConfig{ID: "mcp", Bus: ch, Approver: "approver-w"})
+	w := New(WorkerConfig{ID: "mcp", Events: ch, Approver: "approver-w"})
 
 	ctx := withElicitMeta(context.Background(), elicitMeta{
 		Server: "github", Tool: "deploy", Origin: "reason", CallID: "mcp-call-1", Trace: "trace-1",
@@ -151,7 +151,7 @@ func TestElicitationApprovalFlow(t *testing.T) {
 	})
 
 	// No approver: the flow is disabled and immediately declines.
-	noApprover := New(WorkerConfig{ID: "mcp", Bus: &captureChannel{}})
+	noApprover := New(WorkerConfig{ID: "mcp", Events: &captureChannel{}})
 	res, err := noApprover.handleElicit(context.Background(), req)
 	if err != nil || res == nil || res.Action != "decline" {
 		t.Fatalf("no-approver elicitation = %+v, %v; want decline", res, err)
@@ -160,7 +160,7 @@ func TestElicitationApprovalFlow(t *testing.T) {
 
 func TestApproverGoneDeclinesPendingElicitation(t *testing.T) {
 	ch := &captureChannel{}
-	w := New(WorkerConfig{ID: "mcp", Bus: ch, Approver: "approver-w"})
+	w := New(WorkerConfig{ID: "mcp", Events: ch, Approver: "approver-w"})
 	done := make(chan *mcp.ElicitResult, 1)
 	go func() {
 		res, _ := w.handleElicit(context.Background(), &mcp.ElicitRequest{
@@ -191,7 +191,7 @@ func TestApproverSet(t *testing.T) {
 	var patches []map[string]any
 	ch := &captureChannel{}
 	w := New(WorkerConfig{
-		ID: "mcp", Bus: ch, Approver: "user",
+		ID: "mcp", Events: ch, Approver: "user",
 		PatchConfig: func(patch map[string]any) error {
 			patches = append(patches, patch)
 			return nil
@@ -246,7 +246,7 @@ func TestApproverSet(t *testing.T) {
 
 	// A failed declaration write rolls the in-memory role back.
 	fail := New(WorkerConfig{
-		ID: "mcp", Bus: &captureChannel{}, Approver: "user",
+		ID: "mcp", Events: &captureChannel{}, Approver: "user",
 		PatchConfig: func(map[string]any) error { return errors.New("store down") },
 	})
 	evt := event.New(evtApproverSet, "user", map[string]any{"approver": "auto"})
@@ -297,7 +297,7 @@ func TestToolCallElicitationRoundTrip(t *testing.T) {
 
 	ch := &captureChannel{}
 	w := New(WorkerConfig{
-		ID: "mcp", Bus: ch, Approver: "approver-w",
+		ID: "mcp", Events: ch, Approver: "approver-w",
 		Servers: []ServerConfig{{Name: "test", URL: ts.URL}},
 	})
 	defer func() {

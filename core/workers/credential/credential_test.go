@@ -104,7 +104,7 @@ func newTestWorker(t *testing.T, resolve func(string) string) (*Worker, *capture
 	}
 	w := New(Config{
 		ID:      "credential",
-		Bus:     ch,
+		Events:  ch,
 		Secrets: store,
 		Resolve: resolve,
 	})
@@ -553,7 +553,7 @@ func TestOAuthRefreshHandler(t *testing.T) {
 		},
 	})
 	ch := &captureChannel{}
-	w := New(Config{ID: "credential", Bus: ch, Secrets: store})
+	w := New(Config{ID: "credential", Events: ch, Secrets: store})
 	evt := event.New(EvtRefresh, "mcp", map[string]any{"secret_ref": "vault://oauth/r"})
 	evt.RequestId = "refresh-handler"
 	w.handleRefresh(context.Background(), evt)

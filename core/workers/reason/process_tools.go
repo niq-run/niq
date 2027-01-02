@@ -140,7 +140,7 @@ func (w *BaseReasonWorker) recallToolCalls(tcs []*requesttracker.TrackedRequest)
 			evt := event.New(event.TypeRequestCancel, w.ID(), nil)
 			evt.RequestId = callID
 			evt.TraceID = w.currentTraceID
-			_ = w.Bus.Send(context.Background(), evt, target)
+			_ = w.Events.Send(context.Background(), evt, target)
 		}
 	}
 }

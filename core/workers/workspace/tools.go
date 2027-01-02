@@ -314,7 +314,7 @@ func (w *WorkspaceWorker) publishCompleted(callerID, callID, toolName, result, t
 	})
 	evt.RequestId = callID
 	evt.TraceID = traceID
-	_ = w.Bus.Send(context.Background(), evt, callerID)
+	_ = w.Events.Send(context.Background(), evt, callerID)
 	log.Printf("[workspace %s] completed %s", w.ID(), callID)
 }
 
@@ -326,7 +326,7 @@ func (w *WorkspaceWorker) publishFailed(callerID, callID, toolName string, err e
 	})
 	evt.RequestId = callID
 	evt.TraceID = traceID
-	_ = w.Bus.Send(context.Background(), evt, callerID)
+	_ = w.Events.Send(context.Background(), evt, callerID)
 }
 
 // registerExtensions declares each available workspace tool as an extension

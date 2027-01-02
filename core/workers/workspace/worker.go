@@ -26,7 +26,7 @@ const (
 // Config holds the configuration for a WorkspaceWorker.
 type Config struct {
 	ID      string
-	Bus     corebus.WorkerEgressPort
+	Events  corebus.EventSender
 	Backend any
 	Mode    Mode
 	// Approver is the worker ID that receives boundary-expansion elicitations
@@ -95,7 +95,7 @@ type WorkspaceWorker struct {
 
 func New(cfg Config) *WorkspaceWorker {
 	w := &WorkspaceWorker{
-		BaseWorker:       baseworker.NewBaseWorker(cfg.ID, cfg.Bus),
+		BaseWorker:       baseworker.NewBaseWorker(cfg.ID, cfg.Events),
 		backend:          cfg.Backend,
 		mode:             cfg.Mode,
 		approver:         cfg.Approver,

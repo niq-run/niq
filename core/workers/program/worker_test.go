@@ -383,7 +383,7 @@ func (c *stubChannel) Receive(context.Context) (<-chan event.Event, error) {
 func (c *stubChannel) Close() error { return nil }
 
 func newToolWorker(root string) *Worker {
-	return New(Config{ID: "program", Bus: &stubChannel{}, Backend: coreprogram.Compose(pgbackend.New(root), nil)})
+	return New(Config{ID: "program", Events: &stubChannel{}, Backend: coreprogram.Compose(pgbackend.New(root), nil)})
 }
 
 func toolCall(args map[string]any) baseworker.ToolCall {
@@ -543,7 +543,7 @@ func TestProgramForPathResolvesOwner(t *testing.T) {
 // a script can leave a note without the call hanging until the run timeout.
 func TestSendMessageIsFireAndForget(t *testing.T) {
 	ch := &stubChannel{}
-	w := New(Config{ID: "program", Bus: ch, Backend: coreprogram.Compose(pgbackend.New(t.TempDir()), nil)})
+	w := New(Config{ID: "program", Events: ch, Backend: coreprogram.Compose(pgbackend.New(t.TempDir()), nil)})
 
 	if err := w.sendMessage(context.Background(), "peer", "hello"); err != nil {
 		t.Fatalf("sendMessage: %v", err)
@@ -580,7 +580,7 @@ func TestOrphanReplyIsConsumedNotAnswered(t *testing.T) {
 		event.TypeRequestCompleted, event.TypeRequestFailed, event.TypeRequestRejected,
 	} {
 		ch := &stubChannel{}
-		w := New(Config{ID: "program", Bus: ch, Backend: coreprogram.Compose(pgbackend.New(t.TempDir()), nil)})
+		w := New(Config{ID: "program", Events: ch, Backend: coreprogram.Compose(pgbackend.New(t.TempDir()), nil)})
 
 		evt := event.New(typ, "workspace", map[string]any{"error": "nope"})
 		evt.RequestId = "unknown-request"

@@ -103,7 +103,7 @@ func (w *WorkspaceWorker) requestApproval(ctx context.Context, tc baseworker.Too
 		},
 	}
 	evt.Payload = req.Payload()
-	if err := w.Bus.Send(ctx, evt, approver); err != nil {
+	if err := w.Events.Send(ctx, evt, approver); err != nil {
 		log.Printf("[workspace %s] approval request to %s: %v", w.ID(), approver, err)
 		w.ReplyFailed(tc.CallerID, tc.CallID, "approval request failed: "+err.Error(), tc.TraceID)
 		return

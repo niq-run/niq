@@ -30,7 +30,7 @@ const (
 // WorkerConfig is the worker's construction config.
 type WorkerConfig struct {
 	ID      string
-	Bus     corebus.WorkerEgressPort
+	Events  corebus.EventSender
 	Servers []ServerConfig // static baseline (params.servers)
 	// AllowedTools, when non-empty, restricts the exposed tools to these names
 	// (see Config.AllowedTools).
@@ -97,7 +97,7 @@ type Worker struct {
 // through Snapshot/Restore — the worker only signals a durable change.
 func New(cfg WorkerConfig) *Worker {
 	w := &Worker{
-		BaseWorker:         baseworker.NewBaseWorker(idOrDefault(cfg.ID, "mcp"), cfg.Bus),
+		BaseWorker:         baseworker.NewBaseWorker(idOrDefault(cfg.ID, "mcp"), cfg.Events),
 		cfg:                cfg,
 		clients:            make(map[string]*serverClient),
 		tools:              make(map[string][]toolInfo),

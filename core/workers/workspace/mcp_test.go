@@ -140,7 +140,7 @@ func TestMCPStaticServerProgressiveFlow(t *testing.T) {
 	b := backend.NewEmbeddedBackend([]string{mount})
 	ch := &stubChannel{}
 	sc := helperMCPServer("demo", mount, map[string]string{"MCP_MARKER": "from-config"})
-	w := New(Config{ID: "ws-mcp", Bus: ch, Backend: b, MCPServers: []MCPServerConfig{sc}})
+	w := New(Config{ID: "ws-mcp", Events: ch, Backend: b, MCPServers: []MCPServerConfig{sc}})
 	w.buildHandlers()
 	defer w.Stop()
 
@@ -217,7 +217,7 @@ func TestMCPDynamicAddRemovePersists(t *testing.T) {
 	b := backend.NewEmbeddedBackend([]string{mount})
 	ch := &stubChannel{}
 	var lastPatch map[string]any
-	w := New(Config{ID: "ws-mcp-dyn", Bus: ch, Backend: b, PatchConfig: func(p map[string]any) error {
+	w := New(Config{ID: "ws-mcp-dyn", Events: ch, Backend: b, PatchConfig: func(p map[string]any) error {
 		lastPatch = p
 		return nil
 	}})
@@ -268,7 +268,7 @@ func TestMCPRuntimeAddRequiresApproval(t *testing.T) {
 	b := backend.NewEmbeddedBackend([]string{mount})
 	ch := &stubChannel{}
 	var patches int
-	w := New(Config{ID: "ws-mcp-appr", Bus: ch, Backend: b, Approver: "approver-w", PatchConfig: func(map[string]any) error {
+	w := New(Config{ID: "ws-mcp-appr", Events: ch, Backend: b, Approver: "approver-w", PatchConfig: func(map[string]any) error {
 		patches++
 		return nil
 	}})
@@ -326,7 +326,7 @@ func TestMCPReadOnlyBlocksSpawnAndCall(t *testing.T) {
 	b := backend.NewEmbeddedBackend([]string{mount})
 	ch := &stubChannel{}
 	sc := helperMCPServer("ro", mount, nil)
-	w := New(Config{ID: "ws-mcp-ro", Bus: ch, Backend: b, Mode: ModeReadOnly, MCPServers: []MCPServerConfig{sc}})
+	w := New(Config{ID: "ws-mcp-ro", Events: ch, Backend: b, Mode: ModeReadOnly, MCPServers: []MCPServerConfig{sc}})
 	w.buildHandlers()
 	defer w.Stop()
 

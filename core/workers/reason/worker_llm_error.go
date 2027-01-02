@@ -179,14 +179,14 @@ func (w *BaseReasonWorker) cancelRateLimitRetryTimerLocked() {
 		return
 	}
 	w.rateLimit.retry = timerTicket{}
-	if ticket.provider == "" || w.Bus == nil {
+	if ticket.provider == "" || w.Events == nil {
 		return
 	}
 	evt := event.New(event.TypeRequestCancel, w.ID(), map[string]any{
 		timerIDField: ticket.id,
 	})
 	evt.RequestId = ticket.id + "-cancel"
-	_ = w.Bus.Send(context.Background(), evt, ticket.provider)
+	_ = w.Events.Send(context.Background(), evt, ticket.provider)
 }
 
 // canRetryLocked is the derived admission for worker.retry: the last attempt

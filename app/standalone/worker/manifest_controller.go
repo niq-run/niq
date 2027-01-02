@@ -395,7 +395,6 @@ func (b *manifestController) deleteLocked(id string) error {
 		return err
 	}
 	if b.engine != nil && b.engine.Online(id) {
-		b.engine.DisconnectEndpoint(id)
 		b.engine.Disconnect(id)
 	}
 	if b.bus != nil {

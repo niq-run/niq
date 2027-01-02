@@ -15,22 +15,22 @@ import (
 	"github.com/niq-run/niq/core/kit/secret"
 )
 
-type promptBusHandle struct {
+type promptUserWorker struct {
 	mu          sync.Mutex
 	pending     []*elicitation.Entry
 	responses   []elicitation.Response
 	responseIDs []string
 }
 
-func (h *promptBusHandle) ID() string { return "user" }
-func (h *promptBusHandle) Send(context.Context, event.Event, ...string) error {
+func (h *promptUserWorker) ID() string { return "user" }
+func (h *promptUserWorker) Send(context.Context, event.Event, ...string) error {
 	return nil
 }
-func (h *promptBusHandle) Broadcast(context.Context, event.Event) error { return nil }
-func (h *promptBusHandle) Request(context.Context, string, event.Event) (event.Event, error) {
+func (h *promptUserWorker) Broadcast(context.Context, event.Event) error { return nil }
+func (h *promptUserWorker) Request(context.Context, string, event.Event) (event.Event, error) {
 	return event.Event{}, nil
 }
-func (h *promptBusHandle) PendingElicitations() []*elicitation.Entry {
+func (h *promptUserWorker) PendingElicitations() []*elicitation.Entry {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	out := make([]*elicitation.Entry, 0, len(h.pending))
@@ -39,8 +39,8 @@ func (h *promptBusHandle) PendingElicitations() []*elicitation.Entry {
 	}
 	return out
 }
-func (h *promptBusHandle) DecidedElicitations() []*elicitation.Entry { return nil }
-func (h *promptBusHandle) ElicitationByID(id string) (*elicitation.Entry, bool) {
+func (h *promptUserWorker) DecidedElicitations() []*elicitation.Entry { return nil }
+func (h *promptUserWorker) ElicitationByID(id string) (*elicitation.Entry, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for _, e := range h.pending {
@@ -50,7 +50,7 @@ func (h *promptBusHandle) ElicitationByID(id string) (*elicitation.Entry, bool) 
 	}
 	return nil, false
 }
-func (h *promptBusHandle) RespondElicitation(_ context.Context, id string, resp elicitation.Response) error {
+func (h *promptUserWorker) RespondElicitation(_ context.Context, id string, resp elicitation.Response) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for i, e := range h.pending {
@@ -83,7 +83,7 @@ func tokenEntry(id, name string) *elicitation.Entry {
 
 func TestCredentialPromptEndpoints(t *testing.T) {
 	store := credentials.New(t.TempDir())
-	h := &promptBusHandle{pending: []*elicitation.Entry{tokenEntry("flow-1", "token/api")}}
+	h := &promptUserWorker{pending: []*elicitation.Entry{tokenEntry("flow-1", "token/api")}}
 	s := New(nil, nil, nil, nil, ":0", false)
 	s.SetWorker(h)
 	s.SetSecrets(store)
@@ -201,7 +201,7 @@ func TestCredentialPromptEndpoints(t *testing.T) {
 }
 
 func TestCredentialPromptSubmitRejectsNonTokenPrompt(t *testing.T) {
-	h := &promptBusHandle{pending: []*elicitation.Entry{{
+	h := &promptUserWorker{pending: []*elicitation.Entry{{
 		ID: "flow-o", Requester: "credential", Mode: elicitation.ModeURL,
 		Purpose: elicitation.PurposeCredentialOAuthDevice, Ephemeral: true,
 		Context: map[string]any{"kind": "oauth", "name": "oauth/demo", "user_code": "ABCD"},
@@ -219,7 +219,7 @@ func TestCredentialPromptSubmitRejectsNonTokenPrompt(t *testing.T) {
 }
 
 func TestElicitationEndpoints(t *testing.T) {
-	h := &promptBusHandle{pending: []*elicitation.Entry{{
+	h := &promptUserWorker{pending: []*elicitation.Entry{{
 		ID: "dec-1", Requester: "ws", Mode: elicitation.ModeDecision,
 		Purpose: elicitation.PurposeWorkspaceApproval,
 		Context: map[string]any{"action": "mount.add", "path": "/tmp/x", "origin": "niq"},

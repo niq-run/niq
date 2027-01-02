@@ -30,8 +30,8 @@ import (
 
 // Config holds the construction inputs for a directory worker.
 type Config struct {
-	ID  string
-	Bus corebus.WorkerEgressPort
+	ID     string
+	Events corebus.EventSender
 	// Params is the declaration's raw construction params, read only for the
 	// readme customization (params.readme / readme_append and {{key}} placeholders).
 	Params map[string]any
@@ -75,7 +75,7 @@ func New(cfg Config) *DirectoryWorker {
 		id = "directory"
 	}
 	w := &DirectoryWorker{
-		BaseWorker: baseworker.NewBaseWorker(id, cfg.Bus),
+		BaseWorker: baseworker.NewBaseWorker(id, cfg.Events),
 		params:     cfg.Params,
 		workers:    make(map[string]workerRecord),
 	}
@@ -118,7 +118,7 @@ func (w *DirectoryWorker) Start(ctx context.Context) error {
 	go w.watch(runCtx, inbox)
 	w.AnnounceReady()
 	w.rememberSelf()
-	if err := w.Bus.Broadcast(context.Background(), probe); err != nil {
+	if err := w.Events.Broadcast(context.Background(), probe); err != nil {
 		log.Printf("[directory %s] health probe failed: %v", w.ID(), err)
 	}
 

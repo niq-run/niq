@@ -56,7 +56,7 @@ program worker is absent; provider and mount calls report the worker offline.
 
 ## The bus half
 
-`SetWorker` installs the worker's `BusHandle` (the `BaseWorker` itself);
+`SetWorker` installs the worker's `UserWorker` (the `BaseWorker` itself);
 `busHandler` returns an actionable error while it is missing, so reads keep
 working and writes do not silently no-op. Everything the human says goes through
 that one handle: `sendInput` publishes `worker.input`, `sendEvent` publishes a
@@ -70,7 +70,7 @@ Not every write is a bus event, and the split is deliberate:
 |---|---|
 | lifecycle and declaration (start/stop/restart, suspend/resume, destroy, archive, spawn, meta, params) | a request to the host worker, correlated by trace id |
 | ACL (`PUT .../allow`) | a direct call to the bus identity control plane |
-| human input, arbitrary events, approval decisions | the installed `BusHandle` (the user worker) |
+| human input, arbitrary events, approval decisions | the installed `UserWorker` (the user worker) |
 | reads (stream, history, worker table) | the app's own `EventLog`, registry and catalog |
 
 ## Files
@@ -78,7 +78,7 @@ Not every write is a bus event, and the split is deliberate:
 | File | Responsibility |
 |---|---|
 | `server.go` | `Server`, `New` and the full route table, bind/serve, upload-directory resolution, SSE, every handler group, the `ContextInfo`/`WorkerView`/`ProgramSummary` shapes, and `cors`. |
-| `bus.go` | The bus half: `BusHandle`, `SetWorker`, the human's writes (`sendInput`, `sendEvent`), and approval-inbox access (`inbox`, `approvals`, `sendApprovalDecision`). |
+| `bus.go` | The bus half: `UserWorker`, `SetWorker`, the human's writes (`sendInput`, `sendEvent`), and approval-inbox access (`inbox`, `approvals`, `sendApprovalDecision`). |
 | `server_test.go` | Routing and IO: ephemeral bind, ACL through bus control, context mode, program list/parse, upload persistence, input target rules, worker-table merge, lifecycle via host, create/duplicate conflicts, params and meta. |
 
 ## Invariants
@@ -88,7 +88,7 @@ Not every write is a bus event, and the split is deliberate:
 - **Core only.** Nothing here imports another `app/standalone` package or knows
   `store`, `worker` or `launcher` types.
 - **One write path for the human.** Every human write goes through the installed
-  `BusHandle`; a missing handle is an error, never a silent drop.
+  `UserWorker`; a missing handle is an error, never a silent drop.
 - **Lifecycle is the host's.** No handler here acts on a worker directly; it asks
   the host worker, which owns the declaration, the state and the lock.
 - **ACL is not lifecycle.** Grants are written to the bus identity control plane,

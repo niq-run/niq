@@ -216,7 +216,7 @@ func (w *Worker) handleElicit(ctx context.Context, req *mcp.ElicitRequest) (*mcp
 		w.pendingMu.Unlock()
 	}()
 
-	if err := w.Bus.Send(ctx, evt, approver); err != nil {
+	if err := w.Events.Send(ctx, evt, approver); err != nil {
 		log.Printf("[mcp %s] approval request to %s: %v", w.ID(), approver, err)
 		return nil, fmt.Errorf("mcp: approval request to %s: %w", approver, err)
 	}

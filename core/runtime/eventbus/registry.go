@@ -3,7 +3,7 @@
 // It implements the core protocol interfaces defined in core/bus:
 //   - IdentityTable (runtime live view; a file-backed variant exists for tests)
 //   - BusSideChannel / WorkerSideChannel (in-process transport)
-//   - Event routing (Send + Broadcast) via Engine
+//   - Event routing (Send + Broadcast) via Router
 package eventbus
 
 import (

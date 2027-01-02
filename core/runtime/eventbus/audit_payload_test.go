@@ -56,7 +56,7 @@ func TestHandlerMutationDoesNotReachTheAuditLog(t *testing.T) {
 	}
 
 	store := &recStore{}
-	engine := NewEngine(registry, store)
+	engine := NewRouter(registry, store)
 	target := &mutatingChannel{id: "ch-target", worker: "target"}
 	if err := engine.Connect("target", target); err != nil {
 		t.Fatalf("connect target: %v", err)

@@ -32,7 +32,7 @@ func TestPlaywrightMCP(t *testing.T) {
 		},
 		Cwd: mount,
 	}
-	w := New(Config{ID: "ws-playwright", Bus: ch, Backend: b, MCPServers: []MCPServerConfig{sc}})
+	w := New(Config{ID: "ws-playwright", Events: ch, Backend: b, MCPServers: []MCPServerConfig{sc}})
 	w.buildHandlers()
 	defer w.Stop()
 
