@@ -18,13 +18,13 @@ func TestOpenInboxRequiresInjectedMailbox(t *testing.T) {
 }
 
 // TestInboxIdleTracksDelivery verifies the BaseWorker/Inbox exposure of the
-// mailbox's generic idle fact with an injected test mailbox.
+// mailbox's generic idle fact with an injected test inbox.
 func TestInboxIdleTracksDelivery(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	ch := newLoopChannel()
 	w := withTestMailbox(NewBaseWorker("w1", ch))
-	if !w.MailboxIdle() {
+	if !w.InboxIdle() {
 		t.Fatal("worker without an open inbox reported mailbox busy")
 	}
 
@@ -32,7 +32,7 @@ func TestInboxIdleTracksDelivery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !in.Idle() || !w.MailboxIdle() {
+	if !in.Idle() || !w.InboxIdle() {
 		t.Fatal("fresh inbox is not idle")
 	}
 
@@ -44,11 +44,11 @@ func TestInboxIdleTracksDelivery(t *testing.T) {
 		t.Fatalf("timed out waiting for delivery: %v", err)
 	}
 	seq := d.Seq
-	if in.Idle() || w.MailboxIdle() {
+	if in.Idle() || w.InboxIdle() {
 		t.Fatal("inbox with an unacknowledged delivery reported idle")
 	}
 	in.Ack(seq)
-	if !in.Idle() || !w.MailboxIdle() {
+	if !in.Idle() || !w.InboxIdle() {
 		t.Fatal("inbox did not become idle after Ack")
 	}
 }

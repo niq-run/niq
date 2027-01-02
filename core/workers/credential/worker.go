@@ -21,6 +21,7 @@ package credential
 import (
 	"context"
 	"fmt"
+	coreworker "github.com/niq-run/niq/core/itfs/worker"
 	"log"
 	"net/http"
 	"net/url"
@@ -30,7 +31,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/elicitation"
 	"github.com/niq-run/niq/core/itfs/event"
 	"github.com/niq-run/niq/core/kit/baseworker"
@@ -55,7 +55,7 @@ const (
 // Config describes the credential worker.
 type Config struct {
 	ID           string
-	Events       corebus.EventSender
+	Events       coreworker.Outbox
 	Secrets      secret.Store
 	Resolve      func(string) string
 	UserWorkerID string

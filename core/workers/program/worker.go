@@ -12,12 +12,12 @@ package program
 import (
 	"context"
 	"fmt"
+	coreworker "github.com/niq-run/niq/core/itfs/worker"
 	"log"
 	"strings"
 	"sync"
 	"time"
 
-	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
 	"github.com/niq-run/niq/core/itfs/program"
 	"github.com/niq-run/niq/core/kit/baseworker"
@@ -26,7 +26,7 @@ import (
 // Config holds the configuration for a Program Worker.
 type Config struct {
 	ID     string
-	Events corebus.EventSender
+	Events coreworker.Outbox
 	// Backend is the whole program environment: Store (content) + Executor
 	// (how a script program runs). Optional Executor halves are created with
 	// program.Compose.

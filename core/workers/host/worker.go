@@ -20,7 +20,6 @@ import (
 	"log"
 	"sync"
 
-	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
 	"github.com/niq-run/niq/core/itfs/worker"
 	"github.com/niq-run/niq/core/kit/baseworker"
@@ -29,7 +28,7 @@ import (
 // Config holds the configuration for a HostWorker.
 type Config struct {
 	ID     string
-	Events corebus.EventSender // data-plane client
+	Events worker.Outbox // data-plane client
 	// Manifest and Lifecycle are the two shared control-plane contracts. Host
 	// worker composes them for operations that span declaration + runtime
 	// (spawn/destroy/archive); it does not depend on a mixed Backend.

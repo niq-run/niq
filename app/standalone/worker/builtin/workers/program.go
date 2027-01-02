@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 
 	"github.com/niq-run/niq/app/standalone/worker/builtin"
-	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
 	programpkg "github.com/niq-run/niq/core/itfs/program"
 	coreworker "github.com/niq-run/niq/core/itfs/worker"
@@ -43,7 +42,7 @@ func directProgram(ctx builtin.BuildContext) (builtin.Direct, error) {
 		event.NewPublishPattern("*"),
 	}
 	sub := []event.EventPattern{event.NewPattern("worker.health")}
-	build := func(port corebus.EventSender) coreworker.ManagedWorker {
+	build := func(port coreworker.Outbox) coreworker.ManagedWorker {
 		return programworker.New(programworker.Config{
 			ID:                 id,
 			Events:             port,

@@ -1,5 +1,5 @@
 // Package mailboxtest provides a simple in-memory Mailbox implementation for
-// tests. Production code must inject the real mailbox from core/runtime/mailbox.
+// tests. Production code must inject the real mailbox from core/runtime/inbox.
 package mailboxtest
 
 import (
@@ -183,7 +183,7 @@ func (m *Mailbox) Take(ctx context.Context) (coreworker.Delivery, error) {
 	select {
 	case d, ok := <-m.out:
 		if !ok {
-			return coreworker.Delivery{}, coreworker.ErrMailboxClosed
+			return coreworker.Delivery{}, coreworker.ErrInboxClosed
 		}
 		return d, nil
 	case <-ctx.Done():
@@ -311,5 +311,5 @@ func (m *Mailbox) Close() error {
 	return m.closeErr
 }
 
-var _ coreworker.Mailbox = (*Mailbox)(nil)
+var _ coreworker.Inbox = (*Mailbox)(nil)
 var _ coreworker.InternalSink = (*Mailbox)(nil)

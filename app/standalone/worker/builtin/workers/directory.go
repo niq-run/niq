@@ -3,7 +3,6 @@ package workers
 import (
 	"github.com/niq-run/niq/app/standalone/worker/builtin"
 	"github.com/niq-run/niq/app/standalone/worker/directoryregistry"
-	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
 	coreworker "github.com/niq-run/niq/core/itfs/worker"
 	"github.com/niq-run/niq/core/workers/directory"
@@ -27,7 +26,7 @@ func directDirectory(ctx builtin.BuildContext) builtin.Direct {
 	if ctx.Directory != nil {
 		roster = directoryRoster{reg: ctx.Directory}
 	}
-	build := func(port corebus.EventSender) coreworker.ManagedWorker {
+	build := func(port coreworker.Outbox) coreworker.ManagedWorker {
 		return directory.New(directory.Config{ID: id, Events: port, Roster: roster, Params: nil})
 	}
 	return builtin.Direct{
@@ -45,8 +44,9 @@ func directDirectory(ctx builtin.BuildContext) builtin.Direct {
 }
 
 // directoryRoster adapts the local DirectoryRegistry to the DirectoryWorker's
-// read-only roster view. Only active activations are exposed, matching the
-// previous "who is here now" semantics.
+// read-only roster view. It returns every profile with state; DirectoryWorker
+// treats active/running as present and other states as authoritative absence,
+// while legacy external workers without profiles are filled from bus presence.
 type directoryRoster struct {
 	reg *directoryregistry.Registry
 }
@@ -58,9 +58,6 @@ func (r directoryRoster) Roster() []directory.Record {
 	profiles := r.reg.Profiles()
 	out := make([]directory.Record, 0, len(profiles))
 	for _, p := range profiles {
-		if p.State != "active" {
-			continue
-		}
 		out = append(out, directory.Record{
 			WorkerID:    p.WorkerID,
 			Type:        p.Type,

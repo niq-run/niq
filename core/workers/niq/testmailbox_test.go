@@ -2,6 +2,6 @@ package niq
 
 import "github.com/niq-run/niq/core/kit/baseworkertest"
 
-func withTestMailbox(w baseworkertest.MailboxSetter) {
+func withTestMailbox(w baseworkertest.InboxSetter) {
 	baseworkertest.Install(w)
 }

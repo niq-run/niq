@@ -62,7 +62,7 @@ func buildWorkspaceSpec(ctx builtin.BuildContext, cfg coreworker.WorkerManifest)
 	// its tools to joiners. Tool calls arrive directed; the workspace consumes
 	// no other broadcasts.
 	connect := specConnect(ctx, id, "workspace")
-	build := func(port corebus.EventSender) coreworker.ManagedWorker {
+	build := func(port coreworker.Outbox) coreworker.ManagedWorker {
 		// The default mount ({project}/workspace) is seeded from a template but
 		// never created on disk, so project-owned mounts are created before the
 		// backend uses them as a bash cwd — otherwise commands fail with a

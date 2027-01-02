@@ -3,9 +3,9 @@ package timer
 import (
 	"context"
 	"encoding/json"
+	coreworker "github.com/niq-run/niq/core/itfs/worker"
 	"time"
 
-	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
 )
 
@@ -78,7 +78,7 @@ func (e *Entry) Stop() bool {
 // persistence.
 func schedule(
 	workerID string,
-	bus corebus.EventSender,
+	bus coreworker.Outbox,
 	spec timerSpec,
 	onFire func(timerSpec),
 ) *Entry {

@@ -89,7 +89,7 @@ func (w *BaseReasonWorker) Idle() bool {
 	w.mu.Lock()
 	idle := w.semanticIdleLocked()
 	w.mu.Unlock()
-	return idle && w.MailboxIdle()
+	return idle && w.InboxIdle()
 }
 
 // semanticIdleLocked reports the reason-owned half of Idle. Caller holds w.mu.

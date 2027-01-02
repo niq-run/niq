@@ -2,7 +2,6 @@ package workers
 
 import (
 	"github.com/niq-run/niq/app/standalone/worker/builtin"
-	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
 	coreworker "github.com/niq-run/niq/core/itfs/worker"
 	"github.com/niq-run/niq/core/workers/host"
@@ -42,7 +41,7 @@ func directHost(ctx builtin.BuildContext) builtin.Direct {
 			contracts[typ] = ps
 		}
 	}
-	build := func(port corebus.EventSender) coreworker.ManagedWorker {
+	build := func(port coreworker.Outbox) coreworker.ManagedWorker {
 		return host.New(host.Config{ID: id, Events: port, Manifest: ctx.Manifest, Lifecycle: ctx.Lifecycle, Creator: ctx.Creator, Params: nil, SpawnContracts: contracts})
 	}
 	return builtin.Direct{

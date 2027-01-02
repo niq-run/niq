@@ -15,9 +15,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	coreworker "github.com/niq-run/niq/core/itfs/worker"
 	"log"
 
-	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
 	"github.com/niq-run/niq/core/kit/baseworker"
 	"github.com/niq-run/niq/core/kit/helper"
@@ -36,7 +36,7 @@ const (
 // Config holds the construction inputs for a history worker.
 type Config struct {
 	ID     string
-	Events corebus.EventSender
+	Events coreworker.Outbox
 	// Store is the read-only event store to query. In-process workers get the
 	// project's store injected by the assembly layer (see build.go); the
 	// worker never writes to it.

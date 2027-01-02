@@ -3,7 +3,7 @@
 // in-flight delivery window and request rejection when the buffer is full. It
 // does no routing, ACL or subscription filtering: those happen before an event
 // reaches the channel handed to the mailbox.
-package mailbox
+package inbox
 
 import (
 	"context"
@@ -32,13 +32,13 @@ const DefaultRejectTimeout = 2 * time.Second
 const DefaultInternalReserve = 8
 
 // ErrClosed is returned by Submit after the mailbox has closed.
-var ErrClosed = errors.New("mailbox: closed")
+var ErrClosed = errors.New("inbox: closed")
 
 // ErrInboundClosed is returned by Submit after inbound has been closed
 // for draining.
-var ErrInboundClosed = errors.New("mailbox: inbound closed")
+var ErrInboundClosed = errors.New("inbox: inbound closed")
 
-// Config parameterizes a Mailbox.
+// Config parameterizes a Inbox.
 type Config struct {
 	// WorkerID is the identity used as the sender of request.rejected replies.
 	WorkerID string
@@ -64,8 +64,8 @@ type Config struct {
 	Logf func(string, ...any)
 }
 
-// Mailbox is the concrete worker.Mailbox implementation.
-type Mailbox struct {
+// Inbox is the concrete worker.Inbox implementation.
+type Inbox struct {
 	workerID        string
 	ch              corebus.WorkerSideChannel
 	source          worker.ExternalSource
@@ -112,14 +112,14 @@ type queuedEvent struct {
 	receivedAt time.Time
 }
 
-var _ worker.Mailbox = (*Mailbox)(nil)
-var _ worker.InternalSink = (*Mailbox)(nil)
+var _ worker.Inbox = (*Inbox)(nil)
+var _ worker.InternalSink = (*Inbox)(nil)
 
 // New creates a mailbox over cfg.Channel and starts its receive pump. The
 // mailbox runs until Close is called or the injected channel closes.
-func New(cfg Config) (*Mailbox, error) {
+func New(cfg Config) (*Inbox, error) {
 	if (cfg.Channel == nil) == (cfg.Source == nil) {
-		return nil, fmt.Errorf("mailbox: exactly one of channel or source is required")
+		return nil, fmt.Errorf("inbox: exactly one of channel or source is required")
 	}
 	if cfg.Capacity <= 0 {
 		cfg.Capacity = DefaultCapacity
@@ -144,15 +144,15 @@ func New(cfg Config) (*Mailbox, error) {
 		rawCh, err = cfg.Channel.Receive(runCtx)
 		if err != nil {
 			cancel()
-			return nil, fmt.Errorf("mailbox: receive: %w", err)
+			return nil, fmt.Errorf("inbox: receive: %w", err)
 		}
 		if rawCh == nil {
 			cancel()
-			return nil, fmt.Errorf("mailbox: channel returned a nil receive stream")
+			return nil, fmt.Errorf("inbox: channel returned a nil receive stream")
 		}
 	}
 
-	m := &Mailbox{
+	m := &Inbox{
 		workerID:        cfg.WorkerID,
 		ch:              cfg.Channel,
 		source:          cfg.Source,
@@ -182,14 +182,14 @@ func New(cfg Config) (*Mailbox, error) {
 }
 
 // Take claims the next delivery from this activation's mailbox.
-func (m *Mailbox) Take(ctx context.Context) (worker.Delivery, error) {
+func (m *Inbox) Take(ctx context.Context) (worker.Delivery, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	select {
 	case d, ok := <-m.out:
 		if !ok {
-			return worker.Delivery{}, worker.ErrMailboxClosed
+			return worker.Delivery{}, worker.ErrInboxClosed
 		}
 		return d, nil
 	case <-ctx.Done():
@@ -200,7 +200,7 @@ func (m *Mailbox) Take(ctx context.Context) (worker.Delivery, error) {
 // Idle reports whether the mailbox has no queued event and no in-flight
 // delivery awaiting Ack. A closed mailbox with undelivered buffered events is
 // not idle; once empty it is idle regardless of closure.
-func (m *Mailbox) Idle() bool {
+func (m *Inbox) Idle() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return !m.inFlight && len(m.queue) == 0
@@ -208,7 +208,7 @@ func (m *Mailbox) Idle() bool {
 
 // Ack releases the next queued delivery when seq is the in-flight delivery.
 // Unknown or already-acknowledged sequence numbers are ignored.
-func (m *Mailbox) Ack(seq uint64) {
+func (m *Inbox) Ack(seq uint64) {
 	m.mu.Lock()
 	released := false
 	messageID := ""
@@ -233,7 +233,7 @@ func (m *Mailbox) Ack(seq uint64) {
 }
 
 // Dropped counts events dropped by reason. Intended for tests and diagnostics.
-func (m *Mailbox) Dropped() (expired, full uint64) {
+func (m *Inbox) Dropped() (expired, full uint64) {
 	return m.droppedExpired.Load(), m.droppedFull.Load()
 }
 
@@ -241,7 +241,7 @@ func (m *Mailbox) Dropped() (expired, full uint64) {
 // (BestEffort=false) may use the reserved capacity and wait for space with ctx;
 // progress events (BestEffort=true) use the external budget and are dropped
 // when full without failing the caller.
-func (m *Mailbox) Submit(ctx context.Context, evt worker.InternalEvent) error {
+func (m *Inbox) Submit(ctx context.Context, evt worker.InternalEvent) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -297,7 +297,7 @@ func (m *Mailbox) Submit(ctx context.Context, evt worker.InternalEvent) error {
 }
 
 // notifyLocked broadcasts a state change to waiters. Caller holds m.mu.
-func (m *Mailbox) notifyLocked() {
+func (m *Inbox) notifyLocked() {
 	if m.stateCh == nil {
 		return
 	}
@@ -309,7 +309,7 @@ func (m *Mailbox) notifyLocked() {
 // accepted deliveries in the queue for draining. It does not close the delivery
 // stream: deliver exits naturally once inbound is closed, the queue is empty
 // and no delivery is in flight.
-func (m *Mailbox) CloseInbound() {
+func (m *Inbox) CloseInbound() {
 	m.mu.Lock()
 	if m.inboundClosed {
 		m.mu.Unlock()
@@ -324,7 +324,7 @@ func (m *Mailbox) CloseInbound() {
 
 // Drain waits until inbound is closed, all accepted events have been
 // acknowledged and no delivery is in flight.
-func (m *Mailbox) Drain(ctx context.Context) error {
+func (m *Inbox) Drain(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -352,7 +352,7 @@ func (m *Mailbox) Drain(ctx context.Context) error {
 
 // Close stops the pump and delivery loop, closes the injected channel and
 // closes the delivery stream. It is idempotent.
-func (m *Mailbox) Close() error {
+func (m *Inbox) Close() error {
 	m.stop()
 	if m.ch != nil {
 		m.closeChOnce.Do(func() { m.closeErr = m.ch.Close() })
@@ -368,7 +368,7 @@ func (m *Mailbox) Close() error {
 	return m.closeErr
 }
 
-func (m *Mailbox) stop() {
+func (m *Inbox) stop() {
 	m.mu.Lock()
 	m.closed = true
 	m.inboundClosed = true
@@ -383,7 +383,7 @@ func (m *Mailbox) stop() {
 	m.signalAck()
 }
 
-func (m *Mailbox) pump() {
+func (m *Inbox) pump() {
 	defer m.wg.Done()
 	for {
 		select {
@@ -401,7 +401,7 @@ func (m *Mailbox) pump() {
 	}
 }
 
-func (m *Mailbox) pumpSource() {
+func (m *Inbox) pumpSource() {
 	defer m.wg.Done()
 	for {
 		m.mu.Lock()
@@ -461,7 +461,7 @@ func (m *Mailbox) pumpSource() {
 	}
 }
 
-func (m *Mailbox) accept(evt event.Event) {
+func (m *Inbox) accept(evt event.Event) {
 	now := m.now()
 	if evt.ExpiresAt > 0 && now.UnixMilli() > evt.ExpiresAt {
 		m.droppedExpired.Add(1)
@@ -489,7 +489,7 @@ func (m *Mailbox) accept(evt event.Event) {
 	m.signalWake()
 }
 
-func (m *Mailbox) deliver() {
+func (m *Inbox) deliver() {
 	defer m.wg.Done()
 	defer close(m.out)
 	for {
@@ -542,7 +542,7 @@ func (m *Mailbox) deliver() {
 
 // reject answers a dropped request on the worker's behalf. Non-request events
 // are dropped silently.
-func (m *Mailbox) reject(evt event.Event) {
+func (m *Inbox) reject(evt event.Event) {
 	if m.ch == nil || evt.RequestId == "" || evt.WorkerId == "" {
 		return
 	}
@@ -568,7 +568,7 @@ func (m *Mailbox) reject(evt event.Event) {
 	}()
 }
 
-func (m *Mailbox) ackSource(messageID string) {
+func (m *Inbox) ackSource(messageID string) {
 	if m.source == nil || messageID == "" {
 		return
 	}
@@ -579,14 +579,14 @@ func (m *Mailbox) ackSource(messageID string) {
 	}
 }
 
-func (m *Mailbox) signalWake() {
+func (m *Inbox) signalWake() {
 	select {
 	case m.wake <- struct{}{}:
 	default:
 	}
 }
 
-func (m *Mailbox) signalAck() {
+func (m *Inbox) signalAck() {
 	select {
 	case m.ackWake <- struct{}{}:
 	default:

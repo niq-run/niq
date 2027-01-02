@@ -8,7 +8,6 @@ import (
 	"sync"
 	"time"
 
-	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
 	"github.com/niq-run/niq/core/itfs/worker"
 	"github.com/niq-run/niq/core/kit/baseworker"
@@ -26,7 +25,7 @@ const (
 // Config holds the configuration for a WorkspaceWorker.
 type Config struct {
 	ID      string
-	Events  corebus.EventSender
+	Events  worker.Outbox
 	Backend any
 	Mode    Mode
 	// Approver is the worker ID that receives boundary-expansion elicitations

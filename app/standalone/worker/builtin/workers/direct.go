@@ -23,7 +23,7 @@ func Direct(ctx builtin.BuildContext) ([]builtin.Direct, error) {
 		program,
 	}
 	for i := range ds {
-		ds[i].Spec = ctx.WithMailbox(ds[i].Spec)
+		ds[i].Spec = ctx.WithInbox(ds[i].Spec)
 	}
 	return ds, nil
 }

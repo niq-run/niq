@@ -1,4 +1,4 @@
-package mailbox
+package inbox
 
 import (
 	"context"
@@ -64,7 +64,7 @@ func (f *fakeChannel) closedCount() int {
 
 var _ corebus.WorkerSideChannel = (*fakeChannel)(nil)
 
-func takeWithin(t *testing.T, m *Mailbox) worker.Delivery {
+func takeWithin(t *testing.T, m *Inbox) worker.Delivery {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
@@ -205,8 +205,8 @@ func TestCloseClosesChannelAndStream(t *testing.T) {
 	if ch.closedCount() != 1 {
 		t.Fatalf("channel close count = %d, want 1", ch.closedCount())
 	}
-	if _, err := m.Take(context.Background()); !errors.Is(err, worker.ErrMailboxClosed) {
-		t.Fatalf("Take after Close = %v, want ErrMailboxClosed", err)
+	if _, err := m.Take(context.Background()); !errors.Is(err, worker.ErrInboxClosed) {
+		t.Fatalf("Take after Close = %v, want ErrInboxClosed", err)
 	}
 }
 
@@ -326,7 +326,7 @@ func TestSubmitBestEffortMayDropWhenFull(t *testing.T) {
 	if err := m.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if d, err := m.Take(context.Background()); !errors.Is(err, worker.ErrMailboxClosed) {
+	if d, err := m.Take(context.Background()); !errors.Is(err, worker.ErrInboxClosed) {
 		t.Fatalf("unexpected delivery after dropped progress: %+v (err=%v)", d, err)
 	}
 }
@@ -407,8 +407,8 @@ func TestCloseInboundDrainsAcceptedAndRejectsNewInternal(t *testing.T) {
 	}
 	closedCtx, cancelClosed := context.WithTimeout(context.Background(), time.Second)
 	defer cancelClosed()
-	if _, err := m.Take(closedCtx); !errors.Is(err, worker.ErrMailboxClosed) {
-		t.Fatalf("Take after drain = %v, want ErrMailboxClosed", err)
+	if _, err := m.Take(closedCtx); !errors.Is(err, worker.ErrInboxClosed) {
+		t.Fatalf("Take after drain = %v, want ErrInboxClosed", err)
 	}
 	if err := m.Close(); err != nil {
 		t.Fatalf("Close: %v", err)

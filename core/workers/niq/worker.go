@@ -28,6 +28,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	coreworker "github.com/niq-run/niq/core/itfs/worker"
 	"log"
 	"sync"
 	"time"
@@ -62,7 +63,7 @@ type Config struct {
 	ID string
 	// Bus is the local worker-side channel, provided by the assembly exactly
 	// like any other managed worker.
-	Events corebus.EventSender
+	Events coreworker.Outbox
 	// Recipient seeds the LOCAL recipient (which local worker receives far-side
 	// messages). The live binding is a runtime property; empty means unbound.
 	Recipient string

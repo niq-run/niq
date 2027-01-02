@@ -46,7 +46,7 @@ type BuildContext struct {
 	// Outbox returns the worker-facing outbound event capability bound to a
 	// worker id. The assembly wires it over the authenticated router; workers
 	// never receive a router or connection handle.
-	Outbox func(workerID string) corebus.EventSender
+	Outbox func(workerID string) coreworker.Outbox
 	// Manager is the instance manager, for a builder that persists state at
 	// runtime (`Checkpoint`).
 	Manager *lifecycle.Controller

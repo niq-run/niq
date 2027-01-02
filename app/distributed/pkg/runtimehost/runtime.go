@@ -16,13 +16,13 @@ import (
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
 	coreworker "github.com/niq-run/niq/core/itfs/worker"
-	"github.com/niq-run/niq/core/runtime/mailbox"
+	"github.com/niq-run/niq/core/runtime/inbox"
 )
 
 // ErrNotActive reports a delivery to a worker with no local activation.
 var ErrNotActive = errors.New("runtimehost: worker is not active")
 
-// Handler consumes events delivered by an activation's mailbox. The runtime
+// Handler consumes events delivered by an activation's inbox. The runtime
 // acknowledges the delivery only after Handle returns.
 type Handler interface {
 	Handle(ctx context.Context, evt event.Event)
@@ -51,7 +51,7 @@ type Config struct {
 type activation struct {
 	info    coreworker.Activation
 	spec    coreworker.WorkerManifest
-	mb      *mailbox.Mailbox
+	mb      *inbox.Inbox
 	channel *memoryChannel
 	cancel  context.CancelFunc
 	handler Handler
@@ -110,7 +110,7 @@ func (c *Controller) Activate(_ context.Context, workerID string, spec coreworke
 	c.mu.Unlock()
 
 	ch := newMemoryChannel(workerID)
-	mb, err := mailbox.New(mailbox.Config{
+	mb, err := inbox.New(inbox.Config{
 		WorkerID: workerID,
 		Channel:  ch,
 		Logf:     c.cfg.Logf,
@@ -160,7 +160,7 @@ func (c *Controller) Activate(_ context.Context, workerID string, spec coreworke
 	return info, nil
 }
 
-// Deactivate stops a hosted worker and tears down its mailbox. It is a no-op
+// Deactivate stops a hosted worker and tears down its inbox. It is a no-op
 // when the worker is not hosted here.
 func (c *Controller) Deactivate(_ context.Context, workerID string) error {
 	c.mu.Lock()
@@ -178,7 +178,7 @@ func (c *Controller) Deactivate(_ context.Context, workerID string) error {
 	return nil
 }
 
-// Deliver hands one event to a hosted activation's mailbox. It is the local
+// Deliver hands one event to a hosted activation's inbox. It is the local
 // entry point the pod's bus transport will call after routing.
 func (c *Controller) Deliver(_ context.Context, workerID string, evt event.Event) error {
 	c.mu.Lock()

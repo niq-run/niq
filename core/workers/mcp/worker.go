@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	coreworker "github.com/niq-run/niq/core/itfs/worker"
 	"log"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
-	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
 	"github.com/niq-run/niq/core/kit/baseworker"
 	"github.com/niq-run/niq/core/kit/secret"
@@ -30,7 +30,7 @@ const (
 // WorkerConfig is the worker's construction config.
 type WorkerConfig struct {
 	ID      string
-	Events  corebus.EventSender
+	Events  coreworker.Outbox
 	Servers []ServerConfig // static baseline (params.servers)
 	// AllowedTools, when non-empty, restricts the exposed tools to these names
 	// (see Config.AllowedTools).

@@ -1188,7 +1188,7 @@ func TestLabelUpdateEnabledViaNewWorker(t *testing.T) {
 
 // withTestMailbox injects the test mailbox required by BaseWorker before a
 // worker starts.
-func withTestMailbox(w baseworkertest.MailboxSetter) {
+func withTestMailbox(w baseworkertest.InboxSetter) {
 	baseworkertest.Install(w)
 }
 

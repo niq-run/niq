@@ -49,11 +49,11 @@ package reason
 
 import (
 	"context"
+	coreworker "github.com/niq-run/niq/core/itfs/worker"
 	"strings"
 	"sync"
 	"time"
 
-	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
 	"github.com/niq-run/niq/core/itfs/llm"
 	"github.com/niq-run/niq/core/itfs/program"
@@ -85,7 +85,7 @@ const (
 // transcript, then calls NewBaseReasonWorker.
 type Config struct {
 	ID     string
-	Events corebus.EventSender
+	Events coreworker.Outbox
 	// SessionID is the stable, header-safe session identity providers attach
 	// to model requests (x-session-id / x-niq-session-id). Optional: when
 	// empty the mechanism derives one from ID via helper.SessionID so embedded
@@ -521,7 +521,7 @@ type BaseReasonWorker struct {
 	// watchDone closes when the event-loop goroutine exits.
 	watchDone chan struct{}
 	// tasks tracks outbound executors and the durable loop so Shutdown can wait
-	// for them before draining and closing the mailbox.
+	// for them before draining and closing the inbox.
 	tasks sync.WaitGroup
 	// shutdownComplete distinguishes a finished Shutdown from an unstarted worker.
 	shutdownComplete bool

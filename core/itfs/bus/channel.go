@@ -60,7 +60,8 @@ type BusSideChannel interface {
 // The worker does not need to know whether the bus is in-process,
 // over HTTP, or behind a relay — the interface is the same.
 type WorkerSideChannel interface {
-	EventSender
+	Send(ctx context.Context, evt event.Event, targets ...string) error
+	Broadcast(ctx context.Context, evt event.Event) error
 
 	// ID returns the transport-level connection identifier.
 	ID() string

@@ -67,7 +67,7 @@ func (p *presenceState) snapshot() Presence {
 // distribution authorization.
 type BaseWorker struct {
 	id     string
-	Events corebus.EventSender
+	Events coreworker.Outbox
 
 	// presence is the announcement config (type / description / publishes).
 	// Behind a pointer for the same reason as extensions: copies share one
@@ -97,8 +97,8 @@ type BaseWorker struct {
 
 	// mailboxOpener builds this activation's Mailbox. Injected by the assembly
 	// runtime layer (so the kit layer never imports core/runtime). It is
-	// required before Start / OpenInbox; there is no fallback mailbox.
-	mailboxOpener MailboxOpener
+	// required before Start / OpenInbox; there is no fallback inbox.
+	inboxOpener InboxOpener
 
 	// patchConfig applies a partial edit to this worker's own DECLARATION
 	// (construction params and/or display metadata). Injected by the assembly
@@ -127,7 +127,7 @@ type BaseWorker struct {
 
 // NewBaseWorker creates a BaseWorker with the given id and worker-side
 // channel to the event bus.
-func NewBaseWorker(id string, port corebus.EventSender) BaseWorker {
+func NewBaseWorker(id string, port coreworker.Outbox) BaseWorker {
 	return BaseWorker{
 		id:         id,
 		Events:     port,

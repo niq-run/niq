@@ -12,17 +12,6 @@ import (
 // configured sink when it sees this error.
 var ErrNotDeliverable = errors.New("bus: target not deliverable")
 
-// EventSender is the event-facing send capability injected into a worker. The
-// worker does not know about a bus, connection or transport: it only sends
-// events to targets or broadcasts them.
-type EventSender interface {
-	// Send emits a directed event to the named target workers.
-	Send(ctx context.Context, evt event.Event, targets ...string) error
-
-	// Broadcast emits an event to every subscriber matching its type/source.
-	Broadcast(ctx context.Context, evt event.Event) error
-}
-
 // Router is the authenticated EventBus operation surface. from is the
 // authenticated sender identity supplied by the transport/API adapter, never
 // the untrusted event.WorkerId field.

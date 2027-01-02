@@ -108,7 +108,7 @@ func (w *BaseReasonWorker) submitInternal(ctx context.Context, evt coreworker.In
 		}
 	}
 	// Direct/embedded tests call process/tryReason without Start, so there is
-	// no mailbox. Deliver synchronously in that case. A worker that was started
+	// no inbox. Deliver synchronously in that case. A worker that was started
 	// and is stopping (or restarted with a newer activation) drops late events.
 	w.mu.Lock()
 	act := w.activationID

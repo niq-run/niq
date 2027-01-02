@@ -28,9 +28,9 @@ type InternalEvent struct {
 	Payload any `json:"payload,omitempty"`
 }
 
-// ErrMailboxClosed is returned by Mailbox.Take after the mailbox has closed and
+// ErrInboxClosed is returned by Inbox.Take after the inbox has closed and
 // no delivery remains.
-var ErrMailboxClosed = errors.New("worker: mailbox closed")
+var ErrInboxClosed = errors.New("worker: inbox closed")
 
 // Delivery is one routed event handed to a worker through its Mailbox. Exactly
 // one of Event or Internal is set.
@@ -79,20 +79,20 @@ type InternalSink interface {
 	Submit(ctx context.Context, evt InternalEvent) error
 }
 
-// Mailbox is the runtime-owned receive endpoint of one worker activation.
+// Inbox is the runtime-owned receive endpoint of one worker activation.
 //
 // It is scoped to the activation, not to the worker identity: a sleeping worker
 // has no mailbox, and a wake builds a fresh one from the worker's config. The
 // mailbox owns the bounded buffer, expiry filtering, the single-in-flight window
 // and delivery accounting; the worker owns the event loop and state transitions.
-type Mailbox interface {
+type Inbox interface {
 	// Idle reports the delivery half of the idle facts: no queued event and
 	// no delivered-but-unacknowledged delivery. It is not a suspend request;
 	// the control plane combines it with the worker's Idle and lifecycle state.
 	IdleReporter
 
 	// Take claims the next delivery from this activation's mailbox. It blocks
-	// until one is available, ctx ends, or the mailbox closes (ErrMailboxClosed).
+	// until one is available, ctx ends, or the inbox closes (ErrInboxClosed).
 	//
 	// The default window is one unacknowledged delivery at a time: after a
 	// Delivery is handed out, the mailbox releases the next one only after

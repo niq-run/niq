@@ -12,8 +12,8 @@ package user
 import (
 	"context"
 	"fmt"
+	coreworker "github.com/niq-run/niq/core/itfs/worker"
 
-	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/kit/baseworker"
 )
 
@@ -26,7 +26,7 @@ type Config struct {
 	// Description is the one-line presence text.
 	Description string
 	// Bus is the worker-side channel, provided by the assembly.
-	Events corebus.EventSender
+	Events coreworker.Outbox
 	// OnDurableChange is invoked when durable elicitations changed and must
 	// survive a restart. Nil leaves signalling off.
 	OnDurableChange func()

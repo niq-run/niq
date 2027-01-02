@@ -4,12 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	coreworker "github.com/niq-run/niq/core/itfs/worker"
 	"log"
 	"sort"
 	"sync"
 	"time"
 
-	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
 	"github.com/niq-run/niq/core/kit/baseworker"
 )
@@ -30,7 +30,7 @@ type Worker struct {
 // Config holds TimerWorker configuration.
 type Config struct {
 	ID     string // worker ID, defaults to "timer"
-	Events corebus.EventSender
+	Events coreworker.Outbox
 	// OnDurableChange is invoked when the set of pending timers changed and
 	// must survive a restart. Baseworker machinery; nil leaves signalling off.
 	OnDurableChange func()

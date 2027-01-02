@@ -14,7 +14,7 @@ func runtimeSpec(
 	manifest coreworker.WorkerManifest,
 	lazy bool,
 	connect func() (corebus.WorkerSideChannel, error),
-	build func(corebus.EventSender) coreworker.ManagedWorker,
+	build func(coreworker.Outbox) coreworker.ManagedWorker,
 ) coreworker.SpawnSpec {
 	if ctx.WorkerRuntime != nil {
 		id := manifest.ID

@@ -17,7 +17,7 @@ type DeactivateRequest struct {
 	WorkerID string `json:"worker_id"`
 }
 
-// DeliverRequest hands an already-routed event to one activation's mailbox.
+// DeliverRequest hands an already-routed event to one activation's inbox.
 type DeliverRequest struct {
 	WorkerID string      `json:"worker_id"`
 	Event    event.Event `json:"event"`

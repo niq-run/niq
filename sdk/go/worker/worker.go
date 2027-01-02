@@ -47,7 +47,7 @@ import (
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
 	"github.com/niq-run/niq/core/kit/baseworker"
-	"github.com/niq-run/niq/core/runtime/mailbox"
+	"github.com/niq-run/niq/core/runtime/inbox"
 	"github.com/niq-run/niq/core/runtime/transport/httptrans"
 )
 
@@ -88,7 +88,7 @@ type Options struct {
 	// Channel overrides the transport. Nil dials BusURL over HTTP/SSE.
 	Channel corebus.WorkerSideChannel
 	// MailboxCapacity bounds the events held by this worker's local mailbox,
-	// including the in-flight delivery. Zero uses mailbox.DefaultCapacity.
+	// including the in-flight delivery. Zero uses inbox.DefaultCapacity.
 	MailboxCapacity int
 }
 
@@ -119,8 +119,8 @@ func New(opts Options) (*Worker, error) {
 		ch = remote
 	}
 	base := baseworker.NewBaseWorker(opts.WorkerID, ch)
-	base.SetMailboxOpener(func(_ context.Context, workerID string) (baseworker.Mailbox, error) {
-		mb, err := mailbox.New(mailbox.Config{
+	base.SetInboxOpener(func(_ context.Context, workerID string) (baseworker.InboxBackend, error) {
+		mb, err := inbox.New(inbox.Config{
 			WorkerID: workerID,
 			Channel:  ch,
 			Capacity: opts.MailboxCapacity,

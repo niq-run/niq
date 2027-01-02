@@ -2,7 +2,6 @@ package workers
 
 import (
 	"github.com/niq-run/niq/app/standalone/worker/builtin"
-	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
 	coreworker "github.com/niq-run/niq/core/itfs/worker"
 	"github.com/niq-run/niq/core/workers/timer"
@@ -22,7 +21,7 @@ func directTimer(ctx builtin.BuildContext) builtin.Direct {
 		event.NewPublishPattern("worker.ready"),
 	}
 	sub := []event.EventPattern{event.NewPattern("worker.health")}
-	build := func(port corebus.EventSender) coreworker.ManagedWorker {
+	build := func(port coreworker.Outbox) coreworker.ManagedWorker {
 		return timer.New(timer.Config{
 			ID:              id,
 			Events:          port,

@@ -18,12 +18,12 @@ package directory
 import (
 	"context"
 	"fmt"
+	coreworker "github.com/niq-run/niq/core/itfs/worker"
 	"log"
 	"sort"
 	"strings"
 	"sync"
 
-	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
 	"github.com/niq-run/niq/core/kit/baseworker"
 )
@@ -46,7 +46,7 @@ type RosterSource interface {
 // Config holds the construction inputs for a directory worker.
 type Config struct {
 	ID     string
-	Events corebus.EventSender
+	Events coreworker.Outbox
 	// Roster, when non-nil, is the authoritative read-only roster source.
 	Roster RosterSource
 	// Params is the declaration's raw construction params, read only for the
@@ -123,16 +123,13 @@ func (w *DirectoryWorker) Start(ctx context.Context) error {
 
 	// Health is a request: give it an id before the watch loop starts, so a
 	// reply can be matched. The id is the event id (UUIDv7), unique per start.
-	// With a roster source the registry is authoritative, so no self-healing
-	// health probe is needed to populate the local map.
-	var probe event.Event
-	if w.roster == nil {
-		probe = event.New(event.TypeWorkerHealth, w.ID(), map[string]any{})
-		probe.RequestId = probe.ID
-		probe.ExcludeWorkerID = w.ID()
-		probe.Transient = true // presence: live-only, not durable history
-		w.healthProbeID = probe.ID
-	}
+	// It also discovers legacy/external workers that announced before this
+	// directory started; roster-backed internal workers rely on the Directory.
+	probe := event.New(event.TypeWorkerHealth, w.ID(), map[string]any{})
+	probe.RequestId = probe.ID
+	probe.ExcludeWorkerID = w.ID()
+	probe.Transient = true // presence: live-only, not durable history
+	w.healthProbeID = probe.ID
 
 	inbox, err := w.OpenInbox(runCtx)
 	if err != nil {
@@ -142,10 +139,8 @@ func (w *DirectoryWorker) Start(ctx context.Context) error {
 	go w.watch(runCtx, inbox)
 	w.AnnounceReady()
 	w.rememberSelf()
-	if w.roster == nil {
-		if err := w.Events.Broadcast(context.Background(), probe); err != nil {
-			log.Printf("[directory %s] health probe failed: %v", w.ID(), err)
-		}
+	if err := w.Events.Broadcast(context.Background(), probe); err != nil {
+		log.Printf("[directory %s] health probe failed: %v", w.ID(), err)
 	}
 
 	w.started = true
@@ -315,20 +310,29 @@ func (w *DirectoryWorker) readmeText() string {
 // authoritative (standalone DirectoryRegistry); otherwise the worker falls back
 // to presence learned from worker.ready/gone on the bus.
 func (w *DirectoryWorker) rosterSnapshot() map[string]workerRecord {
-	if w.roster != nil {
-		out := make(map[string]workerRecord)
-		for _, rec := range w.roster.Roster() {
-			if rec.State == "active" || rec.State == "running" {
-				out[rec.WorkerID] = workerRecord{Type: rec.Type, Description: rec.Description}
-			}
-		}
-		return out
-	}
 	w.dirMu.Lock()
-	defer w.dirMu.Unlock()
-	out := make(map[string]workerRecord, len(w.workers))
+	observed := make(map[string]workerRecord, len(w.workers))
 	for id, rec := range w.workers {
+		observed[id] = rec
+	}
+	w.dirMu.Unlock()
+	if w.roster == nil {
+		return observed
+	}
+	// The roster source is authoritative for every id it knows: active entries
+	// are included, inactive/archived entries are hidden even if a stale ready
+	// was observed. Bus-observed entries fill the gap for legacy external
+	// workers that do not yet have a local Directory activation.
+	out := make(map[string]workerRecord, len(observed))
+	for id, rec := range observed {
 		out[id] = rec
+	}
+	for _, rec := range w.roster.Roster() {
+		if rec.State == "active" || rec.State == "running" {
+			out[rec.WorkerID] = workerRecord{Type: rec.Type, Description: rec.Description}
+		} else {
+			delete(out, rec.WorkerID)
+		}
 	}
 	return out
 }

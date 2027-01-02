@@ -9,6 +9,7 @@ package outbox
 import (
 	"context"
 	"fmt"
+	coreworker "github.com/niq-run/niq/core/itfs/worker"
 
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
@@ -23,7 +24,7 @@ type Factory struct {
 func New(router corebus.Router) Factory { return Factory{Router: router} }
 
 // For returns the Outbox bound to workerID.
-func (f Factory) For(workerID string) corebus.EventSender {
+func (f Factory) For(workerID string) coreworker.Outbox {
 	return &outbox{router: f.Router, workerID: workerID}
 }
 

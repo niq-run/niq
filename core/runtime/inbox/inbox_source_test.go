@@ -1,4 +1,4 @@
-package mailbox
+package inbox
 
 import (
 	"context"
@@ -11,7 +11,7 @@ import (
 )
 
 // fakeExternalSource is a pullable source for asserting the Source path of the
-// mailbox: deliveries are injected explicitly, Ack records settlement, and Close
+// inbox: deliveries are injected explicitly, Ack records settlement, and Close
 // unblocks a pending Take through ctx cancellation.
 
 type fakeExternalSource struct {
@@ -50,7 +50,7 @@ func (s *fakeExternalSource) Close() error {
 	return nil
 }
 
-func TestSourceFeedsMailboxAndAckSettles(t *testing.T) {
+func TestSourceFeedsInboxAndAckSettles(t *testing.T) {
 	src := newFakeExternalSource()
 	m, err := New(Config{WorkerID: "w", Source: src})
 	if err != nil {
@@ -77,7 +77,7 @@ func TestSourceFeedsMailboxAndAckSettles(t *testing.T) {
 	}
 }
 
-func TestSourceCloseIsCalledAfterMailboxClose(t *testing.T) {
+func TestSourceCloseIsCalledAfterInboxClose(t *testing.T) {
 	src := newFakeExternalSource()
 	m, err := New(Config{WorkerID: "w", Source: src})
 	if err != nil {
