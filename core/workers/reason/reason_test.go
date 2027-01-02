@@ -437,12 +437,10 @@ func TestRequestToolInvalidArgumentsStructureFails(t *testing.T) {
 		args map[string]any
 		want string
 	}{
-		{"payload string", map[string]any{"target": "workspace", "event": "bash", "payload": `{"command":"ls"}`}, "payload must be a JSON object, got string"},
+		{"payload non-object string", map[string]any{"target": "workspace", "event": "bash", "payload": `not json`}, "payload must be a JSON object, got string"},
 		{"payload array", map[string]any{"target": "workspace", "event": "bash", "payload": []any{"ls"}}, "payload must be a JSON object, got array"},
 		{"payload null", map[string]any{"target": "workspace", "event": "bash", "payload": nil}, "payload must be a JSON object, got null"},
-		{"wrong wrapper request", map[string]any{"target": "workspace", "event": "bash", "request": map[string]any{"command": "ls"}}, `missing "payload" (unexpected key(s): request)`},
-		{"wrong wrapper params async", map[string]any{"target": "workspace", "event": "bash", "params": map[string]any{"command": "ls"}, "async": true}, `missing "payload" (unexpected key(s): params)`},
-		{"legacy arguments key", map[string]any{"target": "workspace", "event": "bash", "arguments": map[string]any{"command": "ls"}}, `missing "payload" (unexpected key(s): arguments)`},
+		{"multiple wrappers", map[string]any{"target": "workspace", "event": "bash", "params": map[string]any{"command": "ls"}, "arguments": map[string]any{"command": "pwd"}}, `missing "payload" (unexpected key(s): arguments, params)`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -2556,5 +2554,92 @@ func TestContextBreakdownSchemaSources(t *testing.T) {
 	// it.
 	if got[breakdownMessagesUser] > 150 {
 		t.Errorf("schemas leaked into %s: %+v", breakdownMessagesUser, got)
+	}
+}
+
+// TestRequestToolArgumentNormalization verifies common generalized-request
+// shape drift is repaired before validation: flat args, wrapper aliases, the
+// request-as-event spelling, and JSON-object string payloads all dispatch.
+func TestRequestToolArgumentNormalization(t *testing.T) {
+	cases := []struct {
+		name  string
+		args  map[string]any
+		want  map[string]any
+		async bool
+	}{
+		{
+			name: "flat args",
+			args: map[string]any{"target": "workspace", "event": "bash", "command": "ls"},
+			want: map[string]any{"command": "ls"},
+		},
+		{
+			name: "request object wrapper",
+			args: map[string]any{"target": "workspace", "event": "bash", "request": map[string]any{"command": "ls"}},
+			want: map[string]any{"command": "ls"},
+		},
+		{
+			name: "params wrapper",
+			args: map[string]any{"target": "workspace", "event": "bash", "params": map[string]any{"command": "ls"}},
+			want: map[string]any{"command": "ls"},
+		},
+		{
+			name: "arguments wrapper",
+			args: map[string]any{"target": "workspace", "event": "bash", "arguments": map[string]any{"command": "ls"}},
+			want: map[string]any{"command": "ls"},
+		},
+		{
+			name: "request string as event",
+			args: map[string]any{"target": "workspace", "request": "bash", "payload": map[string]any{"command": "ls"}},
+			want: map[string]any{"command": "ls"},
+		},
+		{
+			name: "payload JSON string",
+			args: map[string]any{"target": "workspace", "event": "bash", "payload": `{"command":"ls"}`},
+			want: map[string]any{"command": "ls"},
+		},
+		{
+			name: "wrapper plus flat key",
+			args: map[string]any{"target": "workspace", "event": "bash", "params": map[string]any{"command": "ls"}, "cwd": "/tmp"},
+			want: map[string]any{"command": "ls", "cwd": "/tmp"},
+		},
+		{
+			name: "request event plus flat args",
+			args: map[string]any{"target": "workspace", "request": "bash", "command": "ls"},
+			want: map[string]any{"command": "ls"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ch := newTestChannel()
+			prov := &staticProvider{msg: llm.Message{Role: llm.RoleAssistant, StopReason: "stop",
+				Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "ok"}}}}
+			w := newTestWorker(prov, ch)
+			w.Register(baseworker.Extension{Event: TypeRequest, Internal: true, Description: "forward a call"}, func(event.Event) {})
+
+			raw, _ := json.Marshal(tc.args)
+			call := llm.ContentBlock{Type: llm.ContentToolCall, ToolCallID: "c1", ToolName: "request", ToolArguments: string(raw)}
+			w.transcript.Apply(transcript.ToolPlaceholdersPatch{Calls: []llm.ContentBlock{call}})
+			w.mu.Lock()
+			w.handleToolCalls(context.Background(), []llm.ContentBlock{call}, "trace1")
+
+			events := ch.eventsOf("bash")
+			if len(events) != 1 {
+				t.Fatalf("bash events = %d, want 1 (args=%s)", len(events), raw)
+			}
+			if events[0].Payload == nil {
+				t.Fatalf("bash payload = nil, want %v", tc.want)
+			}
+			for k, want := range tc.want {
+				if got := events[0].Payload[k]; got != want {
+					t.Fatalf("payload[%q] = %v, want %v (full=%+v)", k, got, want, events[0].Payload)
+				}
+			}
+			if len(events[0].Payload) != len(tc.want) {
+				t.Fatalf("payload = %+v, want exactly %+v", events[0].Payload, tc.want)
+			}
+			if invalid := ch.eventsOf(TypeReasonInvalidToolCall); len(invalid) != 0 {
+				t.Fatalf("normalized request emitted invalid_tool_call: %+v", invalid)
+			}
+		})
 	}
 }

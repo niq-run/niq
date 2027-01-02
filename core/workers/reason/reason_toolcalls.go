@@ -192,6 +192,11 @@ func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.
 				w.failToolCall(tc, "request: bad arguments: "+err.Error()+"\nRaw arguments: "+rawToolArgsForResult(tc.ToolArguments)+"\n"+requestToolShapeHint)
 				continue
 			}
+			reqArgs, repairs := normalizeRequestArgs(reqArgs)
+			if len(repairs) > 0 {
+				log.Printf("[reason %s] request call %s normalized args: %s (raw=%s)",
+					w.ID(), tc.ToolCallID, strings.Join(repairs, "; "), previewToolArgs(tc.ToolArguments))
+			}
 			target, _ := reqArgs["target"].(string)
 			eventType, _ := reqArgs["event"].(string)
 			// A generalized call is NOT gated on a local capability table: the

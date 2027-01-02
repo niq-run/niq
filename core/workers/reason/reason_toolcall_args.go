@@ -99,6 +99,134 @@ func jsonValueTypeName(v any) string {
 
 const requestToolShapeHint = `Expected shape: {"target":"<worker id>","event":"<capability event>","payload":{...}} with payload as a JSON object; optional fields: async (boolean), timeout (positive integer seconds).`
 
+// normalizeRequestArgs repairs the shape drift seen with generalized request
+// calls before strict validation runs. Models frequently:
+//   - flatten capability arguments at the top level ({"event":"bash","command":"ls"});
+//   - use params/arguments/args/input/request as the payload wrapper;
+//   - put the event name in `request` instead of `event`;
+//   - encode payload as a JSON object string.
+//
+// Each repair is explicit in the returned list for logging; truly ambiguous
+// shapes (e.g. no event at all) are left untouched for the validator to reject.
+func normalizeRequestArgs(reqArgs map[string]any) (map[string]any, []string) {
+	args := make(map[string]any, len(reqArgs)+1)
+	for k, v := range reqArgs {
+		args[k] = v
+	}
+	var repairs []string
+
+	// Event-name alias: {"request":"bash", ...} is common when the model
+	// conflates the tool name `request` with its event field.
+	if ev, _ := args["event"].(string); strings.TrimSpace(ev) == "" {
+		if alias, ok := args["request"].(string); ok && strings.TrimSpace(alias) != "" {
+			args["event"] = alias
+			delete(args, "request")
+			repairs = append(repairs, "request->event")
+		}
+	}
+
+	control := map[string]bool{
+		"target": true, "event": true, "async": true, "timeout": true, "payload": true,
+	}
+	// Remaining non-control keys are candidate capability arguments. Wrapper
+	// aliases get unwrapped when their value is (or encodes) an object; other
+	// keys are flat arguments that belong inside payload.
+	wrappers := []string{"params", "arguments", "args", "input", "request"}
+	objFrom := func(v any) (map[string]any, bool) {
+		switch x := v.(type) {
+		case map[string]any:
+			return x, true
+		case string:
+			var obj map[string]any
+			if json.Unmarshal([]byte(x), &obj) == nil && obj != nil {
+				return obj, true
+			}
+		}
+		return nil, false
+	}
+
+	// Normalize a JSON-object string payload in place (models sometimes still
+	// double-encode the value even though the schema asks for an object literal).
+	if raw, ok := args["payload"]; ok {
+		if s, isStr := raw.(string); isStr {
+			if obj, ok := objFrom(s); ok {
+				args["payload"] = obj
+				repairs = append(repairs, `payload string->object`)
+			}
+		}
+	}
+
+	// If payload is already present, fold any stray flat keys into it without
+	// overwriting explicit payload fields.
+	if base, ok := args["payload"].(map[string]any); ok {
+		var extras []string
+		for k := range args {
+			if control[k] {
+				continue
+			}
+			if _, exists := base[k]; !exists {
+				base[k] = args[k]
+			}
+			delete(args, k)
+			extras = append(extras, k)
+		}
+		if len(extras) > 0 {
+			sort.Strings(extras)
+			repairs = append(repairs, "flat->payload("+strings.Join(extras, ",")+")")
+		}
+		return args, repairs
+	}
+	if _, exists := args["payload"]; exists {
+		// Present but invalid (null/array/unparseable string): leave it for
+		// requestPayload to report a precise validation error.
+		return args, repairs
+	}
+
+	// No payload: unwrap exactly one known wrapper first, then collect the
+	// remaining flat keys as payload. Multiple wrappers are ambiguous; leave
+	// them for the validator to reject.
+	var foundWrapper string
+	var wrapperObj map[string]any
+	for _, name := range wrappers {
+		if v, ok := args[name]; ok {
+			if foundWrapper != "" {
+				return args, repairs
+			}
+			if obj, ok := objFrom(v); ok {
+				foundWrapper = name
+				wrapperObj = obj
+			}
+		}
+	}
+	payload := map[string]any{}
+	if wrapperObj != nil {
+		for k, v := range wrapperObj {
+			payload[k] = v
+		}
+		delete(args, foundWrapper)
+		repairs = append(repairs, foundWrapper+"->payload")
+	}
+	var flat []string
+	for k := range args {
+		if control[k] {
+			continue
+		}
+		flat = append(flat, k)
+		if _, exists := payload[k]; !exists {
+			payload[k] = args[k]
+		}
+		delete(args, k)
+	}
+	if len(flat) > 0 {
+		sort.Strings(flat)
+		repairs = append(repairs, "flat->payload("+strings.Join(flat, ",")+")")
+	}
+	if len(payload) > 0 || len(repairs) > 0 {
+		args["payload"] = payload
+	}
+	return args, repairs
+}
+
 // requestPayload validates the generalized request tool's `payload` field.
 // It must be a JSON object when present; a missing field is allowed only when
 // no unexpected wrapper keys (e.g. request/params) were supplied, so a
